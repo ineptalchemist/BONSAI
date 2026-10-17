@@ -4,7 +4,7 @@ import hashlib
 
 import pytest
 
-from bonsai.identity import Span, canonical_json, claim_id, sha256_hex
+from bonsai.identity import Span, canonical_json, claim_id, normalize_json, sha256_hex
 
 
 def test_sha256_matches_hashlib():
@@ -39,6 +39,29 @@ def test_claim_id_stable():
     assert claim_id("some.key") == claim_id("some.key")
     assert claim_id("x") == sha256_hex(canonical_json("x"))
     assert claim_id("a") != claim_id("b")
+
+
+def test_canonical_json_normalizes_to_nfc():
+    nfc = "caf\u00e9"  # é as one code point
+    nfd = "cafe\u0301"  # e + combining acute
+    assert nfc != nfd
+    assert canonical_json(nfd) == canonical_json(nfc)
+    # dict keys are normalized too, so key order/identity is spelling-independent
+    assert canonical_json({nfd: 1}) == canonical_json({nfc: 1})
+
+
+def test_normalize_json_is_idempotent_and_leaves_non_strings():
+    assert normalize_json(normalize_json("cafe\u0301")) == "caf\u00e9"
+    assert normalize_json([1, None, True, {"k": "cafe\u0301"}]) == [
+        1,
+        None,
+        True,
+        {"k": "caf\u00e9"},
+    ]
+
+
+def test_claim_id_is_spelling_independent():
+    assert claim_id("cafe\u0301") == claim_id("caf\u00e9")
 
 
 def test_span_validation():

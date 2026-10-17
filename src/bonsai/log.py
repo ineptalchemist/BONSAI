@@ -34,7 +34,7 @@ from .events import (
     RejectReason,
     validate_event,
 )
-from .identity import canonical_json, claim_id, sha256_hex
+from .identity import canonical_json, claim_id, normalize_json, sha256_hex
 
 __all__ = ["Accept", "Event", "Log", "Reject"]
 
@@ -146,6 +146,19 @@ class Log:
         payload = event.get("payload")
         if not isinstance(payload, dict):
             return self._reject(event, author, RejectReason.INVALID_PAYLOAD, "payload must be a dict")
+        # Normalize once, before any gate check: identity is spelling-independent
+        # (NFC), and the stateful tier compares payload strings against the
+        # derived ledger, so both sides must be normalized or a topic id spelled
+        # in NFD would miss the NFC entry.
+        try:
+            payload = normalize_json(payload)
+        except (TypeError, ValueError) as error:
+            return self._reject(
+                event,
+                author,
+                RejectReason.INVALID_PAYLOAD,
+                f"payload cannot be canonicalized: {error}",
+            )
         if event_type == EventType.WITHDRAW and "reason" not in payload:
             return self._reject(
                 event, author, RejectReason.WITHDRAW_REASON_REQUIRED, "withdraw requires a reason"

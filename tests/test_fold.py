@@ -396,3 +396,28 @@ def test_golden_log_fold(tmp_path, cas):
     assert b2 in result.misc
     assert value_cid in result.misc
     assert ghost not in result.beliefs
+
+
+def test_claim_keys_are_spelling_independent(log):
+    """NFC and NFD spellings of one key are one identity, not two facts."""
+    nfc, nfd = "caf\u00e9", "cafe\u0301"
+    assert nfc != nfd
+    assert isinstance(fact(log, nfd, "decision", "first"), Accept)
+    assert isinstance(fact(log, nfc, "decision", "second"), Accept)
+
+    decisions = [
+        entry for (kind, _cid), entry in fold(log).facts.items()
+        if kind == FactKind.DECISION
+    ]
+    assert len(decisions) == 1  # one identity, latest wins
+    assert decisions[0].value == "second"
+
+
+def test_topic_ids_are_spelling_independent(log):
+    topic(log, "cafe\u0301")  # created with the NFD spelling
+    topic(log, "tea")
+    # accepted only because the gate holds the id normalized to NFC
+    assert isinstance(edge(log, "cafe\u0301", "tea", "see-also"), Accept)
+
+    result = fold(log)
+    assert sorted(result.topics) == ["caf\u00e9", "tea"]
