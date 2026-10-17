@@ -1,0 +1,107 @@
+"""Tests for bonsai.events — the ten-event schema and structural validation."""
+
+from bonsai.events import EventType, validate_event
+from bonsai.identity import sha256_hex
+
+H = sha256_hex(b"some blob")
+
+
+def _pointer(offset: int = 0, length: int = 1) -> dict:
+    return {"hash": H, "offset": offset, "length": length}
+
+
+VALID: dict[str, dict] = {
+    "evidence-arrived": {
+        "sha256": H,
+        "size": 10,
+        "mime": "text/plain",
+        "source_uri": "file:///somewhere",
+        "kind": "decision",
+    },
+    "belief-added": {"sha256": H},
+    "fact-added": {"claim": "some.key", "kind": "decision", "value": "chose X"},
+    "fact-replaced": {"claim": "some.key", "kind": "value", "value": 1, "cites": [_pointer()]},
+    "link": {"claim": H, "target": _pointer(), "relation": "supports"},
+    "edge": {"from": "topic-a", "to": "topic-b", "relation": "subtopic"},
+    "withdraw": {"target": H, "reason": "false", "reasonText": "was wrong"},
+    "rejected-claim": {
+        "event": {"type": "belief-added", "payload": {"sha256": H}},
+        "author": "agent",
+        "reason": "approval-required",
+    },
+    "sensitivity-mark": {"target": H, "level": "high"},
+    "topic-create": {"id": "topic-a", "name": "Topic A"},
+}
+
+
+def test_valid_event_validation():
+    for type_, payload in VALID.items():
+        assert validate_event(type_, payload) == []
+
+
+def test_schema_covers_all_ten_types():
+    assert set(VALID) == {member.value for member in EventType}
+
+
+def test_unknown_type_rejected():
+    assert validate_event("bogus", {}) != []
+
+
+def test_non_dict_payload_rejected():
+    assert validate_event("edge", "junk") != []
+
+
+def test_missing_required_fields():
+    assert validate_event("belief-added", {}) != []
+    assert validate_event("fact-added", {"kind": "decision", "value": 1}) != []
+    assert validate_event("edge", {"from": "a", "relation": "subtopic"}) != []
+    assert validate_event("topic-create", {}) != []
+    assert validate_event("topic-create", {"id": ""}) != []
+
+
+def test_bad_digest_shapes():
+    assert validate_event("evidence-arrived", {"sha256": "xyz"}) != []
+    assert validate_event("withdraw", {"target": "A" * 64, "reason": "false"}) != []
+    assert validate_event("link", {"claim": "short", "target": _pointer(), "relation": "supports"}) != []
+
+
+def test_fact_value_requires_nonempty_cites():
+    base = {"claim": "k", "kind": "value", "value": 1}
+    assert validate_event("fact-added", base) != []
+    assert validate_event("fact-added", {**base, "cites": []}) != []
+    assert validate_event("fact-added", {**base, "cites": [_pointer()]}) == []
+
+
+def test_bad_cites_pointer():
+    base = {"claim": "k", "kind": "value", "value": 1}
+    assert validate_event("fact-added", {**base, "cites": "nope"}) != []
+    assert validate_event("fact-added", {**base, "cites": [{"hash": H}]}) != []
+    assert validate_event("fact-added", {**base, "cites": [_pointer(offset=-1)]}) != []
+    assert validate_event("fact-added", {**base, "cites": [{"hash": H, "offset": 0, "length": 1, "extra": 1}]}) != []
+
+
+def test_bad_enums():
+    assert validate_event("link", {"claim": H, "target": _pointer(), "relation": "dunno"}) != []
+    assert validate_event("edge", {"from": "a", "to": "b", "relation": "parent"}) != []
+    assert validate_event("withdraw", {"target": H, "reason": "maybe"}) != []
+    assert validate_event("fact-added", {"claim": "k", "kind": "slot", "value": 1}) != []
+
+
+def test_withdraw_reason_required():
+    assert validate_event("withdraw", {"target": H}) != []
+
+
+def test_topic_id_differs_from_name():
+    assert validate_event("topic-create", {"id": "t1", "name": "t1"}) != []
+    assert validate_event("topic-create", {"id": "t1", "name": "Other"}) == []
+    assert validate_event("topic-create", {"id": "t1"}) == []
+
+
+def test_value_must_be_scalar():
+    assert validate_event("fact-added", {"claim": "k", "kind": "decision", "value": ["list"]}) != []
+    assert validate_event("fact-added", {"claim": "k", "kind": "decision", "value": None}) == []
+
+
+def test_evidence_kind_restricted():
+    assert validate_event("evidence-arrived", {"sha256": H, "kind": "guessing"}) != []
+    assert validate_event("evidence-arrived", {"sha256": H, "kind": "decision"}) == []

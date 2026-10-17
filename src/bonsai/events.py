@@ -1,0 +1,289 @@
+"""The ten-event vocabulary and its structural validation.
+
+Every event is a dict ``{"type": ..., "payload": {...}}``; ``author`` travels
+separately (an argument to ``log.append``, and a log column — not payload
+data). Payloads are JSON-native: spans are plain pointer objects
+``{"hash", "offset", "length"}`` so a payload can be canonically serialized
+and chained as-is.
+
+``validate_event`` is payload-only and stateless: the structural tier of the
+write-gate. Everything that needs the CAS or accumulated log state —
+authority, resolvability, cycles — is decided in ``log.append``.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from enum import StrEnum
+
+__all__ = [
+    "EdgeRelation",
+    "EventType",
+    "FactKind",
+    "LinkRelation",
+    "RejectReason",
+    "WithdrawReason",
+    "validate_event",
+]
+
+
+class EventType(StrEnum):
+    EVIDENCE_ARRIVED = "evidence-arrived"
+    BELIEF_ADDED = "belief-added"
+    FACT_ADDED = "fact-added"
+    FACT_REPLACED = "fact-replaced"
+    LINK = "link"
+    EDGE = "edge"
+    WITHDRAW = "withdraw"
+    REJECTED_CLAIM = "rejected-claim"
+    SENSITIVITY_MARK = "sensitivity-mark"
+    TOPIC_CREATE = "topic-create"
+
+
+class FactKind(StrEnum):
+    VALUE = "value"
+    DECISION = "decision"
+    MEMBERSHIP = "membership"
+    NAME = "name"
+
+
+class LinkRelation(StrEnum):
+    SUPPORTS = "supports"
+    CONTRADICTS = "contradicts"
+
+
+class EdgeRelation(StrEnum):
+    SUBTOPIC = "subtopic"
+    SEE_ALSO = "see-also"
+
+
+class WithdrawReason(StrEnum):
+    REPLACED = "replaced"
+    FALSE = "false"
+
+
+class RejectReason(StrEnum):
+    """Why the gate refused a write (the stable, recorded code)."""
+
+    UNKNOWN_TYPE = "unknown-type"
+    MISSING_AUTHOR = "missing-author"
+    INVALID_PAYLOAD = "invalid-payload"
+    EVIDENCE_MISSING = "evidence-missing"
+    FACT_VALUE_REQUIRES_CITES = "fact-value-requires-cites"
+    CITES_UNRESOLVABLE = "cites-unresolvable"
+    CLAIM_UNRESOLVABLE = "claim-unresolvable"
+    TARGET_UNRESOLVABLE = "target-unresolvable"
+    TOPIC_MISSING = "topic-missing"
+    SUBTOPIC_CYCLE = "subtopic-cycle"
+    WITHDRAW_TARGET_MISSING = "withdraw-target-missing"
+    WITHDRAW_REASON_REQUIRED = "withdraw-reason-required"
+    APPROVAL_REQUIRED = "approval-required"
+    FORBIDDEN = "forbidden"
+
+
+_DIGEST = re.compile(r"\A[0-9a-f]{64}\Z")
+
+
+def _is_digest(value: object) -> bool:
+    return isinstance(value, str) and _DIGEST.match(value) is not None
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_scalar(value: object) -> bool:
+    return value is None or isinstance(value, (str, int, float, bool))
+
+
+def _digest_field(payload: dict, key: str, errors: list[str], required: bool = True) -> None:
+    if key not in payload:
+        if required:
+            errors.append(f"{key} is required")
+        return
+    if not _is_digest(payload[key]):
+        errors.append(f"{key} must be a 64-hex sha256 digest")
+
+
+def _str_field(
+    payload: dict,
+    key: str,
+    errors: list[str],
+    required: bool = True,
+    nonempty: bool = True,
+) -> None:
+    if key not in payload:
+        if required:
+            errors.append(f"{key} is required")
+        return
+    value = payload[key]
+    if not isinstance(value, str):
+        errors.append(f"{key} must be a string")
+    elif nonempty and not value:
+        errors.append(f"{key} must be a non-empty string")
+
+
+def _int_field(payload: dict, key: str, errors: list[str], required: bool = True) -> None:
+    if key not in payload:
+        if required:
+            errors.append(f"{key} is required")
+        return
+    if not _is_int(payload[key]):
+        errors.append(f"{key} must be an integer")
+
+
+def _enum_field(
+    payload: dict, key: str, enum_cls: type[StrEnum], errors: list[str], required: bool = True
+) -> None:
+    if key not in payload:
+        if required:
+            errors.append(f"{key} is required")
+        return
+    try:
+        enum_cls(payload[key])
+    except (TypeError, ValueError):
+        choices = ", ".join(member.value for member in enum_cls)
+        errors.append(f"{key} must be one of: {choices}")
+
+
+def _pointer_errors(obj: object) -> list[str]:
+    if not isinstance(obj, dict):
+        return ["must be a pointer object {hash, offset, length}"]
+    if set(obj) != {"hash", "offset", "length"}:
+        return ["must have exactly the keys: hash, offset, length"]
+    errors: list[str] = []
+    if not _is_digest(obj["hash"]):
+        errors.append("hash must be a 64-hex sha256 digest")
+    if not _is_int(obj["offset"]) or obj["offset"] < 0:
+        errors.append("offset must be a non-negative integer")
+    if not _is_int(obj["length"]) or obj["length"] < 0:
+        errors.append("length must be a non-negative integer")
+    return errors
+
+
+def _validate_evidence_arrived(payload: dict) -> list[str]:
+    errors: list[str] = []
+    _digest_field(payload, "sha256", errors)
+    _int_field(payload, "size", errors, required=False)
+    _str_field(payload, "mime", errors, required=False, nonempty=False)
+    _str_field(payload, "source_uri", errors, required=False, nonempty=False)
+    if "kind" in payload and payload["kind"] != "decision":
+        errors.append("kind must be 'decision' when present")
+    return errors
+
+
+def _validate_belief_added(payload: dict) -> list[str]:
+    errors: list[str] = []
+    _digest_field(payload, "sha256", errors)
+    return errors
+
+
+def _validate_fact(payload: dict) -> list[str]:
+    errors: list[str] = []
+    _str_field(payload, "claim", errors)
+    kind: FactKind | None = None
+    if "kind" not in payload:
+        errors.append("kind is required")
+    else:
+        try:
+            kind = FactKind(payload["kind"])
+        except (TypeError, ValueError):
+            errors.append("kind must be one of: value, decision, membership, name")
+    if "value" not in payload:
+        errors.append("value is required")
+    elif not _is_scalar(payload["value"]):
+        errors.append("value must be a JSON scalar")
+    if kind is FactKind.VALUE and not payload.get("cites"):
+        errors.append("cites is required (non-empty) for a value fact")
+    if "cites" in payload:
+        cites = payload["cites"]
+        if not isinstance(cites, list):
+            errors.append("cites must be a list of pointers")
+        else:
+            for i, obj in enumerate(cites):
+                errors.extend(f"cites[{i}] {e}" for e in _pointer_errors(obj))
+    return errors
+
+
+def _validate_link(payload: dict) -> list[str]:
+    errors: list[str] = []
+    _digest_field(payload, "claim", errors)
+    if "target" not in payload:
+        errors.append("target is required")
+    else:
+        errors.extend(f"target {e}" for e in _pointer_errors(payload["target"]))
+    _enum_field(payload, "relation", LinkRelation, errors)
+    return errors
+
+
+def _validate_edge(payload: dict) -> list[str]:
+    errors: list[str] = []
+    _str_field(payload, "from", errors)
+    _str_field(payload, "to", errors)
+    _enum_field(payload, "relation", EdgeRelation, errors)
+    return errors
+
+
+def _validate_withdraw(payload: dict) -> list[str]:
+    errors: list[str] = []
+    _digest_field(payload, "target", errors)
+    _enum_field(payload, "reason", WithdrawReason, errors)
+    _str_field(payload, "reasonText", errors, required=False, nonempty=False)
+    return errors
+
+
+def _validate_rejected_claim(payload: dict) -> list[str]:
+    errors: list[str] = []
+    if "event" not in payload:
+        errors.append("event is required")
+    elif not isinstance(payload["event"], dict):
+        errors.append("event must be a dict (the refused event as submitted)")
+    _str_field(payload, "author", errors, nonempty=False)
+    _str_field(payload, "reason", errors)
+    return errors
+
+
+def _validate_sensitivity_mark(payload: dict) -> list[str]:
+    errors: list[str] = []
+    _digest_field(payload, "target", errors)
+    _str_field(payload, "level", errors, required=False, nonempty=False)
+    return errors
+
+
+def _validate_topic_create(payload: dict) -> list[str]:
+    errors: list[str] = []
+    _str_field(payload, "id", errors)
+    _str_field(payload, "name", errors, required=False, nonempty=False)
+    if "name" in payload and payload.get("name") == payload.get("id"):
+        errors.append("id and name must differ")
+    return errors
+
+
+_VALIDATORS: dict[EventType, Callable[[dict], list[str]]] = {
+    EventType.EVIDENCE_ARRIVED: _validate_evidence_arrived,
+    EventType.BELIEF_ADDED: _validate_belief_added,
+    EventType.FACT_ADDED: _validate_fact,
+    EventType.FACT_REPLACED: _validate_fact,
+    EventType.LINK: _validate_link,
+    EventType.EDGE: _validate_edge,
+    EventType.WITHDRAW: _validate_withdraw,
+    EventType.REJECTED_CLAIM: _validate_rejected_claim,
+    EventType.SENSITIVITY_MARK: _validate_sensitivity_mark,
+    EventType.TOPIC_CREATE: _validate_topic_create,
+}
+
+
+def validate_event(type_: str, payload: dict) -> list[str]:
+    """Structural (payload-only) validation; an empty list means valid.
+
+    Never touches the CAS or log state — resolvability, cycles, and authority
+    are the stateful tier of the gate in ``log.Log.append``.
+    """
+    if not isinstance(payload, dict):
+        return ["payload must be a dict"]
+    try:
+        event_type = EventType(type_)
+    except (TypeError, ValueError):
+        return [f"unknown event type: {type_!r}"]
+    return _VALIDATORS[event_type](payload)
