@@ -352,6 +352,29 @@ def test_cli_show_out_is_owner_only_and_refuses_symlinks(tmp_path, capsys):
     assert elsewhere.read_bytes() == b"do not overwrite"
 
 
+def test_cli_sync_does_not_follow_symlinked_dirs(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "real.md").write_text("real")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.md").write_text("must not be ingested")
+    (vault / "link").symlink_to(outside, target_is_directory=True)
+    (vault / "loop").symlink_to(vault, target_is_directory=True)  # must not recurse
+
+    assert main(["--root", root, "--author", "human", "sync", str(vault)]) == 0
+    out = capsys.readouterr().out
+    assert "1 new" in out
+    assert "real.md" in out
+    assert "secret.md" not in out
+
+    assert main(["--root", root, "fold", "--json"]) == 0
+    artifacts = json.loads(capsys.readouterr().out)["artifacts"]
+    assert len(artifacts) == 1
+    assert next(iter(artifacts.values()))["source_uri"].endswith("real.md")
+
+
 def test_cli_show_writes_exact_bytes(tmp_path, capsysbinary):
     root = str(tmp_path / "store")
     paper = tmp_path / "paper.bin"

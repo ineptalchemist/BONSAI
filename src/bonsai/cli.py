@@ -393,20 +393,36 @@ def _resolve_withdraw_target(contract: Contract, log: Log, spec: str) -> str:
 
 
 def _scan(root: Path, include: list[str], exclude: list[str]) -> list[Path]:
+    """Files under ``root`` matching the include/exclude globs, in path order.
+
+    Walks with ``os.walk(followlinks=False)`` rather than ``rglob``: on Python
+    3.12 ``rglob`` descends into symlinked directories (the ``recurse_symlinks``
+    guard only arrived in 3.13), so a link inside the synced tree could pull in
+    files from outside it — or loop. Directory symlinks are pruned, hidden
+    directories are skipped whole, and symlinked files are ignored.
+    """
     found: list[Path] = []
-    for path in sorted(root.rglob("*")):
-        if not path.is_file() or path.is_symlink():
-            continue
-        relative = path.relative_to(root)
-        if any(part.startswith(".") for part in relative.parts):
-            continue
-        rel = relative.as_posix()
-        if not any(fnmatch.fnmatch(rel, pattern) for pattern in include):
-            continue
-        if any(fnmatch.fnmatch(rel, pattern) for pattern in exclude):
-            continue
-        found.append(path)
-    return found
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        current = Path(dirpath)
+        dirnames[:] = sorted(
+            name
+            for name in dirnames
+            if not name.startswith(".") and not (current / name).is_symlink()
+        )
+        for name in filenames:
+            path = current / name
+            if path.is_symlink() or not path.is_file():
+                continue
+            relative = path.relative_to(root)
+            if any(part.startswith(".") for part in relative.parts):
+                continue
+            rel = relative.as_posix()
+            if not any(fnmatch.fnmatch(rel, pattern) for pattern in include):
+                continue
+            if any(fnmatch.fnmatch(rel, pattern) for pattern in exclude):
+                continue
+            found.append(path)
+    return sorted(found)
 
 
 def _latest_arrivals(log: Log) -> dict[str, str]:
