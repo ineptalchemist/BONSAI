@@ -2,7 +2,6 @@
 
 import sqlite3
 import stat
-from pathlib import Path
 
 import pytest
 
@@ -11,16 +10,6 @@ from bonsai.events import EventType, RejectReason
 from bonsai.fold import fold
 from bonsai.identity import sha256_hex
 from bonsai.log import Accept, Log, Reject
-
-
-@pytest.fixture()
-def cas(tmp_path: Path) -> CAS:
-    return CAS.local(tmp_path / "cas")
-
-
-@pytest.fixture()
-def log(tmp_path: Path, cas: CAS) -> Log:
-    return Log(tmp_path / "log.db", cas)
 
 
 def arrive(log: Log, cas: CAS, data: bytes = b"artifact bytes"):
@@ -88,13 +77,26 @@ def test_chain_survives_reopen(tmp_path, cas):
     assert [event.seq for event in reopened.events()] == [1, 2, 3]
 
 
-def test_tamper_flips_verify(tmp_path, cas):
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "UPDATE events SET author = 'mallory' WHERE seq = 2",
+        "UPDATE events SET prev_hash = '0' * 64 WHERE seq = 2",
+        "UPDATE events SET hash = '0' * 64 WHERE seq = 2",
+        "UPDATE events SET payload = '{\"id\": \"tampered\"}' WHERE seq = 2",
+        "DELETE FROM events WHERE seq = 2",  # a gap in the middle
+        "DELETE FROM events WHERE seq > 1",  # a truncated tail (the anchor's job)
+    ],
+)
+def test_verify_catches_chain_tampering(tmp_path, cas, mutation):
     log = Log(tmp_path / "log.db", cas)
-    arrive(log, cas, b"x")
+    topic(log, "t1")
+    topic(log, "t2")
+    topic(log, "t3")
     log.close()
 
     connection = sqlite3.connect(tmp_path / "log.db")
-    connection.execute("UPDATE events SET author = 'mallory' WHERE seq = 1")
+    connection.execute(mutation)
     connection.commit()
     connection.close()
 

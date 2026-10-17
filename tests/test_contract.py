@@ -1,29 +1,14 @@
 """Tests for bonsai.contract — the read/write split facade."""
 
-from pathlib import Path
-
 import pytest
 
 from bonsai.cas import CAS
 from bonsai.checkpoint import save_checkpoint
 from bonsai.contract import Contract
-from bonsai.identity import Span, sha256_hex
+from bonsai.events import FactKind
+from bonsai.fold import fold
+from bonsai.identity import Span, claim_id, sha256_hex
 from bonsai.log import Accept, Log
-
-
-@pytest.fixture()
-def cas(tmp_path: Path) -> CAS:
-    return CAS.local(tmp_path / "cas")
-
-
-@pytest.fixture()
-def log(tmp_path: Path, cas: CAS) -> Log:
-    return Log(tmp_path / "log.db", cas)
-
-
-@pytest.fixture()
-def contract(cas: CAS, log: Log) -> Contract:
-    return Contract(cas, log)
 
 
 def test_resolve_span_bytes(contract):
@@ -55,22 +40,38 @@ def test_resolve_rejects_non_digest(contract):
         contract.resolve("aa/etc/hostname")
 
 
-def test_fold_prefix_equals_truncate(contract, log):
-    created = contract.append({"type": "topic-create", "payload": {"id": "t1"}}, "human")
-    assert isinstance(created, Accept)
-    prefix_seq = created.event.seq
-    early = contract.fold(prefix_seq)
+def test_fold_prefix_equals_the_prefix_folded_on_its_own(tmp_path):
+    """`fold(seq)` must equal a fold of the log truncated to `seq` — the spec's criterion."""
+    cas = CAS.local(tmp_path / "cas")
+    log = Log(tmp_path / "whole.db", cas)
+    contract = Contract(cas, log)
 
-    contract.append({"type": "topic-create", "payload": {"id": "t2"}}, "human")
+    contract.append({"type": "topic-create", "payload": {"id": "t1", "name": "One"}}, "human")
+    cut_event = contract.append(
+        {"type": "fact-added", "payload": {"claim": "k", "kind": "decision", "value": "first"}},
+        "human",
+    )
+    assert isinstance(cut_event, Accept)
+    cut = cut_event.event.seq
+    # a *mutating* later write, so truncation has to matter
+    contract.append(
+        {"type": "fact-added", "payload": {"claim": "k", "kind": "decision", "value": "second"}},
+        "human",
+    )
 
-    later = contract.fold(prefix_seq)
-    assert early == later  # recomputing the prefix is stable
-    assert early.seq == prefix_seq
-    assert "t2" not in early.topics
+    # a second log holding exactly the prefix events
+    prefix_log = Log(tmp_path / "prefix.db", cas)
+    for event in list(log.events())[:cut]:
+        assert isinstance(
+            prefix_log.append({"type": str(event.type), "payload": event.payload}, event.author),
+            Accept,
+        )
 
-    full = contract.fold()
-    assert full.seq == log.head().seq
-    assert "t2" in full.topics
+    truncated = contract.fold(cut)
+    assert truncated.seq == cut
+    assert truncated == fold(prefix_log)  # the criterion, for real
+    assert truncated.facts[(FactKind.DECISION, claim_id("k"))].value == "first"
+    assert contract.fold().facts[(FactKind.DECISION, claim_id("k"))].value == "second"
 
 
 def test_put_and_append_through_contract(contract):

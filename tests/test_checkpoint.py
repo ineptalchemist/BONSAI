@@ -2,7 +2,6 @@
 
 import json
 import sqlite3
-from pathlib import Path
 
 import pytest
 
@@ -11,16 +10,6 @@ from bonsai.checkpoint import load_checkpoint, save_checkpoint, verify_checkpoin
 from bonsai.fold import fold, membership_key
 from bonsai.identity import sha256_hex
 from bonsai.log import Accept, Log
-
-
-@pytest.fixture()
-def cas(tmp_path: Path) -> CAS:
-    return CAS.local(tmp_path / "cas")
-
-
-@pytest.fixture()
-def log(tmp_path: Path, cas: CAS) -> Log:
-    return Log(tmp_path / "log.db", cas)
 
 
 def _seed(log: Log, cas: CAS) -> None:

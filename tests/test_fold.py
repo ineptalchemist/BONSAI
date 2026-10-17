@@ -1,24 +1,62 @@
 """Tests for bonsai.fold — the deterministic projection."""
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
-import pytest
-
 from bonsai.cas import CAS
+from bonsai.checkpoint import fold_to_json
 from bonsai.events import ArtifactKind, EventType, FactKind, LinkRelation
 from bonsai.fold import fold, membership_key
-from bonsai.identity import Span, claim_id
+from bonsai.identity import Span, canonical_json, claim_id
 from bonsai.log import Accept, Log, Reject
 
+# Runs in a fresh interpreter: builds a scripted log exercising every pool —
+# with sets (multiple topics, memberships, links) and dict-derived output — and
+# prints the digest of the canonical serialization of its fold.
+_FOLD_DIGEST_SCRIPT = '''
+import hashlib, sys, tempfile
+from pathlib import Path
 
-@pytest.fixture()
-def cas(tmp_path: Path) -> CAS:
-    return CAS.local(tmp_path / "cas")
+sys.path.insert(0, "__SRC__")
+from bonsai.cas import CAS
+from bonsai.checkpoint import fold_to_json
+from bonsai.fold import fold, membership_key
+from bonsai.identity import canonical_json
+from bonsai.log import Log
 
+root = Path(tempfile.mkdtemp())
+cas = CAS.local(root / "cas")
+log = Log(root / "log.db", cas)
 
-@pytest.fixture()
-def log(tmp_path: Path, cas: CAS) -> Log:
-    return Log(tmp_path / "log.db", cas)
+e1 = cas.put(b"paper one")
+e2 = cas.put(b"paper two")
+b1 = cas.put(b"belief one")
+b2 = cas.put(b"belief two")
+pointer = lambda d: {"hash": d, "offset": 0, "length": 3}
+add = lambda t, p: log.append({"type": t, "payload": p}, "human")
+
+add("topic-create", {"id": "t1", "name": "Alpha"})
+add("topic-create", {"id": "t2"})
+add("artifact-arrived", {"sha256": e1, "kind": "source"})
+add("artifact-arrived", {"sha256": e2})
+add("belief-added", {"sha256": b1})
+add("belief-added", {"sha256": b2})
+add("link", {"claim": b1, "target": pointer(e1), "relation": "supports"})
+add("link", {"claim": b2, "target": pointer(e2), "relation": "contradicts"})
+add("fact-added", {"claim": "deploy.hash", "kind": "value", "value": "aaa",
+                   "cites": [pointer(e1)]})
+add("fact-added", {"claim": "chosen.x", "kind": "decision", "value": "we chose X"})
+add("fact-added", {"claim": membership_key("t1", b1), "kind": "membership", "value": b1})
+add("fact-added", {"claim": membership_key("t2", b2), "kind": "membership", "value": b2})
+add("fact-added", {"claim": "New Alpha", "kind": "name", "value": "t1"})
+add("edge", {"from": "t1", "to": "t2", "relation": "subtopic"})
+add("edge", {"from": "t1", "to": "t2", "relation": "see-also"})
+add("sensitivity-mark", {"target": e1, "level": "high"})
+
+print(hashlib.sha256(canonical_json(fold_to_json(fold(log)))).hexdigest())
+'''
 
 
 def arrive(log: Log, cas: CAS, data: bytes = b"artifact bytes"):
@@ -295,6 +333,36 @@ def test_fold_is_pure(log, cas):
     link(log, belief, span(artifact, 0, 3))
     assert fold(log) == fold(log)
     assert fold(log, seq=arrival.seq) == fold(log, seq=arrival.seq)
+    # and byte-stable through the canonical serialization, not just dataclass eq
+    assert canonical_json(fold_to_json(fold(log))) == canonical_json(
+        fold_to_json(fold(log))
+    )
+
+
+def test_fold_is_deterministic_across_hash_seeds(tmp_path: Path):
+    """C2: the fold must not depend on set/dict iteration order (PYTHONHASHSEED).
+
+    Same-process comparison cannot catch this — a set-order leak is stable within
+    one process. So the fold is built and serialized in separate interpreters
+    under different hash seeds, and the digests must agree.
+    """
+    src = str(Path(__file__).resolve().parent.parent / "src")
+    script = _FOLD_DIGEST_SCRIPT.replace("__SRC__", src)
+
+    digests = set()
+    for seed in ("0", "1", "987654"):
+        completed = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={**os.environ, "PYTHONHASHSEED": seed},
+        )
+        digests.add(completed.stdout.strip())
+
+    assert len(digests) == 1, digests
+    digest = next(iter(digests))
+    assert len(digest) == 64 and all(c in "0123456789abcdef" for c in digest), digest
 
 
 def test_golden_log_fold(tmp_path, cas):
@@ -391,10 +459,10 @@ def test_golden_log_fold(tmp_path, cas):
     assert result.sensitivity[b1] is None
     assert result.sensitivity[value_cid] is None
 
-    assert b1 not in result.misc
-    assert e1 in result.misc
-    assert b2 in result.misc
-    assert value_cid in result.misc
+    # misc is content with zero membership: e1 and b2 are unfiled, b1 is filed
+    # into t1, and the value/decision facts are content. Membership and name
+    # facts are organizational and excluded.
+    assert set(result.misc) == {e1, b2, value_cid, claim_id("chosen.x")}
     assert ghost not in result.beliefs
 
 
