@@ -40,7 +40,7 @@ def fold_to_json(fold_obj: Fold) -> dict:
                 "size": artifact.size,
                 "mime": artifact.mime,
                 "source_uri": artifact.source_uri,
-                "kind": artifact.kind,
+                "kind": artifact.kind.value if artifact.kind is not None else None,
                 "author": artifact.author,
                 "seq": artifact.seq,
             }
@@ -162,11 +162,13 @@ def _fold_from_json(payload: dict) -> Fold:
 def save_checkpoint(fold_obj: Fold, head_hash: str) -> bytes:
     """Serialize fold output plus the chain hash of the event at ``fold_obj.seq``.
 
-    ``head_hash`` is the caller's to supply — ``Contract.checkpoint`` fills it
-    from the log, and a consumer using the substrate directly passes
-    ``log.head().hash`` for a head checkpoint or the folded event's own hash for
-    a prefix checkpoint ("" for an empty fold). It binds the checkpoint to one
-    exact chain state.
+    ``head_hash`` names the hash of the event at the folded ``seq`` — the *head*
+    only when the fold covers the whole log, an interior event for a prefix
+    checkpoint, which is why verification reads it as an anchor. (The envelope
+    key keeps the build spec's name.) ``Contract.checkpoint`` fills it from the
+    log; a consumer using the substrate directly passes ``log.head().hash`` for
+    a head checkpoint or the folded event's own hash for a prefix ("" for an
+    empty fold).
     """
     return canonical_json(
         {"seq": fold_obj.seq, "head_hash": head_hash, "fold": fold_to_json(fold_obj)}

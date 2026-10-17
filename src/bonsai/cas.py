@@ -10,16 +10,13 @@ from __future__ import annotations
 
 import contextlib
 import os
-import re
 import tempfile
 from pathlib import Path
 from typing import Protocol
 
-from .identity import sha256_hex
+from .identity import is_digest, sha256_hex
 
 __all__ = ["CAS", "Backend", "LocalBackend"]
-
-_DIGEST = re.compile(r"\A[0-9a-f]{64}\Z")
 
 
 def _validate_digest(digest: object) -> str:
@@ -33,7 +30,7 @@ def _validate_digest(digest: object) -> str:
     check belongs here, at the storage seam, so it protects every backend (a
     future remote store gets object-key validation for free).
     """
-    if not isinstance(digest, str) or _DIGEST.match(digest) is None:
+    if not is_digest(digest):
         raise ValueError("digest must be a 64-hex sha256 string")
     return digest
 

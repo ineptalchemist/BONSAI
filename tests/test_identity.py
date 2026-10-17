@@ -4,7 +4,23 @@ import hashlib
 
 import pytest
 
-from bonsai.identity import Span, canonical_json, claim_id, normalize_json, sha256_hex
+from bonsai.identity import (
+    Span,
+    canonical_json,
+    claim_id,
+    is_digest,
+    normalize_json,
+    sha256_hex,
+)
+
+
+def test_is_digest():
+    assert is_digest("a" * 64)
+    assert is_digest("0123456789abcdef" * 4)
+    for bad in ("", "a" * 63, "a" * 65, "A" * 64, "a" * 63 + "/", "aa/etc/hostname"):
+        assert not is_digest(bad), bad
+    assert not is_digest(None)
+    assert not is_digest(b"a" * 64)
 
 
 def test_sha256_matches_hashlib():

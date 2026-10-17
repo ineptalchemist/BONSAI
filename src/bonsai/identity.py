@@ -15,9 +15,23 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
-__all__ = ["Span", "canonical_json", "claim_id", "normalize_json", "sha256_hex"]
+__all__ = ["Span", "canonical_json", "claim_id", "is_digest", "normalize_json", "sha256_hex"]
 
 _HEX_DIGITS = frozenset("0123456789abcdef")
+
+
+def is_digest(value: object) -> bool:
+    """Whether ``value`` is a 64-character lowercase hex sha256 digest.
+
+    The one definition of "a digest" — used by :class:`Span`, the event
+    validator, and the CAS backend. Identity is never a path (C1), so this is
+    also what keeps a digest-shaped string from ever being treated as one.
+    """
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in _HEX_DIGITS for character in value)
+    )
 
 
 def sha256_hex(data: bytes) -> str:
@@ -86,7 +100,7 @@ class Span:
     def __post_init__(self) -> None:
         if self.offset < 0 or self.length < 0:
             raise ValueError("offset/length must be non-negative")
-        if len(self.hash) != 64 or not all(c in _HEX_DIGITS for c in self.hash):
+        if not is_digest(self.hash):
             raise ValueError("hash must be a 64-hex sha256 digest")
 
     def to_pointer(self) -> dict:

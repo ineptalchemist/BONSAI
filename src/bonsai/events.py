@@ -14,9 +14,10 @@ authority, resolvability, cycles — is decided in ``log.append``.
 from __future__ import annotations
 
 import math
-import re
 from collections.abc import Callable
 from enum import StrEnum
+
+from .identity import is_digest
 
 __all__ = [
     "ArtifactKind",
@@ -91,13 +92,6 @@ class RejectReason(StrEnum):
     FORBIDDEN = "forbidden"
 
 
-_DIGEST = re.compile(r"\A[0-9a-f]{64}\Z")
-
-
-def _is_digest(value: object) -> bool:
-    return isinstance(value, str) and _DIGEST.match(value) is not None
-
-
 def _is_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
@@ -121,7 +115,7 @@ def _digest_field(payload: dict, key: str, errors: list[str], required: bool = T
         if required:
             errors.append(f"{key} is required")
         return
-    if not _is_digest(payload[key]):
+    if not is_digest(payload[key]):
         errors.append(f"{key} must be a 64-hex sha256 digest")
 
 
@@ -172,7 +166,7 @@ def _pointer_errors(obj: object) -> list[str]:
     if set(obj) != {"hash", "offset", "length"}:
         return ["must have exactly the keys: hash, offset, length"]
     errors: list[str] = []
-    if not _is_digest(obj["hash"]):
+    if not is_digest(obj["hash"]):
         errors.append("hash must be a 64-hex sha256 digest")
     if not _is_int(obj["offset"]) or obj["offset"] < 0:
         errors.append("offset must be a non-negative integer")

@@ -79,5 +79,11 @@ def policy_decision(actor: str, type_: str, relation: str | None = None) -> str 
 
 
 def may_write(actor: str, type_: str, relation: str | None = None) -> bool:
-    """True if the actor may author this event under the default policy."""
+    """True if the actor may author this event under the default policy.
+
+    The consumer-facing predicate for a caller that wants a yes/no answer. The
+    gate itself calls :func:`policy_decision` instead, because it must tell
+    *forbidden* from *require-approval* — an agent suggestion and a write no one
+    may make are refused for different reasons.
+    """
     return policy_decision(actor, type_, relation) == "allow"
