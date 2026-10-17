@@ -7,7 +7,8 @@ never folders. taproot is the first consumer — its arbiter reads the fold.
 
 **Status:** the v1 substrate is built: identity, CAS, hash-chained log with the
 write-gate, the fold, the read/write contract, and verifiable checkpoints —
-all covered by tests. Deferred deliberately: packing/compression, tenant
+all covered by tests. A small CLI (`bonsai`, or `python -m bonsai`) drives it
+from the shell. Deferred deliberately: packing/compression, tenant
 namespacing, author attestation, the approval queue (T1), reconcile, and the
 taproot integration.
 
@@ -63,6 +64,24 @@ taproot integration.
 | `src/bonsai/fold.py` | the deterministic projection |
 | `src/bonsai/contract.py` | the read/write facade (a consumer's only import) |
 | `src/bonsai/checkpoint.py` | verifiable fold snapshots (a cache outside the log) |
+| `src/bonsai/cli.py`, `__main__.py` | the command-line interface |
+
+## CLI
+
+```sh
+uv run bonsai --help                          # or: python -m bonsai
+uv run bonsai arrive paper.pdf --uri work/paper.pdf
+uv run bonsai believe "mixing tasks hurts retrieval"
+uv run bonsai link <belief-digest> <evidence-digest> --offset 0 --length 120
+uv run bonsai topic retrieval --name "Retrieval"
+uv run bonsai fold                            # the picture for eyes; --json for machines
+uv run bonsai log --tail 20
+uv run bonsai verify
+```
+
+The store lives in `~/.bonsai/` by default (`--root` or `$BONSAI_ROOT` to
+override). Writes print `accepted` or the gate's rejection reason;
+`--author agent` is a good way to watch a suggestion get refused and recorded.
 
 ## Dev
 

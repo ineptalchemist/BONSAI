@@ -1,0 +1,424 @@
+"""The command-line interface: drive a bonsai store from the shell.
+
+Thin by design — every command goes through the same ``Contract`` a consumer
+uses, so the CLI can never do anything the gate would not allow. Writes print
+``accepted`` or the gate's rejection reason; ``fold`` renders the picture for
+eyes (``--json`` for machines).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import mimetypes
+import os
+import sys
+from pathlib import Path
+
+from .authority import Actor
+from .cas import CAS
+from .checkpoint import _fold_to_json
+from .contract import Contract
+from .events import EventType, FactKind
+from .fold import Fold, membership_key, parse_membership_key
+from .identity import claim_id
+from .log import Event, Log, Reject
+
+_DEFAULT_ROOT = "~/.bonsai"
+
+
+class CliError(Exception):
+    """A user-facing failure (printed without a traceback)."""
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="bonsai",
+        description="Append-only, content-addressed memory: record events, fold the picture.",
+    )
+    parser.add_argument(
+        "--root",
+        default=os.environ.get("BONSAI_ROOT") or _DEFAULT_ROOT,
+        help="store directory holding cas/ and log.db (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--author",
+        choices=[member.value for member in Actor],
+        default=Actor.HUMAN.value,
+        help="who is writing (default: %(default)s)",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("init", help="create/open the store").set_defaults(handler=_cmd_init)
+
+    put_parser = sub.add_parser("put", help="store a file's bytes in the CAS")
+    put_parser.add_argument("file")
+    put_parser.set_defaults(handler=_cmd_put)
+
+    arrive_parser = sub.add_parser("arrive", help="store a file and record it as evidence")
+    arrive_parser.add_argument("file")
+    arrive_parser.add_argument(
+        "--uri", default=None, help="source_uri to record (default: the given path)"
+    )
+    arrive_parser.add_argument("--mime", default=None, help="override the guessed mime type")
+    arrive_parser.set_defaults(handler=_cmd_arrive)
+
+    believe_parser = sub.add_parser("believe", help="record a belief (prose)")
+    believe_parser.add_argument("text")
+    believe_parser.set_defaults(handler=_cmd_believe)
+
+    link_parser = sub.add_parser("link", help="link a claim to a span of live evidence")
+    link_parser.add_argument("claim", help="belief digest or value-fact claim id")
+    link_parser.add_argument("target", help="digest of the evidence blob")
+    link_parser.add_argument("--offset", type=int, default=0)
+    link_parser.add_argument(
+        "--length", type=int, default=None, help="default: from offset to the end of the blob"
+    )
+    link_parser.add_argument("--relation", choices=["supports", "contradicts"], default="supports")
+    link_parser.set_defaults(handler=_cmd_link)
+
+    topic_parser = sub.add_parser("topic", help="create a topic")
+    topic_parser.add_argument("id")
+    topic_parser.add_argument("--name", default=None)
+    topic_parser.set_defaults(handler=_cmd_topic)
+
+    fact_parser = sub.add_parser("fact", help="record a value/decision/name fact")
+    fact_parser.add_argument("claim", help="the opaque claim key")
+    fact_parser.add_argument("kind", choices=["value", "decision", "name"])
+    fact_parser.add_argument("value", help="parsed as a JSON scalar when possible, else kept as a string")
+    fact_parser.add_argument(
+        "--cite",
+        action="append",
+        metavar="HASH[:OFFSET[:LENGTH]]",
+        help="value facts require at least one (repeatable)",
+    )
+    fact_parser.set_defaults(handler=_cmd_fact)
+
+    file_parser = sub.add_parser("file", help="file an item into a topic (a membership fact)")
+    file_parser.add_argument("topic")
+    file_parser.add_argument("item", help="evidence/belief digest or fact claim id")
+    file_parser.set_defaults(handler=_cmd_file)
+
+    fold_parser = sub.add_parser("fold", help="print the current picture")
+    fold_parser.add_argument("--seq", type=int, default=None, help="fold as of this seq")
+    fold_parser.add_argument("--json", action="store_true", dest="as_json")
+    fold_parser.add_argument("--full", action="store_true", help="show full ids, not truncated ones")
+    fold_parser.set_defaults(handler=_cmd_fold)
+
+    log_parser = sub.add_parser("log", help="list events in seq order")
+    log_parser.add_argument("--tail", type=int, default=None)
+    log_parser.add_argument("--full", action="store_true", help="show full ids, not truncated ones")
+    log_parser.set_defaults(handler=_cmd_log)
+
+    sub.add_parser("verify", help="check chain integrity").set_defaults(handler=_cmd_verify)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        return args.handler(args)
+    except CliError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+
+
+def _open(root: Path) -> tuple[Contract, Log]:
+    cas = CAS.local(root / "cas")
+    log = Log(root / "log.db", cas)
+    return Contract(cas, log), log
+
+
+def _read_bytes(path: str) -> bytes:
+    try:
+        return Path(path).read_bytes()
+    except OSError as error:
+        raise CliError(str(error)) from None
+
+
+def _blob_size(contract: Contract, digest: str) -> int:
+    try:
+        return len(contract.resolve(digest))
+    except KeyError:
+        raise CliError(f"no blob {digest[:12]} in the CAS") from None
+
+
+def _write(contract: Contract, event: dict, author: str) -> int:
+    result = contract.append(event, author)
+    if isinstance(result, Reject):
+        detail = f" ({result.detail})" if result.detail else ""
+        print(f"rejected: {result.reason}{detail}")
+        return 1
+    print(f"accepted: seq {result.event.seq}  {result.event.hash[:12]}")
+    return 0
+
+
+def _cmd_init(args) -> int:
+    root = Path(args.root).expanduser()
+    _, log = _open(root)
+    head = log.head()
+    print(f"store ready: {root} (events: {head.seq if head else 0})")
+    return 0
+
+
+def _cmd_put(args) -> int:
+    contract, _ = _open(Path(args.root).expanduser())
+    print(contract.put(_read_bytes(args.file)))
+    return 0
+
+
+def _cmd_arrive(args) -> int:
+    contract, _ = _open(Path(args.root).expanduser())
+    data = _read_bytes(args.file)
+    payload: dict = {"sha256": contract.put(data), "size": len(data)}
+    mime = args.mime or mimetypes.guess_type(args.file)[0]
+    if mime:
+        payload["mime"] = mime
+    payload["source_uri"] = args.uri or args.file
+    return _write(contract, {"type": "evidence-arrived", "payload": payload}, args.author)
+
+
+def _cmd_believe(args) -> int:
+    contract, _ = _open(Path(args.root).expanduser())
+    digest = contract.put(args.text.encode("utf-8"))
+    return _write(contract, {"type": "belief-added", "payload": {"sha256": digest}}, args.author)
+
+
+def _cmd_link(args) -> int:
+    contract, _ = _open(Path(args.root).expanduser())
+    length = args.length
+    if length is None:
+        length = _blob_size(contract, args.target) - args.offset
+    payload = {
+        "claim": args.claim,
+        "target": {"hash": args.target, "offset": args.offset, "length": length},
+        "relation": args.relation,
+    }
+    return _write(contract, {"type": "link", "payload": payload}, args.author)
+
+
+def _cmd_topic(args) -> int:
+    contract, _ = _open(Path(args.root).expanduser())
+    payload: dict = {"id": args.id}
+    if args.name is not None:
+        payload["name"] = args.name
+    return _write(contract, {"type": "topic-create", "payload": payload}, args.author)
+
+
+def _cmd_fact(args) -> int:
+    contract, _ = _open(Path(args.root).expanduser())
+    payload: dict = {
+        "claim": args.claim,
+        "kind": args.kind,
+        "value": _parse_scalar(args.value),
+    }
+    cites = [_parse_cite(contract, spec) for spec in args.cite or []]
+    if cites:
+        payload["cites"] = cites
+    return _write(contract, {"type": "fact-added", "payload": payload}, args.author)
+
+
+def _cmd_file(args) -> int:
+    contract, _ = _open(Path(args.root).expanduser())
+    payload = {
+        "claim": membership_key(args.topic, args.item),
+        "kind": "membership",
+        "value": args.item,
+    }
+    return _write(contract, {"type": "fact-added", "payload": payload}, args.author)
+
+
+def _parse_scalar(text: str):
+    """The text as a JSON scalar when it parses to one, else the raw string."""
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return text
+    if parsed is None or isinstance(parsed, (str, int, float, bool)):
+        return parsed
+    return text
+
+
+def _parse_cite(contract: Contract, spec: str) -> dict:
+    parts = spec.split(":")
+    if len(parts) > 3:
+        raise CliError(f"bad --cite {spec!r} (expected HASH[:OFFSET[:LENGTH]])")
+    try:
+        offset = int(parts[1]) if len(parts) > 1 and parts[1] else 0
+        length = int(parts[2]) if len(parts) > 2 and parts[2] else None
+    except ValueError:
+        raise CliError(f"bad --cite {spec!r} (offsets must be integers)") from None
+    if length is None:
+        length = _blob_size(contract, parts[0]) - offset
+    return {"hash": parts[0], "offset": offset, "length": length}
+
+
+def _cmd_fold(args) -> int:
+    contract, log = _open(Path(args.root).expanduser())
+    folded = contract.fold(args.seq)
+    if args.as_json:
+        print(json.dumps(_fold_to_json(folded), indent=2, sort_keys=True))
+        return 0
+    print(_format_fold(folded, contract, log, full=args.full))
+    return 0
+
+
+def _cmd_log(args) -> int:
+    _, log = _open(Path(args.root).expanduser())
+    events = list(log.events())
+    if args.tail is not None:
+        events = events[-args.tail :]
+    for event in events:
+        print(
+            f"{event.seq:>4}  {event.type!s:<16} {event.author:<6}"
+            f" {_short(event.hash, args.full)}  {_summarize(event, args.full)}"
+        )
+    return 0
+
+
+def _cmd_verify(args) -> int:
+    contract, log = _open(Path(args.root).expanduser())
+    head = log.head()
+    if contract.verify():
+        suffix = f", head {head.hash[:12]}" if head else ""
+        print(f"chain ok: {head.seq if head else 0} events{suffix}")
+        return 0
+    print("CHAIN BROKEN: verify() failed")
+    return 1
+
+
+def _claim_strings(log: Log) -> dict[tuple[FactKind, str], str]:
+    """Recover claim keys from the log — the fold itself keeps only their hashes."""
+    index: dict[tuple[FactKind, str], str] = {}
+    for event in log.events():
+        if event.type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
+            payload = event.payload
+            index[(FactKind(payload["kind"]), claim_id(payload["claim"]))] = payload["claim"]
+    return index
+
+
+def _short(value: str, full: bool) -> str:
+    return value if full else value[:12]
+
+
+def _excerpt(contract: Contract, digest: str) -> str:
+    try:
+        text = " ".join(contract.resolve(digest).decode("utf-8", errors="replace").split())
+    except KeyError:
+        return "(prose missing from the CAS)"
+    return text[:64] + "..." if len(text) > 64 else text
+
+
+def _format_fold(folded: Fold, contract: Contract, log: Log, *, full: bool) -> str:
+    claims = _claim_strings(log)
+    lines = [f"fold at seq {folded.seq}"]
+
+    if folded.topics:
+        lines.append(f"\ntopics ({len(folded.topics)})")
+        for topic_id in sorted(folded.topics):
+            topic = folded.topics[topic_id]
+            label = f' "{topic.name}"' if topic.name else ""
+            bits = []
+            if topic.subtopics:
+                bits.append("subtopics: " + ", ".join(sorted(topic.subtopics)))
+            if topic.see_also:
+                bits.append("see-also: " + ", ".join(sorted(topic.see_also)))
+            extra = f"  ({'; '.join(bits)})" if bits else ""
+            lines.append(f"  {topic_id}{label}{extra}")
+
+    if folded.beliefs:
+        lines.append(f"\nbeliefs ({len(folded.beliefs)})")
+        for digest in sorted(folded.beliefs, key=lambda d: folded.beliefs[d].seq):
+            belief = folded.beliefs[digest]
+            lines.append(
+                f'  {belief.standing:<15} {_short(digest, full)}  "{_excerpt(contract, digest)}"'
+            )
+
+    if folded.evidence:
+        lines.append(f"\nevidence ({len(folded.evidence)})")
+        for digest in sorted(folded.evidence):
+            evidence = folded.evidence[digest]
+            meta = "  ".join(
+                part
+                for part in (
+                    evidence.mime,
+                    f"{evidence.size} B" if evidence.size is not None else None,
+                    evidence.source_uri,
+                )
+                if part
+            )
+            lines.append(f"  {_short(digest, full)}  {meta}".rstrip())
+
+    if folded.facts:
+        lines.append(f"\nregistry ({len(folded.facts)})")
+        for kind, fact_id in sorted(folded.facts, key=lambda key: (key[0].value, key[1])):
+            fact = folded.facts[(kind, fact_id)]
+            label = claims.get((kind, fact_id), _short(fact_id, full))
+            if kind == FactKind.MEMBERSHIP:
+                pair = parse_membership_key(label)
+                if pair is not None:
+                    lines.append(f"  membership {pair[0]} <- {_short(pair[1], full)}")
+                    continue
+            lines.append(f"  {kind!s:<10} {label} = {fact.value!r}")
+
+    if folded.membership:
+        lines.append("\nmembership")
+        for topic_id in sorted(folded.membership):
+            items = ", ".join(
+                _short(item, full) for item in sorted(folded.membership[topic_id])
+            )
+            lines.append(f"  {topic_id}: {items}")
+
+    if folded.names:
+        lines.append("\nnames")
+        for name in sorted(folded.names):
+            lines.append(f"  {name!r} -> {folded.names[name]}")
+
+    if folded.sensitivity:
+        lines.append("\nsensitivity")
+        for digest in sorted(folded.sensitivity):
+            level = folded.sensitivity[digest]
+            lines.append(f"  {_short(digest, full)}" + (f"  ({level})" if level else ""))
+
+    if folded.misc:
+        count = len(folded.misc)
+        shown = ", ".join(_short(item, full) for item in folded.misc[:10])
+        more = f" (+{count - 10} more)" if count > 10 else ""
+        lines.append(f"\nmisc ({count}): {shown}{more}")
+
+    return "\n".join(lines)
+
+
+def _summarize(event: Event, full: bool) -> str:
+    payload = event.payload
+    summary = json.dumps(payload, ensure_ascii=False)
+    if event.type == EventType.REJECTED_CLAIM:
+        refused = payload.get("event", {}).get("type")
+        summary = f"{payload['reason']}  (refused {refused})"
+    elif event.type == EventType.FACT_ADDED or event.type == EventType.FACT_REPLACED:
+        summary = f"{payload['kind']}  {payload['claim']} = {payload['value']!r}"
+        if payload["kind"] == "membership":
+            pair = parse_membership_key(payload["claim"])
+            if pair is not None:
+                summary = f"membership  {pair[0]} <- {_short(pair[1], full)}"
+    elif event.type == EventType.EVIDENCE_ARRIVED:
+        uri = f"  {payload['source_uri']}" if payload.get("source_uri") else ""
+        summary = _short(payload["sha256"], full) + uri
+    elif event.type == EventType.BELIEF_ADDED:
+        summary = _short(payload["sha256"], full)
+    elif event.type == EventType.WITHDRAW:
+        summary = f"{_short(payload['target'], full)}  ({payload['reason']})"
+    elif event.type == EventType.EDGE:
+        summary = f"{payload['from']} -> {payload['to']}  ({payload['relation']})"
+    elif event.type == EventType.LINK:
+        target = payload["target"]["hash"]
+        summary = (
+            f"{_short(payload['claim'], full)} -> {_short(target, full)}  ({payload['relation']})"
+        )
+    elif event.type == EventType.TOPIC_CREATE:
+        summary = payload["id"] + (f'  "{payload["name"]}"' if payload.get("name") else "")
+    elif event.type == EventType.SENSITIVITY_MARK:
+        level = f"  ({payload['level']})" if payload.get("level") else ""
+        summary = _short(payload["target"], full) + level
+    return summary if full else summary[:80]
