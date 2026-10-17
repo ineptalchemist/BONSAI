@@ -111,6 +111,22 @@ def _parser() -> argparse.ArgumentParser:
     file_parser.add_argument("item", help="artifact or belief digest, or a fact claim id")
     file_parser.set_defaults(handler=_cmd_file)
 
+    withdraw_parser = sub.add_parser("withdraw", help="revoke an earlier event")
+    withdraw_parser.add_argument(
+        "target",
+        help="an event hash, or a live artifact/belief digest (resolved to its event)",
+    )
+    withdraw_parser.add_argument(
+        "--reason",
+        choices=["replaced", "false"],
+        required=True,
+        help="replaced (superseded by a later write) or false (refuted); mandatory",
+    )
+    withdraw_parser.add_argument(
+        "--text", default=None, help="a stated reason (optional, but the reader surfaces its absence)"
+    )
+    withdraw_parser.set_defaults(handler=_cmd_withdraw)
+
     sync_parser = sub.add_parser(
         "sync", help="record every changed file under a directory as artifacts"
     )
@@ -300,6 +316,41 @@ def _cmd_file(args) -> int:
         "value": args.item,
     }
     return _write(contract, {"type": "fact-added", "payload": payload}, args.author)
+
+
+def _cmd_withdraw(args) -> int:
+    contract, log = _open(Path(args.root).expanduser())
+    target = _resolve_withdraw_target(contract, log, args.target)
+    payload: dict = {"target": target, "reason": args.reason}
+    if args.text is not None:
+        payload["reasonText"] = args.text
+    return _write(contract, {"type": "withdraw", "payload": payload}, args.author)
+
+
+def _resolve_withdraw_target(contract: Contract, log: Log, spec: str) -> str:
+    """The event hash to withdraw: the given hash, or the live event behind a digest.
+
+    A `withdraw` targets an *event*, not a piece of content, so a digest is
+    resolved to the event the fold currently holds for it (an artifact or belief
+    is withdrawn by revoking its arrival). Facts, links, edges, and marks have no
+    content digest — pass their event hash, which `bonsai log --full` shows.
+    """
+    if log.get_by_hash(spec) is not None:
+        return spec
+    folded = contract.fold()
+    if spec in folded.artifacts:
+        seq = folded.artifacts[spec].seq
+    elif spec in folded.beliefs:
+        seq = folded.beliefs[spec].seq
+    else:
+        raise CliError(
+            f"no event or live artifact/belief matches {spec!r} "
+            "(pass an event hash from `bonsai log --full`)"
+        )
+    event = log.event_at(seq)
+    if event is None:
+        raise CliError(f"the live event for {spec!r} is missing from the log")
+    return event.hash
 
 
 def _scan(root: Path, include: list[str], exclude: list[str]) -> list[Path]:

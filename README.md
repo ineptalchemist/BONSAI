@@ -88,6 +88,7 @@ uv run bonsai --help                          # or: python -m bonsai
 uv run bonsai arrive paper.pdf --uri work/paper.pdf
 uv run bonsai believe "mixing tasks hurts retrieval"
 uv run bonsai link <belief-digest> <artifact-digest> --offset 0 --length 120
+uv run bonsai withdraw <digest> --reason false --text "misread the source"
 uv run bonsai topic retrieval --name "Retrieval"
 uv run bonsai fold                            # the picture for eyes; --json for machines
 uv run bonsai log --tail 20
@@ -105,6 +106,13 @@ unchanged bytes record nothing). It is manual by design — run it at
 checkpoints; the same command on a timer would make it automatic. Tag arrivals
 with `--kind`: `source` for primary material, `note` for your own commentary,
 `decision` for authored acts (`arrive` takes the same flag per file).
+
+`withdraw` revokes an earlier event: pass a live artifact or belief digest (it
+resolves to that content's live event) or a raw event hash — `log --full` shows
+those, and facts, links, edges, and sensitivity marks have no digest to pass
+instead. `--reason` is mandatory (`false` to refute, `replaced` when a later
+write supersedes); `--text` is the stated reason. A withdraw of a withdraw is
+refused (the scar is not revocable).
 
 The store lives in `~/.bonsai/` by default (`--root` or `$BONSAI_ROOT` to
 override) and is created owner-only (0700 directory, 0600 files): fact values

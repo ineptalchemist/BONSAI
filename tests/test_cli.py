@@ -5,6 +5,16 @@ import json
 from bonsai.cli import main
 
 
+def _events_from_log(out: str) -> list[tuple[int, str, str]]:
+    """Parse `bonsai log --full` rows into (seq, type, hash)."""
+    rows = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[0].isdigit():
+            rows.append((int(parts[0]), parts[1], parts[3]))
+    return rows
+
+
 def test_cli_full_flow(tmp_path, capsys):
     root = str(tmp_path / "store")
     assert main(["--root", root, "init"]) == 0
@@ -167,6 +177,55 @@ def test_cli_verify_reports_broken_content(tmp_path, capsys):
     assert main(["--root", root, "verify"]) == 1
     out = capsys.readouterr().out
     assert "chain ok" in out and "CONTENT BROKEN" in out
+
+
+def test_cli_withdraw_by_digest_and_by_event_hash(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    paper = tmp_path / "paper.txt"
+    paper.write_bytes(b"to be revoked")
+    assert main(["--root", root, "put", str(paper)]) == 0
+    digest = capsys.readouterr().out.strip()
+    assert main(["--root", root, "arrive", str(paper)]) == 0
+    capsys.readouterr()
+
+    # by digest: resolved to the arrival event
+    assert main(["--root", root, "withdraw", digest, "--reason", "false", "--text", "wrong file"]) == 0
+    assert "accepted" in capsys.readouterr().out
+    assert main(["--root", root, "fold", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["artifacts"] == {}
+
+    # a second attempt has no live event to resolve
+    assert main(["--root", root, "withdraw", digest, "--reason", "false"]) == 1
+    assert "no event or live artifact/belief" in capsys.readouterr().err
+
+
+def test_cli_withdraw_by_event_hash_refuses_un_withdraw(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    paper = tmp_path / "p.txt"
+    paper.write_bytes(b"revocable")
+    assert main(["--root", root, "arrive", str(paper)]) == 0
+
+    assert main(["--root", root, "log", "--full"]) == 0
+    arrival = _events_from_log(capsys.readouterr().out)[0]
+    assert arrival[1] == "artifact-arrived"
+
+    assert main(["--root", root, "withdraw", arrival[2], "--reason", "false"]) == 0
+    assert "accepted" in capsys.readouterr().out
+
+    assert main(["--root", root, "log", "--full"]) == 0
+    withdraw = _events_from_log(capsys.readouterr().out)[1]
+    assert withdraw[1] == "withdraw"
+
+    # D19: the gate refuses a withdraw of a withdraw, and records the refusal
+    assert main(["--root", root, "withdraw", withdraw[2], "--reason", "false"]) == 1
+    assert "withdraw-target-invalid" in capsys.readouterr().out
+
+
+def test_cli_withdraw_unknown_target(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    assert main(["--root", root, "withdraw", "deadbeef", "--reason", "false"]) == 1
+    assert "no event or live artifact/belief" in capsys.readouterr().err
 
 
 def test_cli_show_writes_exact_bytes(tmp_path, capsysbinary):
