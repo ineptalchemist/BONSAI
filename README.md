@@ -1,9 +1,11 @@
 # bonsai
 
-An append-only, content-addressed, hash-chained event log of **evidence**,
+An append-only, content-addressed, hash-chained event log of **artifacts**,
 **beliefs**, and **facts**, from which a deterministic, model-free fold
-(`view = fold(log)`) is computed. Memory is organized by **topics** (a DAG),
-never folders. taproot is the first consumer — its arbiter reads the fold.
+(`view = fold(log)`) is computed. *Evidence* is a role, not a kind: an artifact
+becomes evidence for a claim when a `supports` link grounds the claim in a span
+of it. Memory is organized by **topics** (a DAG), never folders. taproot is the
+first consumer — its arbiter reads the fold.
 
 **Status:** the v1 substrate is built: identity, CAS, hash-chained log with the
 write-gate, the fold, the read/write contract, and verifiable checkpoints —
@@ -18,18 +20,18 @@ taproot integration.
   `{hash, offset, length}` span, and the span is the atomic unit. Topic ids are
   the one deliberate exception: opaque, permanent, and not name-derived.
 - **The log is authoritative; the fold is a disposable projection.** Ten event
-  types: `evidence-arrived`, `belief-added`, `fact-added`, `fact-replaced`,
+  types: `artifact-arrived`, `belief-added`, `fact-added`, `fact-replaced`,
   `link`, `edge`, `withdraw`, `rejected-claim`, `sensitivity-mark`,
   `topic-create`. Nothing is edited or deleted; every correction is an append,
   and every refused write is recorded as a `rejected-claim`, never dropped.
 - **Trust is derived, never stored.** A belief's standing is a pure function of
   its live links: at least one live `supports` → *substantiated*; no links →
   *hypothesis*; links but no live support → *unsubstantiated*. Refuting or
-  withdrawing evidence moves a belief to *unsubstantiated* without writing
+  withdrawing an artifact moves a belief to *unsubstantiated* without writing
   anything to the belief itself.
 - **Facts are the keyed registry** — `value` / `decision` / `membership` /
   `name`. Latest wins per `(kind, claim key)`, with replacement history in the
-  log. A `value` fact must cite live evidence.
+  log. A `value` fact must cite a live artifact.
 - **Withdrawal is one event** — `{target, reason: replaced|false, reasonText?}`
   — reason mandatory, targeting any earlier event, and monotonic: you never
   withdraw a withdraw; recovery is a fresh add and the scar remains.
@@ -72,7 +74,7 @@ taproot integration.
 uv run bonsai --help                          # or: python -m bonsai
 uv run bonsai arrive paper.pdf --uri work/paper.pdf
 uv run bonsai believe "mixing tasks hurts retrieval"
-uv run bonsai link <belief-digest> <evidence-digest> --offset 0 --length 120
+uv run bonsai link <belief-digest> <artifact-digest> --offset 0 --length 120
 uv run bonsai topic retrieval --name "Retrieval"
 uv run bonsai fold                            # the picture for eyes; --json for machines
 uv run bonsai log --tail 20
@@ -85,7 +87,7 @@ uv run bonsai diff <digest-a> <digest-b>
 ```
 
 `sync` walks a directory and records every changed file byte-for-byte as
-evidence (dotfiles skipped; default glob `*.md`; dedupe comes from the log, so
+artifacts (dotfiles skipped; default glob `*.md`; dedupe comes from the log, so
 unchanged bytes record nothing). It is manual by design — run it at
 checkpoints; the same command on a timer would make it automatic.
 

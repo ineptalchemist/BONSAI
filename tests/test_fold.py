@@ -21,10 +21,10 @@ def log(tmp_path: Path, cas: CAS) -> Log:
     return Log(tmp_path / "log.db", cas)
 
 
-def arrive(log: Log, cas: CAS, data: bytes = b"evidence bytes"):
+def arrive(log: Log, cas: CAS, data: bytes = b"artifact bytes"):
     digest = cas.put(data)
     result = log.append(
-        {"type": "evidence-arrived", "payload": {"sha256": digest}}, "human"
+        {"type": "artifact-arrived", "payload": {"sha256": digest}}, "human"
     )
     assert isinstance(result, Accept)
     return digest, result.event
@@ -67,7 +67,7 @@ def test_empty_log_folds_empty(log):
     result = fold(log)
     assert result.seq == 0
     assert result.topics == {}
-    assert result.evidence == {}
+    assert result.artifacts == {}
     assert result.beliefs == {}
     assert result.facts == {}
     assert result.misc == []
@@ -82,18 +82,18 @@ def test_belief_hypothesis(log, cas):
 
 
 def test_belief_substantiated(log, cas):
-    evidence, _ = arrive(log, cas)
+    artifact, _ = arrive(log, cas)
     belief = cas.put(b"grounded claim")
     log.append({"type": "belief-added", "payload": {"sha256": belief}}, "human")
-    link(log, belief, span(evidence, 0, 5))
+    link(log, belief, span(artifact, 0, 5))
     assert fold(log).beliefs[belief].standing == "substantiated"
 
 
 def test_belief_unsubstantiated_after_refutation(log, cas):
-    evidence, arrival = arrive(log, cas)
+    artifact, arrival = arrive(log, cas)
     belief = cas.put(b"doomed claim")
     log.append({"type": "belief-added", "payload": {"sha256": belief}}, "human")
-    link(log, belief, span(evidence, 0, 5))
+    link(log, belief, span(artifact, 0, 5))
     assert fold(log).beliefs[belief].standing == "substantiated"
 
     withdraw = log.append(
@@ -117,8 +117,8 @@ def test_latest_wins_on_claim(log):
 
 
 def test_fact_replaced_supersedes(log, cas):
-    evidence, _ = arrive(log, cas)
-    assert isinstance(fact(log, "deploy", "value", "aaa", cites=[span(evidence, 0, 3)]), Accept)
+    artifact, _ = arrive(log, cas)
+    assert isinstance(fact(log, "deploy", "value", "aaa", cites=[span(artifact, 0, 3)]), Accept)
     replaced = log.append(
         {
             "type": "fact-replaced",
@@ -126,7 +126,7 @@ def test_fact_replaced_supersedes(log, cas):
                 "claim": "deploy",
                 "kind": "value",
                 "value": "bbb",
-                "cites": [span(evidence, 0, 3)],
+                "cites": [span(artifact, 0, 3)],
             },
         },
         "human",
@@ -134,7 +134,7 @@ def test_fact_replaced_supersedes(log, cas):
     assert isinstance(replaced, Accept)
     entry = fold(log).facts[(FactKind.VALUE, claim_id("deploy"))]
     assert entry.value == "bbb"
-    assert entry.cites == [Span.from_pointer(span(evidence, 0, 3))]
+    assert entry.cites == [Span.from_pointer(span(artifact, 0, 3))]
 
 
 def test_withdraw_removes_from_live_view(log, cas):
@@ -156,7 +156,7 @@ def test_withdraw_removes_from_live_view(log, cas):
 
 def test_misc_renders_unfiled(log, cas):
     topic(log, "t1")
-    evidence, _ = arrive(log, cas)
+    artifact, _ = arrive(log, cas)
     belief = cas.put(b"filed belief")
     log.append({"type": "belief-added", "payload": {"sha256": belief}}, "human")
     assert isinstance(fact(log, membership_key("t1", belief), "membership", belief), Accept)
@@ -164,7 +164,7 @@ def test_misc_renders_unfiled(log, cas):
     result = fold(log)
     assert result.membership == {"t1": {belief}}
     assert belief not in result.misc
-    assert evidence in result.misc
+    assert artifact in result.misc
 
 
 def test_cycle_backstop(tmp_path, cas):
@@ -218,19 +218,19 @@ def test_traversal_dedupes(log):
 
 
 def test_sensitivity_inheritance(log, cas):
-    evidence, _ = arrive(log, cas, b"private source")
+    artifact, _ = arrive(log, cas, b"private source")
     belief = cas.put(b"citing belief")
     log.append({"type": "belief-added", "payload": {"sha256": belief}}, "human")
-    link(log, belief, span(evidence, 0, 7))
-    assert isinstance(fact(log, "k", "value", 1, cites=[span(evidence, 0, 3)]), Accept)
+    link(log, belief, span(artifact, 0, 7))
+    assert isinstance(fact(log, "k", "value", 1, cites=[span(artifact, 0, 3)]), Accept)
     mark = log.append(
-        {"type": "sensitivity-mark", "payload": {"target": evidence, "level": "confidential"}},
+        {"type": "sensitivity-mark", "payload": {"target": artifact, "level": "confidential"}},
         "human",
     )
     assert isinstance(mark, Accept)
 
     result = fold(log)
-    assert result.sensitivity[evidence] == "confidential"
+    assert result.sensitivity[artifact] == "confidential"
     assert result.sensitivity[belief] is None
     assert result.sensitivity[claim_id("k")] is None
 
@@ -260,10 +260,10 @@ def test_names_registry(log):
 
 
 def test_fold_is_pure(log, cas):
-    evidence, arrival = arrive(log, cas)
+    artifact, arrival = arrive(log, cas)
     belief = cas.put(b"claim")
     log.append({"type": "belief-added", "payload": {"sha256": belief}}, "human")
-    link(log, belief, span(evidence, 0, 3))
+    link(log, belief, span(artifact, 0, 3))
     assert fold(log) == fold(log)
     assert fold(log, seq=arrival.seq) == fold(log, seq=arrival.seq)
 
@@ -283,7 +283,7 @@ def test_golden_log_fold(tmp_path, cas):
     topic(log, "t2")
     assert isinstance(
         log.append(
-            {"type": "evidence-arrived", "payload": {"sha256": e1, "mime": "text/plain"}},
+            {"type": "artifact-arrived", "payload": {"sha256": e1, "mime": "text/plain"}},
             "human",
         ),
         Accept,
@@ -315,7 +315,7 @@ def test_golden_log_fold(tmp_path, cas):
         Accept,
     )
 
-    e2_arrival = log.append({"type": "evidence-arrived", "payload": {"sha256": e2}}, "human")
+    e2_arrival = log.append({"type": "artifact-arrived", "payload": {"sha256": e2}}, "human")
     assert isinstance(e2_arrival, Accept)
     assert isinstance(log.append({"type": "belief-added", "payload": {"sha256": b2}}, "human"), Accept)
     link(log, b2, span(e2, 0, 5))
@@ -341,8 +341,8 @@ def test_golden_log_fold(tmp_path, cas):
     assert result.topics["t1"].subtopics == {"t2"}
     assert result.topics["t2"].ancestors(result.topics) == {"t1"}
 
-    assert set(result.evidence) == {e1}
-    assert result.evidence[e1].mime == "text/plain"
+    assert set(result.artifacts) == {e1}
+    assert result.artifacts[e1].mime == "text/plain"
     assert result.beliefs[b1].standing == "substantiated"
     assert result.beliefs[b2].standing == "unsubstantiated"
 

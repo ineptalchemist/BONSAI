@@ -71,10 +71,10 @@ def test_put_and_append_through_contract(contract):
     digest = contract.put(b"payload")
     assert contract.resolve(digest) == b"payload"
     result = contract.append(
-        {"type": "evidence-arrived", "payload": {"sha256": digest}}, "human"
+        {"type": "artifact-arrived", "payload": {"sha256": digest}}, "human"
     )
     assert isinstance(result, Accept)
-    assert contract.fold().evidence[digest].digest == digest
+    assert contract.fold().artifacts[digest].digest == digest
 
 
 def test_verify_delegates_to_the_chain(contract):

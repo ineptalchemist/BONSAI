@@ -22,15 +22,15 @@ def test_cli_full_flow(tmp_path, capsys):
     assert main(["--root", root, "fold", "--json"]) == 0
     folded = json.loads(capsys.readouterr().out)
     belief = next(iter(folded["beliefs"]))
-    evidence = next(iter(folded["evidence"]))
+    artifact = next(iter(folded["artifacts"]))
 
-    assert main(["--root", root, "link", belief, evidence]) == 0
+    assert main(["--root", root, "link", belief, artifact]) == 0
     assert main(["--root", root, "fold"]) == 0
     assert "substantiated" in capsys.readouterr().out
 
     assert main(["--root", root, "log", "--tail", "10"]) == 0
     out = capsys.readouterr().out
-    assert "evidence-arrived" in out
+    assert "artifact-arrived" in out
     assert "rejected-claim" not in out
 
     assert main(["--root", root, "verify"]) == 0
@@ -58,19 +58,19 @@ def test_cli_fact_file_and_topic(tmp_path, capsys):
     assert main(["--root", root, "arrive", str(paper)]) == 0
     capsys.readouterr()
     assert main(["--root", root, "fold", "--json"]) == 0
-    evidence = next(iter(json.loads(capsys.readouterr().out)["evidence"]))
+    artifact = next(iter(json.loads(capsys.readouterr().out)["artifacts"]))
 
     assert main(["--root", root, "topic", "t1", "--name", "One"]) == 0
-    assert main(["--root", root, "file", "t1", evidence]) == 0
+    assert main(["--root", root, "file", "t1", artifact]) == 0
     assert (
-        main(["--root", root, "fact", "deploy.hash", "value", "abc", "--cite", f"{evidence}:0:5"])
+        main(["--root", root, "fact", "deploy.hash", "value", "abc", "--cite", f"{artifact}:0:5"])
         == 0
     )
     capsys.readouterr()
 
     assert main(["--root", root, "fold", "--json"]) == 0
     folded = json.loads(capsys.readouterr().out)
-    assert folded["membership"] == {"t1": [evidence]}
+    assert folded["membership"] == {"t1": [artifact]}
     assert any(record["kind"] == "value" for record in folded["facts"])
 
     # a value fact with no cite is refused by the gate

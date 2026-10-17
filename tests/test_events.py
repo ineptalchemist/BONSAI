@@ -11,7 +11,7 @@ def _pointer(offset: int = 0, length: int = 1) -> dict:
 
 
 VALID: dict[str, dict] = {
-    "evidence-arrived": {
+    "artifact-arrived": {
         "sha256": H,
         "size": 10,
         "mime": "text/plain",
@@ -60,7 +60,7 @@ def test_missing_required_fields():
 
 
 def test_bad_digest_shapes():
-    assert validate_event("evidence-arrived", {"sha256": "xyz"}) != []
+    assert validate_event("artifact-arrived", {"sha256": "xyz"}) != []
     assert validate_event("withdraw", {"target": "A" * 64, "reason": "false"}) != []
     assert validate_event("link", {"claim": "short", "target": _pointer(), "relation": "supports"}) != []
 
@@ -102,6 +102,6 @@ def test_value_must_be_scalar():
     assert validate_event("fact-added", {"claim": "k", "kind": "decision", "value": None}) == []
 
 
-def test_evidence_kind_restricted():
-    assert validate_event("evidence-arrived", {"sha256": H, "kind": "guessing"}) != []
-    assert validate_event("evidence-arrived", {"sha256": H, "kind": "decision"}) == []
+def test_artifact_kind_restricted():
+    assert validate_event("artifact-arrived", {"sha256": H, "kind": "guessing"}) != []
+    assert validate_event("artifact-arrived", {"sha256": H, "kind": "decision"}) == []

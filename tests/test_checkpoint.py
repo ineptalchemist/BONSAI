@@ -23,15 +23,15 @@ def log(tmp_path: Path, cas: CAS) -> Log:
 
 def _seed(log: Log, cas: CAS) -> None:
     """A small log whose fold exercises every pool, for round-trip coverage."""
-    evidence = cas.put(b"source bytes")
+    artifact = cas.put(b"source bytes")
     belief = cas.put(b"a belief")
-    span = {"hash": evidence, "offset": 0, "length": 6}
+    span = {"hash": artifact, "offset": 0, "length": 6}
     assert isinstance(
         log.append({"type": "topic-create", "payload": {"id": "t1", "name": "One"}}, "human"),
         Accept,
     )
     assert isinstance(
-        log.append({"type": "evidence-arrived", "payload": {"sha256": evidence}}, "human"),
+        log.append({"type": "artifact-arrived", "payload": {"sha256": artifact}}, "human"),
         Accept,
     )
     assert isinstance(
@@ -79,7 +79,7 @@ def _seed(log: Log, cas: CAS) -> None:
         Accept,
     )
     assert isinstance(
-        log.append({"type": "sensitivity-mark", "payload": {"target": evidence}}, "human"),
+        log.append({"type": "sensitivity-mark", "payload": {"target": artifact}}, "human"),
         Accept,
     )
 

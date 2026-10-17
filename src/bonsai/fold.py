@@ -30,8 +30,8 @@ from .identity import Span, canonical_json, claim_id
 from .log import Event, Log
 
 __all__ = [
+    "Artifact",
     "Belief",
-    "Evidence",
     "Fact",
     "Fold",
     "Topic",
@@ -73,14 +73,14 @@ class Topic:
 
 
 @dataclass
-class Evidence:
+class Artifact:
     digest: str
     size: int | None
     mime: str | None
     source_uri: str | None
     kind: str | None  # "decision" or None
     author: str
-    seq: int  # the seq of its evidence-arrived (provenance)
+    seq: int  # the seq of its artifact-arrived (provenance)
 
 
 @dataclass
@@ -106,7 +106,7 @@ class Fold:
     seq: int  # the log seq this fold covers (inclusive)
     topics: dict[str, Topic]
     membership: dict[str, set[str]]  # topic id -> set of item ids
-    evidence: dict[str, Evidence]  # digest -> Evidence (live)
+    artifacts: dict[str, Artifact]  # digest -> Artifact (live)
     beliefs: dict[str, Belief]  # digest -> Belief (live)
     facts: dict[tuple[FactKind, str], Fact]  # (kind, claim id) -> Fact (latest live)
     names: dict[str, str]  # name-string -> id (latest live name-fact)
@@ -163,7 +163,7 @@ def fold(log: Log, seq: int | None = None) -> Fold:
         if event.type != EventType.REJECTED_CLAIM and event.hash not in dead
     ]
 
-    evidence: dict[str, Evidence] = {}
+    artifacts: dict[str, Artifact] = {}
     beliefs: dict[str, Belief] = {}
     topics: dict[str, Topic] = {}
     create_names: dict[str, str] = {}
@@ -175,10 +175,10 @@ def fold(log: Log, seq: int | None = None) -> Fold:
 
     for event in live:
         payload = event.payload
-        if event.type == EventType.EVIDENCE_ARRIVED:
+        if event.type == EventType.ARTIFACT_ARRIVED:
             digest = payload["sha256"]
-            if digest not in evidence:
-                evidence[digest] = Evidence(
+            if digest not in artifacts:
+                artifacts[digest] = Artifact(
                     digest=digest,
                     size=payload.get("size"),
                     mime=payload.get("mime"),
@@ -271,7 +271,7 @@ def fold(log: Log, seq: int | None = None) -> Fold:
             topics[to].see_also.add(frm)
 
     # Derived standing: a belief's worth is a pure function of its live links.
-    # A support whose evidence was withdrawn no longer counts as support, but
+    # A support whose artifact was withdrawn no longer counts as support, but
     # the link itself remains — so the belief falls to `unsubstantiated`,
     # not back to `hypothesis`, with no write to the belief.
     live_supports: dict[str, int] = dict.fromkeys(beliefs, 0)
@@ -280,7 +280,7 @@ def fold(log: Log, seq: int | None = None) -> Fold:
         if claim not in beliefs:
             continue
         has_link[claim] = True
-        if relation == LinkRelation.SUPPORTS and target in evidence:
+        if relation == LinkRelation.SUPPORTS and target in artifacts:
             live_supports[claim] += 1
     for digest, belief in beliefs.items():
         if live_supports[digest]:
@@ -316,14 +316,14 @@ def fold(log: Log, seq: int | None = None) -> Fold:
     filed: set[str] = set()
     for members in membership.values():
         filed |= members
-    items = set(evidence) | set(beliefs) | {cid for _kind, cid in facts}
+    items = set(artifacts) | set(beliefs) | {cid for _kind, cid in facts}
     misc = sorted(items - filed)
 
     return Fold(
         seq=covered,
         topics=topics,
         membership=membership,
-        evidence=evidence,
+        artifacts=artifacts,
         beliefs=beliefs,
         facts=facts,
         names=names,

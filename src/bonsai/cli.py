@@ -57,7 +57,7 @@ def _parser() -> argparse.ArgumentParser:
     put_parser.add_argument("file")
     put_parser.set_defaults(handler=_cmd_put)
 
-    arrive_parser = sub.add_parser("arrive", help="store a file and record it as evidence")
+    arrive_parser = sub.add_parser("arrive", help="store a file and record it as an artifact")
     arrive_parser.add_argument("file")
     arrive_parser.add_argument(
         "--uri", default=None, help="source_uri to record (default: the given path)"
@@ -69,9 +69,9 @@ def _parser() -> argparse.ArgumentParser:
     believe_parser.add_argument("text")
     believe_parser.set_defaults(handler=_cmd_believe)
 
-    link_parser = sub.add_parser("link", help="link a claim to a span of live evidence")
+    link_parser = sub.add_parser("link", help="link a claim to a span of an artifact")
     link_parser.add_argument("claim", help="belief digest or value-fact claim id")
-    link_parser.add_argument("target", help="digest of the evidence blob")
+    link_parser.add_argument("target", help="digest of the artifact blob")
     link_parser.add_argument("--offset", type=int, default=0)
     link_parser.add_argument(
         "--length", type=int, default=None, help="default: from offset to the end of the blob"
@@ -98,11 +98,11 @@ def _parser() -> argparse.ArgumentParser:
 
     file_parser = sub.add_parser("file", help="file an item into a topic (a membership fact)")
     file_parser.add_argument("topic")
-    file_parser.add_argument("item", help="evidence/belief digest or fact claim id")
+    file_parser.add_argument("item", help="artifact or belief digest, or a fact claim id")
     file_parser.set_defaults(handler=_cmd_file)
 
     sync_parser = sub.add_parser(
-        "sync", help="record every changed file under a directory as evidence"
+        "sync", help="record every changed file under a directory as artifacts"
     )
     sync_parser.add_argument("directory")
     sync_parser.add_argument(
@@ -141,7 +141,7 @@ def _parser() -> argparse.ArgumentParser:
     log_parser.set_defaults(handler=_cmd_log)
 
     history_parser = sub.add_parser(
-        "history", help="list the recorded versions of an evidence source"
+        "history", help="list the recorded versions of an artifact source"
     )
     history_parser.add_argument(
         "uri", help="source_uri as recorded (a bare filename matches when unique)"
@@ -229,7 +229,7 @@ def _cmd_arrive(args) -> int:
     if mime:
         payload["mime"] = mime
     payload["source_uri"] = args.uri or args.file
-    return _write(contract, {"type": "evidence-arrived", "payload": payload}, args.author)
+    return _write(contract, {"type": "artifact-arrived", "payload": payload}, args.author)
 
 
 def _cmd_believe(args) -> int:
@@ -303,7 +303,7 @@ def _latest_arrivals(log: Log) -> dict[str, str]:
     """The most recently recorded digest per source_uri (dedupe source for sync)."""
     latest: dict[str, str] = {}
     for event in log.events():
-        if event.type == EventType.EVIDENCE_ARRIVED:
+        if event.type == EventType.ARTIFACT_ARRIVED:
             uri = event.payload.get("source_uri")
             if uri:
                 latest[uri] = event.payload["sha256"]
@@ -350,7 +350,7 @@ def _cmd_sync(args) -> int:
                 payload["mime"] = mime
             payload["source_uri"] = uri
             result = contract.append(
-                {"type": "evidence-arrived", "payload": payload}, args.author
+                {"type": "artifact-arrived", "payload": payload}, args.author
             )
             if isinstance(result, Reject):
                 print(f"rejected: {result.reason} ({result.detail}) for {uri}")
@@ -422,7 +422,7 @@ def _cmd_history(args) -> int:
     _, log = _open(Path(args.root).expanduser())
     arrivals: list[tuple[str, Event]] = []
     for event in log.events():
-        if event.type == EventType.EVIDENCE_ARRIVED:
+        if event.type == EventType.ARTIFACT_ARRIVED:
             uri = event.payload.get("source_uri")
             if uri:
                 arrivals.append((uri, event))
@@ -551,16 +551,16 @@ def _format_fold(folded: Fold, contract: Contract, log: Log, *, full: bool) -> s
                 f'  {belief.standing:<15} {_short(digest, full)}  "{_excerpt(contract, digest)}"'
             )
 
-    if folded.evidence:
-        lines.append(f"\nevidence ({len(folded.evidence)})")
-        for digest in sorted(folded.evidence):
-            evidence = folded.evidence[digest]
+    if folded.artifacts:
+        lines.append(f"\nartifacts ({len(folded.artifacts)})")
+        for digest in sorted(folded.artifacts):
+            artifact = folded.artifacts[digest]
             meta = "  ".join(
                 part
                 for part in (
-                    evidence.mime,
-                    f"{evidence.size} B" if evidence.size is not None else None,
-                    evidence.source_uri,
+                    artifact.mime,
+                    f"{artifact.size} B" if artifact.size is not None else None,
+                    artifact.source_uri,
                 )
                 if part
             )
@@ -618,7 +618,7 @@ def _summarize(event: Event, full: bool) -> str:
             pair = parse_membership_key(payload["claim"])
             if pair is not None:
                 summary = f"membership  {pair[0]} <- {_short(pair[1], full)}"
-    elif event.type == EventType.EVIDENCE_ARRIVED:
+    elif event.type == EventType.ARTIFACT_ARRIVED:
         uri = f"  {payload['source_uri']}" if payload.get("source_uri") else ""
         summary = _short(payload["sha256"], full) + uri
     elif event.type == EventType.BELIEF_ADDED:

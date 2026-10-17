@@ -36,7 +36,7 @@ DEFAULT_POLICY: Policy = {
     # log.append, not here.
     (Actor.ROOT, EventType.BELIEF_ADDED): "allow",
     (Actor.ROOT, EventType.EDGE): "allow",
-    (Actor.ROOT, EventType.EVIDENCE_ARRIVED): "allow",
+    (Actor.ROOT, EventType.ARTIFACT_ARRIVED): "allow",
     (Actor.ROOT, EventType.FACT_ADDED): "allow",
     (Actor.ROOT, EventType.FACT_REPLACED): "allow",
     (Actor.ROOT, EventType.LINK): "allow",
@@ -46,7 +46,7 @@ DEFAULT_POLICY: Policy = {
     # human — the full first-party set
     (Actor.HUMAN, EventType.BELIEF_ADDED): "allow",
     (Actor.HUMAN, EventType.EDGE): "allow",
-    (Actor.HUMAN, EventType.EVIDENCE_ARRIVED): "allow",
+    (Actor.HUMAN, EventType.ARTIFACT_ARRIVED): "allow",
     (Actor.HUMAN, EventType.FACT_ADDED): "allow",
     (Actor.HUMAN, EventType.FACT_REPLACED): "allow",
     (Actor.HUMAN, EventType.LINK): "allow",

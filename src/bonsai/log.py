@@ -6,7 +6,7 @@ and author — so history is tamper-evident and writes are serialized into one
 total order. The gate validates *before* chaining; a refused write is recorded
 as a ``rejected-claim`` event, never silently dropped.
 
-The gate keeps a small derived ledger — live evidence, beliefs, value facts,
+The gate keeps a small derived ledger — live artifacts, beliefs, value facts,
 topics, subtopic edges — rebuilt from the log on open. It is disposable,
 used only to answer resolvability and cycle questions at append time; the
 fold recomputes everything authoritative.
@@ -108,7 +108,7 @@ class Log:
         self._conn.executescript(_SCHEMA)
         self._conn.commit()
         # Derived gate state — disposable, rebuilt from the log.
-        self._evidence: dict[str, set[str]] = {}
+        self._artifacts: dict[str, set[str]] = {}
         self._beliefs: dict[str, set[str]] = {}
         self._value_facts: dict[str, set[str]] = {}
         self._topics: set[str] = set()
@@ -196,20 +196,20 @@ class Log:
     def _stateful_check(
         self, event_type: EventType, payload: dict, author: str
     ) -> tuple[RejectReason, str] | None:
-        if event_type in (EventType.EVIDENCE_ARRIVED, EventType.BELIEF_ADDED):
+        if event_type in (EventType.ARTIFACT_ARRIVED, EventType.BELIEF_ADDED):
             digest = payload["sha256"]
             if not self.cas.has(digest):
                 return (
-                    RejectReason.EVIDENCE_MISSING,
+                    RejectReason.CONTENT_MISSING,
                     f"{event_type} digest is not in the CAS: {digest}",
                 )
         elif event_type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
             if FactKind(payload["kind"]) == FactKind.VALUE:
                 for pointer in payload["cites"]:
-                    if pointer["hash"] not in self._evidence:
+                    if pointer["hash"] not in self._artifacts:
                         return (
                             RejectReason.CITES_UNRESOLVABLE,
-                            f"cite target is not live evidence: {pointer['hash']}",
+                            f"cite target is not a live artifact: {pointer['hash']}",
                         )
                     if not self._span_in_bounds(pointer):
                         return (
@@ -225,13 +225,13 @@ class Log:
                 )
             target = payload["target"]
             if payload["relation"] == LinkRelation.SUPPORTS:
-                live = target["hash"] in self._evidence
+                live = target["hash"] in self._artifacts
             else:
-                live = target["hash"] in self._evidence or target["hash"] in self._beliefs
+                live = target["hash"] in self._artifacts or target["hash"] in self._beliefs
             if not live:
                 return (
                     RejectReason.TARGET_UNRESOLVABLE,
-                    f"link target is not live evidence/belief: {target['hash']}",
+                    f"link target is not a live artifact or belief: {target['hash']}",
                 )
             if not self._span_in_bounds(target):
                 return (
@@ -334,7 +334,7 @@ class Log:
     # ------------------------------------------------------------- derived state
 
     def _rebuild_state(self) -> None:
-        self._evidence.clear()
+        self._artifacts.clear()
         self._beliefs.clear()
         self._value_facts.clear()
         self._topics.clear()
@@ -344,8 +344,8 @@ class Log:
 
     def _apply(self, event: Event) -> None:
         payload = event.payload
-        if event.type == EventType.EVIDENCE_ARRIVED:
-            self._evidence.setdefault(payload["sha256"], set()).add(event.hash)
+        if event.type == EventType.ARTIFACT_ARRIVED:
+            self._artifacts.setdefault(payload["sha256"], set()).add(event.hash)
         elif event.type == EventType.BELIEF_ADDED:
             self._beliefs.setdefault(payload["sha256"], set()).add(event.hash)
         elif event.type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
@@ -366,8 +366,8 @@ class Log:
         if target is None:
             return
         payload = target.payload
-        if target.type == EventType.EVIDENCE_ARRIVED:
-            self._drop(self._evidence, payload["sha256"], target.hash)
+        if target.type == EventType.ARTIFACT_ARRIVED:
+            self._drop(self._artifacts, payload["sha256"], target.hash)
         elif target.type == EventType.BELIEF_ADDED:
             self._drop(self._beliefs, payload["sha256"], target.hash)
         elif target.type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):

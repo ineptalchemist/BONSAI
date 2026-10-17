@@ -37,7 +37,7 @@ class Contract:
 
         Raises ``KeyError`` for an unknown digest, ``ValueError`` for an
         out-of-range span. Facts are not resolvable here (they are inline in
-        the fold); evidence and belief prose are (both CAS blobs).
+        the fold); artifacts and belief prose are (both CAS blobs).
         """
         if isinstance(ptr, Span):
             return self._cas.read_span(ptr.hash, ptr.offset, ptr.length)

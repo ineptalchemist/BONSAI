@@ -29,7 +29,7 @@ __all__ = [
 
 
 class EventType(StrEnum):
-    EVIDENCE_ARRIVED = "evidence-arrived"
+    ARTIFACT_ARRIVED = "artifact-arrived"
     BELIEF_ADDED = "belief-added"
     FACT_ADDED = "fact-added"
     FACT_REPLACED = "fact-replaced"
@@ -69,7 +69,7 @@ class RejectReason(StrEnum):
     UNKNOWN_TYPE = "unknown-type"
     MISSING_AUTHOR = "missing-author"
     INVALID_PAYLOAD = "invalid-payload"
-    EVIDENCE_MISSING = "evidence-missing"
+    CONTENT_MISSING = "content-missing"
     FACT_VALUE_REQUIRES_CITES = "fact-value-requires-cites"
     CITES_UNRESOLVABLE = "cites-unresolvable"
     CLAIM_UNRESOLVABLE = "claim-unresolvable"
@@ -162,7 +162,7 @@ def _pointer_errors(obj: object) -> list[str]:
     return errors
 
 
-def _validate_evidence_arrived(payload: dict) -> list[str]:
+def _validate_artifact_arrived(payload: dict) -> list[str]:
     errors: list[str] = []
     _digest_field(payload, "sha256", errors)
     _int_field(payload, "size", errors, required=False)
@@ -261,7 +261,7 @@ def _validate_topic_create(payload: dict) -> list[str]:
 
 
 _VALIDATORS: dict[EventType, Callable[[dict], list[str]]] = {
-    EventType.EVIDENCE_ARRIVED: _validate_evidence_arrived,
+    EventType.ARTIFACT_ARRIVED: _validate_artifact_arrived,
     EventType.BELIEF_ADDED: _validate_belief_added,
     EventType.FACT_ADDED: _validate_fact,
     EventType.FACT_REPLACED: _validate_fact,

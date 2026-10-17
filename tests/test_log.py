@@ -21,9 +21,9 @@ def log(tmp_path: Path, cas: CAS) -> Log:
     return Log(tmp_path / "log.db", cas)
 
 
-def arrive(log: Log, cas: CAS, data: bytes = b"evidence bytes"):
+def arrive(log: Log, cas: CAS, data: bytes = b"artifact bytes"):
     digest = cas.put(data)
-    result = log.append({"type": "evidence-arrived", "payload": {"sha256": digest}}, "human")
+    result = log.append({"type": "artifact-arrived", "payload": {"sha256": digest}}, "human")
     assert isinstance(result, Accept)
     return digest, result.event
 
@@ -125,7 +125,7 @@ def test_reject_value_fact_without_cites(log):
 
 
 def test_reject_unresolvable_cites(log, cas):
-    stored = cas.put(b"never arrived")  # in the CAS, but not live evidence
+    stored = cas.put(b"never arrived")  # in the CAS, but not live artifact
     result = fact(log, "k", "value", 1, cites=[span(stored)])
     assert isinstance(result, Reject) and result.reason == RejectReason.CITES_UNRESOLVABLE
 
@@ -173,7 +173,7 @@ def test_reject_non_json_payload_is_recorded(log):
 
 
 def test_link_supports_accepts(log, cas):
-    digest, _ = arrive(log, cas, b"supporting evidence")
+    digest, _ = arrive(log, cas, b"supporting artifact")
     belief = cas.put(b"the claim")
     assert isinstance(log.append({"type": "belief-added", "payload": {"sha256": belief}}, "human"), Accept)
     result = log.append(
@@ -318,7 +318,7 @@ def test_withdraw_sensitivity_mark_root_only(log, cas):
 # ------------------------------------------------------------- derived ledger
 
 
-def test_withdraw_ends_evidence_liveness(log, cas):
+def test_withdraw_ends_artifact_liveness(log, cas):
     digest, arrived = arrive(log, cas, b"temporary source")
     assert isinstance(fact(log, "k1", "value", 1, cites=[span(digest, 0, 7)]), Accept)
     withdrawn = log.append(

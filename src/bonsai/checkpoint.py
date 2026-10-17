@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 
 from .events import FactKind
-from .fold import Belief, Evidence, Fact, Fold, Topic, fold
+from .fold import Artifact, Belief, Fact, Fold, Topic, fold
 from .identity import Span, canonical_json
 from .log import Log
 
@@ -35,16 +35,16 @@ def _fold_to_json(fold_obj: Fold) -> dict:
             topic_id: sorted(members)
             for topic_id, members in fold_obj.membership.items()
         },
-        "evidence": {
+        "artifacts": {
             digest: {
-                "size": evidence.size,
-                "mime": evidence.mime,
-                "source_uri": evidence.source_uri,
-                "kind": evidence.kind,
-                "author": evidence.author,
-                "seq": evidence.seq,
+                "size": artifact.size,
+                "mime": artifact.mime,
+                "source_uri": artifact.source_uri,
+                "kind": artifact.kind,
+                "author": artifact.author,
+                "seq": artifact.seq,
             }
-            for digest, evidence in fold_obj.evidence.items()
+            for digest, artifact in fold_obj.artifacts.items()
         },
         "beliefs": {
             digest: {
@@ -101,8 +101,8 @@ def _fold_from_json(payload: dict) -> Fold:
             topic_id: set(members)
             for topic_id, members in payload["membership"].items()
         },
-        evidence={
-            digest: Evidence(
+        artifacts={
+            digest: Artifact(
                 digest=digest,
                 size=spec["size"],
                 mime=spec["mime"],
@@ -111,7 +111,7 @@ def _fold_from_json(payload: dict) -> Fold:
                 author=spec["author"],
                 seq=spec["seq"],
             )
-            for digest, spec in payload["evidence"].items()
+            for digest, spec in payload["artifacts"].items()
         },
         beliefs={
             digest: Belief(

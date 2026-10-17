@@ -5,7 +5,7 @@ from bonsai.authority import may_write, policy_decision
 FIRST_PARTY_TYPES = (
     "belief-added",
     "edge",
-    "evidence-arrived",
+    "artifact-arrived",
     "fact-added",
     "fact-replaced",
     "link",
@@ -37,7 +37,7 @@ def test_agent_forbidden_events():
     assert policy_decision("agent", "edge", "subtopic") is None
     assert policy_decision("agent", "fact-added", "value") is None
     assert policy_decision("agent", "fact-added", "decision") is None
-    assert policy_decision("agent", "evidence-arrived") is None
+    assert policy_decision("agent", "artifact-arrived") is None
     assert policy_decision("agent", "topic-create") is None
     assert policy_decision("agent", "withdraw") is None
     assert policy_decision("agent", "sensitivity-mark") is None
