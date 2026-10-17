@@ -85,20 +85,25 @@ taproot integration.
 
 ```sh
 uv run bonsai --help                          # or: python -m bonsai
-uv run bonsai arrive paper.pdf --uri work/paper.pdf
-uv run bonsai believe "mixing tasks hurts retrieval"
-uv run bonsai link <belief-digest> <artifact-digest> --offset 0 --length 120
-uv run bonsai withdraw <digest> --reason false --text "misread the source"
-uv run bonsai topic retrieval --name "Retrieval"
+uv run bonsai --author human arrive paper.pdf --uri work/paper.pdf
+uv run bonsai --author human believe "mixing tasks hurts retrieval"
+uv run bonsai --author human link <belief-digest> <artifact-digest> --offset 0 --length 120
+uv run bonsai --author human withdraw <digest> --reason false --text "misread the source"
+uv run bonsai --author human topic retrieval --name "Retrieval"
 uv run bonsai fold                            # the picture for eyes; --json for machines
 uv run bonsai log --tail 20
 uv run bonsai verify
 
-uv run bonsai sync ~/notes_directory --kind note --exclude "agent_research/*"  # commit note versions
+uv run bonsai --author human sync ~/notes_directory --kind note --exclude "agent_research/*"  # commit note versions
 uv run bonsai history notes_directory/design/x.md                   # a source's version history
 uv run bonsai show <digest> --out x.md                              # restore any version
 uv run bonsai diff <digest-a> <digest-b>
 ```
+
+A write states who is writing — `--author human|agent|root`, given *before* the
+subcommand. There is no default, so authority is never assumed silently: an
+agent driving the shell cannot inherit first-party rights by accident. Reads
+ignore it. (The author is unauthenticated until attestation lands, T3.)
 
 A write the gate refuses prints `rejected: <reason>` to stderr and exits `1` — a
 normal, recorded outcome, not an error. Exit codes: `0` ok; `1` a refused write

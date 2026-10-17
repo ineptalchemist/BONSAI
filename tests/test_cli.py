@@ -27,8 +27,8 @@ def test_cli_full_flow(tmp_path, capsys):
     assert main(["--root", root, "put", str(paper)]) == 0
     assert len(capsys.readouterr().out.strip()) == 64
 
-    assert main(["--root", root, "arrive", str(paper)]) == 0
-    assert main(["--root", root, "believe", "Mixing tasks hurts retrieval."]) == 0
+    assert main(["--root", root, "--author", "human", "arrive", str(paper)]) == 0
+    assert main(["--root", root, "--author", "human", "believe", "Mixing tasks hurts retrieval."]) == 0
     capsys.readouterr()
 
     assert main(["--root", root, "fold", "--json"]) == 0
@@ -36,7 +36,7 @@ def test_cli_full_flow(tmp_path, capsys):
     belief = next(iter(folded["beliefs"]))
     artifact = next(iter(folded["artifacts"]))
 
-    assert main(["--root", root, "link", belief, artifact]) == 0
+    assert main(["--root", root, "--author", "human", "link", belief, artifact]) == 0
     assert main(["--root", root, "fold"]) == 0
     out = capsys.readouterr().out
     assert "substantiated" in out
@@ -70,15 +70,18 @@ def test_cli_fact_file_and_topic(tmp_path, capsys):
     assert main(["--root", root, "init"]) == 0
     paper = tmp_path / "paper.txt"
     paper.write_bytes(b"0123456789")
-    assert main(["--root", root, "arrive", str(paper)]) == 0
+    assert main(["--root", root, "--author", "human", "arrive", str(paper)]) == 0
     capsys.readouterr()
     assert main(["--root", root, "fold", "--json"]) == 0
     artifact = next(iter(json.loads(capsys.readouterr().out)["artifacts"]))
 
-    assert main(["--root", root, "topic", "t1", "--name", "One"]) == 0
-    assert main(["--root", root, "file", "t1", artifact]) == 0
+    assert main(["--root", root, "--author", "human", "topic", "t1", "--name", "One"]) == 0
+    assert main(["--root", root, "--author", "human", "file", "t1", artifact]) == 0
     assert (
-        main(["--root", root, "fact", "deploy.hash", "value", "abc", "--cite", f"{artifact}:0:5"])
+        main(
+            ["--root", root, "--author", "human", "fact", "deploy.hash", "value", "abc",
+             "--cite", f"{artifact}:0:5"]
+        )
         == 0
     )
     capsys.readouterr()
@@ -89,7 +92,7 @@ def test_cli_fact_file_and_topic(tmp_path, capsys):
     assert any(record["kind"] == "value" for record in folded["facts"])
 
     # a value fact with no cite is refused by the gate
-    code = main(["--root", root, "fact", "deploy.hash", "value", "zzz"])
+    code = main(["--root", root, "--author", "human", "fact", "deploy.hash", "value", "zzz"])
     assert code == 1
     assert "fact-value-requires-cites" in capsys.readouterr().err
 
@@ -103,18 +106,18 @@ def test_cli_sync_and_history(tmp_path, capsys):
     (vault / ".hidden.md").write_text("hidden")
     (vault / "skip.txt").write_text("not markdown")
 
-    assert main(["--root", root, "sync", str(vault)]) == 0
+    assert main(["--root", root, "--author", "human", "sync", str(vault)]) == 0
     out = capsys.readouterr().out
     assert "2 new" in out
     assert "vault/a.md" in out and "vault/sub/b.md" in out
     assert ".hidden.md" not in out
     assert "skip.txt" not in out
 
-    assert main(["--root", root, "sync", str(vault)]) == 0
+    assert main(["--root", root, "--author", "human", "sync", str(vault)]) == 0
     assert "nothing to commit" in capsys.readouterr().out
 
     (vault / "a.md").write_text("second version")
-    assert main(["--root", root, "sync", str(vault)]) == 0
+    assert main(["--root", root, "--author", "human", "sync", str(vault)]) == 0
     assert "1 changed" in capsys.readouterr().out
 
     assert main(["--root", root, "history", "vault/a.md", "--full"]) == 0
@@ -164,7 +167,7 @@ def test_cli_verify_reports_broken_content(tmp_path, capsys):
     assert main(["--root", root, "init"]) == 0
     paper = tmp_path / "paper.txt"
     paper.write_bytes(b"original bytes")
-    assert main(["--root", root, "arrive", str(paper)]) == 0
+    assert main(["--root", root, "--author", "human", "arrive", str(paper)]) == 0
     capsys.readouterr()
 
     assert main(["--root", root, "verify"]) == 0
@@ -187,17 +190,17 @@ def test_cli_withdraw_by_digest_and_by_event_hash(tmp_path, capsys):
     paper.write_bytes(b"to be revoked")
     assert main(["--root", root, "put", str(paper)]) == 0
     digest = capsys.readouterr().out.strip()
-    assert main(["--root", root, "arrive", str(paper)]) == 0
+    assert main(["--root", root, "--author", "human", "arrive", str(paper)]) == 0
     capsys.readouterr()
 
     # by digest: resolved to the arrival event
-    assert main(["--root", root, "withdraw", digest, "--reason", "false", "--text", "wrong file"]) == 0
+    assert main(["--root", root, "--author", "human", "withdraw", digest, "--reason", "false", "--text", "wrong file"]) == 0
     assert "accepted" in capsys.readouterr().out
     assert main(["--root", root, "fold", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["artifacts"] == {}
 
     # a second attempt has no live event to resolve — a usage error, not a refusal
-    assert main(["--root", root, "withdraw", digest, "--reason", "false"]) == 2
+    assert main(["--root", root, "--author", "human", "withdraw", digest, "--reason", "false"]) == 2
     assert "no event or live artifact/belief" in capsys.readouterr().err
 
 
@@ -205,13 +208,13 @@ def test_cli_withdraw_by_event_hash_refuses_un_withdraw(tmp_path, capsys):
     root = str(tmp_path / "store")
     paper = tmp_path / "p.txt"
     paper.write_bytes(b"revocable")
-    assert main(["--root", root, "arrive", str(paper)]) == 0
+    assert main(["--root", root, "--author", "human", "arrive", str(paper)]) == 0
 
     assert main(["--root", root, "log", "--full"]) == 0
     arrival = _events_from_log(capsys.readouterr().out)[0]
     assert arrival[1] == "artifact-arrived"
 
-    assert main(["--root", root, "withdraw", arrival[2], "--reason", "false"]) == 0
+    assert main(["--root", root, "--author", "human", "withdraw", arrival[2], "--reason", "false"]) == 0
     assert "accepted" in capsys.readouterr().out
 
     assert main(["--root", root, "log", "--full"]) == 0
@@ -219,14 +222,14 @@ def test_cli_withdraw_by_event_hash_refuses_un_withdraw(tmp_path, capsys):
     assert withdraw[1] == "withdraw"
 
     # D19: the gate refuses a withdraw of a withdraw, and records the refusal
-    assert main(["--root", root, "withdraw", withdraw[2], "--reason", "false"]) == 1
+    assert main(["--root", root, "--author", "human", "withdraw", withdraw[2], "--reason", "false"]) == 1
     assert "withdraw-target-invalid" in capsys.readouterr().err
 
 
 def test_cli_withdraw_unknown_target(tmp_path, capsys):
     root = str(tmp_path / "store")
     assert main(["--root", root, "init"]) == 0
-    assert main(["--root", root, "withdraw", "deadbeef", "--reason", "false"]) == 2
+    assert main(["--root", root, "--author", "human", "withdraw", "deadbeef", "--reason", "false"]) == 2
     assert "no event or live artifact/belief" in capsys.readouterr().err
 
 
@@ -236,19 +239,19 @@ def test_cli_sync_rearrives_a_withdrawn_file(tmp_path, capsys):
     vault.mkdir()
     (vault / "a.md").write_text("recover me")
 
-    assert main(["--root", root, "sync", str(vault)]) == 0
+    assert main(["--root", root, "--author", "human", "sync", str(vault)]) == 0
     assert "1 new" in capsys.readouterr().out
 
     assert main(["--root", root, "fold", "--json"]) == 0
     digest = next(iter(json.loads(capsys.readouterr().out)["artifacts"]))
 
     # revoke the arrival, then re-sync the unchanged bytes
-    assert main(["--root", root, "withdraw", digest, "--reason", "false"]) == 0
+    assert main(["--root", root, "--author", "human", "withdraw", digest, "--reason", "false"]) == 0
     assert "accepted" in capsys.readouterr().out
     assert main(["--root", root, "fold", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["artifacts"] == {}
 
-    assert main(["--root", root, "sync", str(vault)]) == 0
+    assert main(["--root", root, "--author", "human", "sync", str(vault)]) == 0
     assert "1 new" in capsys.readouterr().out
     assert main(["--root", root, "fold", "--json"]) == 0
     assert digest in json.loads(capsys.readouterr().out)["artifacts"]
@@ -257,7 +260,7 @@ def test_cli_sync_rearrives_a_withdrawn_file(tmp_path, capsys):
 def test_cli_fact_refuses_non_finite_value(tmp_path, capsys):
     root = str(tmp_path / "store")
     for bad in ("NaN", "Infinity", "1e999"):
-        assert main(["--root", root, "fact", "k", "decision", bad]) == 2
+        assert main(["--root", root, "--author", "human", "fact", "k", "decision", bad]) == 2
         assert "not a finite JSON number" in capsys.readouterr().err
 
     # the earlier catch means no event was authored at all
@@ -265,7 +268,7 @@ def test_cli_fact_refuses_non_finite_value(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["seq"] == 0
 
     # lowercase stays a plain string (the escape hatch for the literal text)
-    assert main(["--root", root, "fact", "k", "decision", "nan"]) == 0
+    assert main(["--root", root, "--author", "human", "fact", "k", "decision", "nan"]) == 0
     assert "accepted" in capsys.readouterr().out
 
 
@@ -295,6 +298,30 @@ def test_cli_exit_codes_are_distinct(tmp_path, capsys, monkeypatch):
     assert "internal error" in err
 
 
+def test_cli_write_requires_an_author(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    capsys.readouterr()
+
+    # a write with no --author is a usage error, not a refusal
+    assert main(["--root", root, "believe", "a claim"]) == 2
+    assert "--author" in capsys.readouterr().err
+
+    # nothing was authored
+    assert main(["--root", root, "fold", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["seq"] == 0
+
+    # reads need no author
+    assert main(["--root", root, "fold"]) == 0
+    assert main(["--root", root, "verify"]) == 0
+
+    # a dry-run sync writes nothing, so it needs no author either
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "a.md").write_text("x")
+    assert main(["--root", root, "sync", str(vault), "--dry-run"]) == 0
+
+
 def test_cli_show_writes_exact_bytes(tmp_path, capsysbinary):
     root = str(tmp_path / "store")
     paper = tmp_path / "paper.bin"
@@ -312,7 +339,7 @@ def test_cli_sync_kind(tmp_path, capsys):
     vault.mkdir()
     (vault / "a.md").write_text("note content")
 
-    assert main(["--root", root, "sync", str(vault), "--kind", "note"]) == 0
+    assert main(["--root", root, "--author", "human", "sync", str(vault), "--kind", "note"]) == 0
     capsys.readouterr()
 
     assert main(["--root", root, "fold", "--json"]) == 0

@@ -65,8 +65,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--author",
         choices=[member.value for member in Actor],
-        default=Actor.HUMAN.value,
-        help="who is writing (default: %(default)s)",
+        default=None,
+        help="who is writing: human, agent, or root — required for a write, ignored by reads",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -224,6 +224,18 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_INTERNAL
 
 
+def _author(args) -> str:
+    """The declared author for a write.
+
+    There is deliberately no default: a silent one would grant the highest
+    practical authority to whatever invoked the CLI. The author is
+    unauthenticated until attestation lands (T3), so the caller states it.
+    """
+    if args.author is None:
+        raise CliError("a write requires an explicit --author (human, agent, or root)")
+    return args.author
+
+
 def _open(root: Path) -> tuple[Contract, Log]:
     cas = CAS.local(root / "cas")
     log = Log(root / "log.db", cas)
@@ -275,6 +287,7 @@ def _cmd_put(args) -> int:
 
 
 def _cmd_arrive(args) -> int:
+    author = _author(args)
     contract, _ = _open(Path(args.root).expanduser())
     data = _read_bytes(args.file)
     payload: dict = {"sha256": contract.put(data), "size": len(data)}
@@ -284,16 +297,18 @@ def _cmd_arrive(args) -> int:
     if args.kind:
         payload["kind"] = args.kind
     payload["source_uri"] = args.uri or args.file
-    return _write(contract, {"type": "artifact-arrived", "payload": payload}, args.author)
+    return _write(contract, {"type": "artifact-arrived", "payload": payload}, author)
 
 
 def _cmd_believe(args) -> int:
+    author = _author(args)
     contract, _ = _open(Path(args.root).expanduser())
     digest = contract.put(args.text.encode("utf-8"))
-    return _write(contract, {"type": "belief-added", "payload": {"sha256": digest}}, args.author)
+    return _write(contract, {"type": "belief-added", "payload": {"sha256": digest}}, author)
 
 
 def _cmd_link(args) -> int:
+    author = _author(args)
     contract, _ = _open(Path(args.root).expanduser())
     length = args.length
     if length is None:
@@ -303,18 +318,20 @@ def _cmd_link(args) -> int:
         "target": {"hash": args.target, "offset": args.offset, "length": length},
         "relation": args.relation,
     }
-    return _write(contract, {"type": "link", "payload": payload}, args.author)
+    return _write(contract, {"type": "link", "payload": payload}, author)
 
 
 def _cmd_topic(args) -> int:
+    author = _author(args)
     contract, _ = _open(Path(args.root).expanduser())
     payload: dict = {"id": args.id}
     if args.name is not None:
         payload["name"] = args.name
-    return _write(contract, {"type": "topic-create", "payload": payload}, args.author)
+    return _write(contract, {"type": "topic-create", "payload": payload}, author)
 
 
 def _cmd_fact(args) -> int:
+    author = _author(args)
     contract, _ = _open(Path(args.root).expanduser())
     payload: dict = {
         "claim": args.claim,
@@ -324,26 +341,28 @@ def _cmd_fact(args) -> int:
     cites = [_parse_cite(contract, spec) for spec in args.cite or []]
     if cites:
         payload["cites"] = cites
-    return _write(contract, {"type": "fact-added", "payload": payload}, args.author)
+    return _write(contract, {"type": "fact-added", "payload": payload}, author)
 
 
 def _cmd_file(args) -> int:
+    author = _author(args)
     contract, _ = _open(Path(args.root).expanduser())
     payload = {
         "claim": membership_key(args.topic, args.item),
         "kind": "membership",
         "value": args.item,
     }
-    return _write(contract, {"type": "fact-added", "payload": payload}, args.author)
+    return _write(contract, {"type": "fact-added", "payload": payload}, author)
 
 
 def _cmd_withdraw(args) -> int:
+    author = _author(args)
     contract, log = _open(Path(args.root).expanduser())
     target = _resolve_withdraw_target(contract, log, args.target)
     payload: dict = {"target": target, "reason": args.reason}
     if args.text is not None:
         payload["reasonText"] = args.text
-    return _write(contract, {"type": "withdraw", "payload": payload}, args.author)
+    return _write(contract, {"type": "withdraw", "payload": payload}, author)
 
 
 def _resolve_withdraw_target(contract: Contract, log: Log, spec: str) -> str:
@@ -445,6 +464,7 @@ def _cmd_sync(args) -> int:
 
     seqs: list[int] = []
     if not args.dry_run:
+        author = _author(args)
         for _status, uri, digest, size, mime in entries:
             payload: dict = {"sha256": digest, "size": size}
             if mime:
@@ -453,7 +473,7 @@ def _cmd_sync(args) -> int:
                 payload["kind"] = args.kind
             payload["source_uri"] = uri
             result = contract.append(
-                {"type": "artifact-arrived", "payload": payload}, args.author
+                {"type": "artifact-arrived", "payload": payload}, author
             )
             if isinstance(result, Reject):
                 print(f"rejected: {result.reason} ({result.detail}) for {uri}", file=sys.stderr)
