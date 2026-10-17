@@ -102,6 +102,16 @@ def test_value_must_be_scalar():
     assert validate_event("fact-added", {"claim": "k", "kind": "decision", "value": None}) == []
 
 
+def test_value_must_be_finite():
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        errors = validate_event("fact-added", {"claim": "k", "kind": "decision", "value": bad})
+        assert errors, bad
+        assert any("finite" in message for message in errors)
+    # a finite float and an integer are still accepted
+    assert validate_event("fact-added", {"claim": "k", "kind": "decision", "value": 1.5}) == []
+    assert validate_event("fact-added", {"claim": "k", "kind": "decision", "value": 2}) == []
+
+
 def test_artifact_kind_restricted():
     for kind in ("source", "note", "decision"):
         assert validate_event("artifact-arrived", {"sha256": H, "kind": kind}) == []

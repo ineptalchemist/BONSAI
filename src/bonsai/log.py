@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import sqlite3
 import tempfile
@@ -90,14 +91,42 @@ def _chaining_bytes(
     )
 
 
-def _jsonable(obj: object) -> object:
-    """A best-effort JSON-safe copy of a rejected write (non-JSON values as repr)."""
-    for kwargs in ({}, {"default": repr}):
+def _json_safe(value: object, seen: set[int] | None = None) -> object:
+    """A copy of a refused write with every non-JSON leaf made recordable.
+
+    Non-finite floats (``NaN``/``Infinity``) become their repr — they have no
+    JSON form, and a refusal must still be recorded. A circular reference is
+    likewise replaced by its repr instead of recursing. Everything else is
+    returned as-is (``default=repr`` in :func:`_jsonable` handles bytes).
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        return repr(value)
+    if isinstance(value, (dict, list, tuple)):
+        if seen is None:
+            seen = set()
+        if id(value) in seen:
+            return repr(value)
+        seen.add(id(value))
         try:
-            return json.loads(json.dumps(obj, **kwargs))
-        except (TypeError, ValueError):
-            continue
-    return repr(obj)
+            if isinstance(value, dict):
+                return {_json_safe(k, seen): _json_safe(v, seen) for k, v in value.items()}
+            return [_json_safe(item, seen) for item in value]
+        finally:
+            seen.discard(id(value))
+    return value
+
+
+def _jsonable(obj: object) -> object:
+    """A best-effort JSON-safe copy of a rejected write (non-JSON values as repr).
+
+    Runs through :func:`_json_safe` first so a payload the gate just refused
+    (a NaN value, a cycle, raw bytes) can always be recorded as its own
+    ``rejected-claim`` — the refusal is never lost to the refusal.
+    """
+    try:
+        return json.loads(json.dumps(_json_safe(obj), default=repr))
+    except (TypeError, ValueError):
+        return repr(obj)
 
 
 class Log:

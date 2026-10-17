@@ -62,11 +62,16 @@ def canonical_json(obj: Any) -> bytes:
     separators drop all insignificant whitespace; ``ensure_ascii=False`` keeps
     non-ASCII text as UTF-8 rather than escapes; and every string is normalized
     to NFC (via :func:`normalize_json`) so a spelling difference never changes
-    identity. Raises ``TypeError`` on non-JSON types. Callers must keep numeric
-    types consistent (``int`` vs ``float`` is not coerced).
+    identity. Raises ``TypeError`` on non-JSON types and ``ValueError`` on a
+    non-finite float (``NaN``/``Infinity`` are not valid JSON). Callers must
+    keep numeric types consistent (``int`` vs ``float`` is not coerced).
     """
     return json.dumps(
-        normalize_json(obj), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        normalize_json(obj),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
     ).encode("utf-8")
 
 

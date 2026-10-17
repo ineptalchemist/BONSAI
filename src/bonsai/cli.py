@@ -17,6 +17,7 @@ import argparse
 import difflib
 import fnmatch
 import json
+import math
 import mimetypes
 import os
 import sys
@@ -455,11 +456,21 @@ def _cmd_sync(args) -> int:
 
 
 def _parse_scalar(text: str):
-    """The text as a JSON scalar when it parses to one, else the raw string."""
+    """The text as a JSON scalar when it parses to one, else the raw string.
+
+    ``NaN``/``Infinity`` parse to floats but are not valid JSON, so they are
+    refused here — before a write is attempted — rather than stored and caught
+    later at the gate.
+    """
     try:
         parsed = json.loads(text)
     except ValueError:
         return text
+    if isinstance(parsed, float) and not math.isfinite(parsed):
+        raise CliError(
+            f"{text!r} is not a finite JSON number "
+            "(quote it to store the literal text)"
+        )
     if parsed is None or isinstance(parsed, (str, int, float, bool)):
         return parsed
     return text

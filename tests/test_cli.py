@@ -252,6 +252,21 @@ def test_cli_sync_rearrives_a_withdrawn_file(tmp_path, capsys):
     assert digest in json.loads(capsys.readouterr().out)["artifacts"]
 
 
+def test_cli_fact_refuses_non_finite_value(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    for bad in ("NaN", "Infinity", "1e999"):
+        assert main(["--root", root, "fact", "k", "decision", bad]) == 1
+        assert "not a finite JSON number" in capsys.readouterr().err
+
+    # the earlier catch means no event was authored at all
+    assert main(["--root", root, "fold", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["seq"] == 0
+
+    # lowercase stays a plain string (the escape hatch for the literal text)
+    assert main(["--root", root, "fact", "k", "decision", "nan"]) == 0
+    assert "accepted" in capsys.readouterr().out
+
+
 def test_cli_show_writes_exact_bytes(tmp_path, capsysbinary):
     root = str(tmp_path / "store")
     paper = tmp_path / "paper.bin"

@@ -13,6 +13,7 @@ authority, resolvability, cycles — is decided in ``log.append``.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable
 from enum import StrEnum
@@ -102,7 +103,17 @@ def _is_int(value: object) -> bool:
 
 
 def _is_scalar(value: object) -> bool:
-    return value is None or isinstance(value, (str, int, float, bool))
+    """A JSON scalar: null, string, boolean, integer, or a *finite* float.
+
+    Non-finite floats (NaN, ±Infinity) are excluded: RFC 8259 has no such
+    literals, so accepting one would chain a bare ``NaN`` token that no strict
+    reader can parse.
+    """
+    if value is None or isinstance(value, (str, bool)):
+        return True
+    if isinstance(value, int):
+        return True
+    return isinstance(value, float) and math.isfinite(value)
 
 
 def _digest_field(payload: dict, key: str, errors: list[str], required: bool = True) -> None:
@@ -199,6 +210,8 @@ def _validate_fact(payload: dict) -> list[str]:
             errors.append("kind must be one of: value, decision, membership, name")
     if "value" not in payload:
         errors.append("value is required")
+    elif isinstance(payload["value"], float) and not math.isfinite(payload["value"]):
+        errors.append("value must be finite: NaN and Infinity are not valid JSON")
     elif not _is_scalar(payload["value"]):
         errors.append("value must be a JSON scalar")
     if kind is FactKind.VALUE and not payload.get("cites"):

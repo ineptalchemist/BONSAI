@@ -35,6 +35,18 @@ def test_canonical_json_rejects_non_json():
         canonical_json({"k": object()})
 
 
+def test_canonical_json_rejects_non_finite_floats():
+    # NaN/Infinity are not valid JSON (RFC 8259) — refuse rather than emit them
+    with pytest.raises(ValueError):
+        canonical_json({"v": float("nan")})
+    with pytest.raises(ValueError):
+        canonical_json({"v": float("inf")})
+    with pytest.raises(ValueError):
+        canonical_json([1.0, float("-inf")])
+    # an ordinary finite float is fine
+    assert canonical_json({"v": 1.5}) == b'{"v":1.5}'
+
+
 def test_claim_id_stable():
     assert claim_id("some.key") == claim_id("some.key")
     assert claim_id("x") == sha256_hex(canonical_json("x"))

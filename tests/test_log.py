@@ -149,6 +149,19 @@ def test_reject_withdraw_unknown_target(log):
     assert isinstance(result, Reject) and result.reason == RejectReason.WITHDRAW_TARGET_MISSING
 
 
+def test_reject_non_finite_fact_value(tmp_path, cas):
+    log = Log(tmp_path / "log.db", cas)
+    result = fact(log, "k", "decision", float("nan"))
+    assert isinstance(result, Reject) and result.reason == RejectReason.INVALID_PAYLOAD
+    assert log.verify()
+    # the refusal is recorded, its non-JSON value repr'd rather than dropped
+    record = [e for e in log.events() if e.type == EventType.REJECTED_CLAIM][-1]
+    assert record.payload["event"]["payload"]["value"] == "nan"
+    # a finite float and an integer are still accepted
+    assert isinstance(fact(log, "k2", "decision", 1.5), Accept)
+    assert isinstance(fact(log, "k3", "decision", 2), Accept)
+
+
 def test_reject_non_json_payload_is_recorded(log):
     result = log.append(
         {"type": "topic-create", "payload": {"id": "t1", "note": b"raw bytes"}}, "human"
