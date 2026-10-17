@@ -203,6 +203,8 @@ def _resolve_blob(contract: Contract, digest: str) -> bytes:
         return contract.resolve(digest)
     except KeyError:
         raise CliError(f"no blob {digest[:12]} in the CAS") from None
+    except ValueError as error:
+        raise CliError(str(error)) from None
 
 
 def _blob_size(contract: Contract, digest: str) -> int:

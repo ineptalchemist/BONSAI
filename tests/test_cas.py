@@ -85,6 +85,41 @@ def test_read_span_out_of_range(cas):
         cas.read_span(digest, 0, -1)
 
 
+def test_read_rejects_non_digest(cas):
+    """C1: a digest is never a path — a traversal-shaped string is refused."""
+    with pytest.raises(ValueError):
+        cas.get("aa/etc/hostname")
+    with pytest.raises(ValueError):
+        cas.has("aa/etc/hostname")
+    with pytest.raises(ValueError):
+        cas.verify("aa/etc/hostname")
+    with pytest.raises(ValueError):
+        cas.read_span("aa/etc/hostname", 0, 1)
+
+
+def test_read_rejects_malformed_digest(cas):
+    for bad in ("", "0" * 63, "0" * 65, "Z" * 64, "0" * 64 + "/x", "0" * 64 + "0"):
+        with pytest.raises(ValueError):
+            cas.get(bad)
+
+
+def test_digest_cannot_escape_the_store(tmp_path):
+    """Regression: a crafted digest must not read a file outside the store.
+
+    ``root / "aa" / "/<abs path>"`` drops ``root`` because pathlib replaces the
+    accumulated prefix with an absolute component — the shape of the C1
+    traversal. Validation at the seam must refuse it before any file is read.
+    """
+    outside = tmp_path / "outside.txt"
+    outside.write_bytes(b"not yours")
+    store = tmp_path / "store"
+    store.mkdir()
+    escape = "aa" + outside.as_posix()
+    with pytest.raises(ValueError):
+        CAS.local(store).get(escape)
+
+
+
 def test_fanout_layout(cas, tmp_path):
     digest = cas.put(b"fanout")
     assert (tmp_path / digest[:2] / digest[2:]).read_bytes() == b"fanout"

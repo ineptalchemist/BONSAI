@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Protocol
@@ -17,6 +18,24 @@ from typing import Protocol
 from .identity import sha256_hex
 
 __all__ = ["CAS", "Backend", "LocalBackend"]
+
+_DIGEST = re.compile(r"\A[0-9a-f]{64}\Z")
+
+
+def _validate_digest(digest: object) -> str:
+    """Reject anything that is not a 64-hex sha256 string.
+
+    Identity is ``sha256(bytes)``, never a path (C1): a digest is the *only*
+    address a blob has. Without this check a digest-shaped string such as
+    ``"aa/etc/hostname"`` would reach ``root / digest[:2] / digest[2:]`` and,
+    because pathlib discards the prefix when a joined component is absolute,
+    resolve to ``/etc/hostname`` — turning an address into a file path. The
+    check belongs here, at the storage seam, so it protects every backend (a
+    future remote store gets object-key validation for free).
+    """
+    if not isinstance(digest, str) or _DIGEST.match(digest) is None:
+        raise ValueError("digest must be a 64-hex sha256 string")
+    return digest
 
 
 class Backend(Protocol):
@@ -52,7 +71,7 @@ class LocalBackend:
         self.root = Path(root)
 
     def _path(self, digest: str) -> Path:
-        return self.root / digest[:2] / digest[2:]
+        return self.root / _validate_digest(digest)[:2] / digest[2:]
 
     def put(self, digest: str, data: bytes) -> None:
         path = self._path(digest)
@@ -97,18 +116,27 @@ class CAS:
         return digest
 
     def has(self, digest: str) -> bool:
+        """Whether a blob is stored under ``digest`` (rejects a non-digest string)."""
+        _validate_digest(digest)
         return self._backend.has(digest)
 
     def get(self, digest: str) -> bytes:
-        """Return blob bytes for ``digest``. Raises ``KeyError`` if absent."""
+        """Return blob bytes for ``digest``.
+
+        Raises ``KeyError`` if absent, ``ValueError`` if ``digest`` is not a
+        64-hex sha256 string.
+        """
+        _validate_digest(digest)
         return self._backend.get(digest)
 
     def verify(self, digest: str) -> bool:
         """Whether the bytes stored under ``digest`` hash back to it.
 
         Tamper detection: a single flipped byte makes this False. An absent
-        digest is also False (nothing stored means nothing verifies).
+        digest is also False (nothing stored means nothing verifies). Raises
+        ``ValueError`` if ``digest`` is not a 64-hex sha256 string.
         """
+        _validate_digest(digest)
         try:
             return sha256_hex(self.get(digest)) == digest
         except KeyError:
@@ -117,9 +145,11 @@ class CAS:
     def read_span(self, digest: str, offset: int, length: int) -> bytes:
         """The exact ``blob[offset : offset + length]`` sub-slice, bounds-checked.
 
-        Raises ``ValueError`` on negative offset/length or when the span
-        extends past the blob (``KeyError`` if the digest is absent).
+        Raises ``ValueError`` on a non-digest, on negative offset/length, or
+        when the span extends past the blob (``KeyError`` if the digest is
+        absent).
         """
+        _validate_digest(digest)
         if offset < 0 or length < 0:
             raise ValueError("offset/length must be non-negative")
         blob = self.get(digest)

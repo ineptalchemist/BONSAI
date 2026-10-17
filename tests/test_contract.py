@@ -49,6 +49,12 @@ def test_resolve_span_out_of_range_raises(contract):
         contract.resolve(Span(digest, 0, 99))
 
 
+def test_resolve_rejects_non_digest(contract):
+    """A consumer relaying a model-supplied string must not reach the filesystem (C1)."""
+    with pytest.raises(ValueError):
+        contract.resolve("aa/etc/hostname")
+
+
 def test_fold_prefix_equals_truncate(contract, log):
     created = contract.append({"type": "topic-create", "payload": {"id": "t1"}}, "human")
     assert isinstance(created, Accept)
