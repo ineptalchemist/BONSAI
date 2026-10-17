@@ -1,0 +1,332 @@
+"""The fold: a deterministic, model-free projection of the log.
+
+``view = fold(log)``. The fold reads frozen events and computes structure —
+topics, membership, live pools, derived belief standing, the fact registry,
+names, sensitivity inheritance, and ``misc`` — with no model, no network, and
+no mutation. Same log in, same picture out; the chain stays the only truth.
+
+Two v1 conventions this module pins (the schema leaves them to the caller):
+
+- **Membership** facts carry the ``(topic, item)`` pair in the claim key —
+  ``membership_key()`` — so latest-wins grouping never collapses a second
+  filing; the value is carried for provenance only.
+- **Name** facts put the name string in the claim key and the id it names in
+  the value. A topic's displayed name is the latest live name fact about it,
+  falling back to the name given at ``topic-create``.
+
+The fold holds the mandatory cycle backstop (D4): a ``subtopic`` back-edge is
+treated as already-visited, so even a cyclic (gated-invalid, historical) log
+folds deterministically.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import Any
+
+from .events import EdgeRelation, EventType, FactKind, LinkRelation
+from .identity import Span, canonical_json, claim_id
+from .log import Event, Log
+
+__all__ = [
+    "Belief",
+    "Evidence",
+    "Fact",
+    "Fold",
+    "Topic",
+    "fold",
+    "membership_key",
+    "parse_membership_key",
+]
+
+
+@dataclass
+class Topic:
+    id: str
+    name: str | None
+    subtopics: set[str] = field(default_factory=set)  # direct child topic ids
+    see_also: set[str] = field(default_factory=set)  # peer topic ids
+
+    def ancestors(self, topics: dict[str, Topic]) -> set[str]:
+        """Every topic above this one, transitively (computed on read, D7).
+
+        Walking up de-dupes by topic id, so a shared parent (diamond) is
+        reported once, and the backstop keeps a cyclic log folding
+        deterministically: a back-edge is treated as already-visited.
+        """
+        parents: dict[str, list[str]] = {}
+        for topic_id, topic in topics.items():
+            for child in topic.subtopics:
+                parents.setdefault(child, []).append(topic_id)
+        found: set[str] = set()
+        seen = {self.id}
+        stack = [self.id]
+        while stack:
+            node = stack.pop()
+            for parent in parents.get(node, ()):
+                if parent not in seen:
+                    seen.add(parent)
+                    found.add(parent)
+                    stack.append(parent)
+        return found
+
+
+@dataclass
+class Evidence:
+    digest: str
+    size: int | None
+    mime: str | None
+    source_uri: str | None
+    kind: str | None  # "decision" or None
+    author: str
+    seq: int  # the seq of its evidence-arrived (provenance)
+
+
+@dataclass
+class Belief:
+    digest: str  # sha256(prose); prose is in the CAS
+    author: str
+    seq: int
+    standing: str  # "substantiated" | "hypothesis" | "unsubstantiated" (derived)
+
+
+@dataclass
+class Fact:
+    claim_id: str
+    kind: FactKind
+    value: Any  # JSON scalar (inline in the log, not CAS)
+    cites: list[Span] | None
+    author: str
+    seq: int  # latest seq (latest-wins)
+
+
+@dataclass
+class Fold:
+    seq: int  # the log seq this fold covers (inclusive)
+    topics: dict[str, Topic]
+    membership: dict[str, set[str]]  # topic id -> set of item ids
+    evidence: dict[str, Evidence]  # digest -> Evidence (live)
+    beliefs: dict[str, Belief]  # digest -> Belief (live)
+    facts: dict[tuple[FactKind, str], Fact]  # (kind, claim id) -> Fact (latest live)
+    names: dict[str, str]  # name-string -> id (latest live name-fact)
+    sensitivity: dict[str, str | None]  # hash -> level (inherited closure)
+    misc: list[str]  # item ids with zero live membership (rendering)
+
+
+def membership_key(topic_id: str, item_id: str) -> str:
+    """The v1 membership fact claim key: canonical JSON of ``[topic_id, item_id]``.
+
+    One fact per pair, so two filings in the same topic (or a second topic for
+    the same item) never collide. The fact's ``value`` is not interpreted.
+    """
+    return canonical_json([topic_id, item_id]).decode("utf-8")
+
+
+def parse_membership_key(claim: str) -> tuple[str, str] | None:
+    """Decode a membership claim key; None if it is not the v1 convention.
+
+    A key outside the convention files nothing — the fact itself stays live
+    in the registry and shows up in ``misc``. One unreadable filing never
+    fails the whole fold.
+    """
+    try:
+        pair = json.loads(claim)
+    except (TypeError, ValueError):
+        return None
+    if (
+        isinstance(pair, list)
+        and len(pair) == 2
+        and all(isinstance(item, str) for item in pair)
+    ):
+        return pair[0], pair[1]
+    return None
+
+
+def fold(log: Log, seq: int | None = None) -> Fold:
+    """Fold the log prefix ``[0..seq]`` (inclusive); ``seq=None`` folds all of it."""
+    events: list[Event] = []
+    for event in log.events():
+        if seq is not None and event.seq > seq:
+            break
+        events.append(event)
+    covered = events[-1].seq if events else 0
+
+    dead: set[str] = set()
+    for event in events:
+        if event.type == EventType.WITHDRAW:
+            dead.add(event.payload["target"])
+
+    live = [
+        event
+        for event in events
+        if event.type != EventType.REJECTED_CLAIM and event.hash not in dead
+    ]
+
+    evidence: dict[str, Evidence] = {}
+    beliefs: dict[str, Belief] = {}
+    topics: dict[str, Topic] = {}
+    create_names: dict[str, str] = {}
+    fact_events: dict[tuple[FactKind, str], tuple[dict, str, int]] = {}
+    links: list[tuple[str, str, LinkRelation]] = []
+    subtopic_edges: set[tuple[str, str]] = set()
+    see_also_edges: set[tuple[str, str]] = set()
+    marks: dict[str, str | None] = {}
+
+    for event in live:
+        payload = event.payload
+        if event.type == EventType.EVIDENCE_ARRIVED:
+            digest = payload["sha256"]
+            if digest not in evidence:
+                evidence[digest] = Evidence(
+                    digest=digest,
+                    size=payload.get("size"),
+                    mime=payload.get("mime"),
+                    source_uri=payload.get("source_uri"),
+                    kind=payload.get("kind"),
+                    author=event.author,
+                    seq=event.seq,
+                )
+        elif event.type == EventType.BELIEF_ADDED:
+            digest = payload["sha256"]
+            if digest not in beliefs:
+                beliefs[digest] = Belief(
+                    digest=digest,
+                    author=event.author,
+                    seq=event.seq,
+                    standing="hypothesis",
+                )
+        elif event.type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
+            key = (FactKind(payload["kind"]), claim_id(payload["claim"]))
+            fact_events[key] = (payload, event.author, event.seq)
+        elif event.type == EventType.LINK:
+            links.append(
+                (
+                    payload["claim"],
+                    payload["target"]["hash"],
+                    LinkRelation(payload["relation"]),
+                )
+            )
+        elif event.type == EventType.EDGE:
+            pair = (payload["from"], payload["to"])
+            if payload["relation"] == EdgeRelation.SUBTOPIC:
+                subtopic_edges.add(pair)
+            else:
+                see_also_edges.add(pair)
+        elif event.type == EventType.TOPIC_CREATE:
+            topic_id = payload["id"]
+            if topic_id not in topics:
+                topics[topic_id] = Topic(id=topic_id, name=None)
+            if payload.get("name") is not None:
+                create_names[topic_id] = payload["name"]
+        elif event.type == EventType.SENSITIVITY_MARK:
+            marks[payload["target"]] = payload.get("level")
+
+    facts: dict[tuple[FactKind, str], Fact] = {}
+    for (kind, cid), (payload, author, event_seq) in fact_events.items():
+        raw_cites = payload.get("cites") or []
+        facts[(kind, cid)] = Fact(
+            claim_id=cid,
+            kind=kind,
+            value=payload["value"],
+            cites=[Span.from_pointer(p) for p in raw_cites] or None,
+            author=author,
+            seq=event_seq,
+        )
+
+    # Names: the registry maps name-string -> id; a topic's display name is
+    # the latest live name fact about it, else the name given at creation.
+    names: dict[str, str] = {}
+    latest_name: dict[str, tuple[int, str]] = {}
+    for (kind, _cid), (payload, _author, event_seq) in fact_events.items():
+        if kind != FactKind.NAME or not isinstance(payload["value"], str):
+            continue
+        name_string = payload["claim"]
+        target = payload["value"]
+        names[name_string] = target
+        current = latest_name.get(target)
+        if current is None or event_seq > current[0]:
+            latest_name[target] = (event_seq, name_string)
+    for topic_id, topic in topics.items():
+        latest = latest_name.get(topic_id)
+        topic.name = latest[1] if latest is not None else create_names.get(topic_id)
+
+    # Membership: live membership facts file item ids under topic ids.
+    membership: dict[str, set[str]] = {}
+    for (kind, _cid), (payload, _author, _seq) in fact_events.items():
+        if kind != FactKind.MEMBERSHIP:
+            continue
+        pair = parse_membership_key(payload["claim"])
+        if pair is not None:
+            membership.setdefault(pair[0], set()).add(pair[1])
+
+    # Topic edges render onto existing endpoints; see-also is symmetric.
+    for parent, child in subtopic_edges:
+        if parent in topics:
+            topics[parent].subtopics.add(child)
+    for frm, to in see_also_edges:
+        if frm in topics:
+            topics[frm].see_also.add(to)
+        if to in topics:
+            topics[to].see_also.add(frm)
+
+    # Derived standing: a belief's worth is a pure function of its live links.
+    # A support whose evidence was withdrawn no longer counts as support, but
+    # the link itself remains — so the belief falls to `unsubstantiated`,
+    # not back to `hypothesis`, with no write to the belief.
+    live_supports: dict[str, int] = dict.fromkeys(beliefs, 0)
+    has_link: dict[str, bool] = dict.fromkeys(beliefs, False)
+    for claim, target, relation in links:
+        if claim not in beliefs:
+            continue
+        has_link[claim] = True
+        if relation == LinkRelation.SUPPORTS and target in evidence:
+            live_supports[claim] += 1
+    for digest, belief in beliefs.items():
+        if live_supports[digest]:
+            belief.standing = "substantiated"
+        elif has_link[digest]:
+            belief.standing = "unsubstantiated"
+        else:
+            belief.standing = "hypothesis"
+
+    # Sensitivity: hash-bound, inherited along supports links and value-fact
+    # cites edges, recomputed from live events each fold.
+    sensitivity: dict[str, str | None] = dict(marks)
+    queue = list(marks)
+    while queue:
+        digest = queue.pop()
+        for claim, target, relation in links:
+            if (
+                relation == LinkRelation.SUPPORTS
+                and target == digest
+                and claim not in sensitivity
+            ):
+                sensitivity[claim] = None
+                queue.append(claim)
+        for (kind, cid), (payload, _author, _seq) in fact_events.items():
+            if kind != FactKind.VALUE or cid in sensitivity:
+                continue
+            if any(p["hash"] == digest for p in payload.get("cites") or []):
+                sensitivity[cid] = None
+                queue.append(cid)
+
+    # misc: the fold's rendering of live items with zero membership — a
+    # default, not a topic (D9).
+    filed: set[str] = set()
+    for members in membership.values():
+        filed |= members
+    items = set(evidence) | set(beliefs) | {cid for _kind, cid in facts}
+    misc = sorted(items - filed)
+
+    return Fold(
+        seq=covered,
+        topics=topics,
+        membership=membership,
+        evidence=evidence,
+        beliefs=beliefs,
+        facts=facts,
+        names=names,
+        sensitivity=sensitivity,
+        misc=misc,
+    )

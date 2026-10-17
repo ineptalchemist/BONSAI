@@ -56,6 +56,13 @@ class Span:
         """JSON-serializable form ``{"hash": ..., "offset": ..., "length": ...}``."""
         return {"hash": self.hash, "offset": self.offset, "length": self.length}
 
+    @classmethod
+    def from_pointer(cls, pointer: dict) -> Span:
+        """Rebuild a Span from its JSON pointer form; validation re-runs."""
+        return cls(
+            hash=pointer["hash"], offset=pointer["offset"], length=pointer["length"]
+        )
+
 
 def claim_id(key: str) -> str:
     """Content-derived id of a fact's claim key.

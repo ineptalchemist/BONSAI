@@ -1,0 +1,363 @@
+"""Tests for bonsai.fold — the deterministic projection."""
+
+from pathlib import Path
+
+import pytest
+
+from bonsai.cas import CAS
+from bonsai.events import EventType, FactKind
+from bonsai.fold import fold, membership_key
+from bonsai.identity import Span, claim_id
+from bonsai.log import Accept, Log, Reject
+
+
+@pytest.fixture()
+def cas(tmp_path: Path) -> CAS:
+    return CAS.local(tmp_path / "cas")
+
+
+@pytest.fixture()
+def log(tmp_path: Path, cas: CAS) -> Log:
+    return Log(tmp_path / "log.db", cas)
+
+
+def arrive(log: Log, cas: CAS, data: bytes = b"evidence bytes"):
+    digest = cas.put(data)
+    result = log.append(
+        {"type": "evidence-arrived", "payload": {"sha256": digest}}, "human"
+    )
+    assert isinstance(result, Accept)
+    return digest, result.event
+
+
+def topic(log: Log, topic_id: str):
+    result = log.append({"type": "topic-create", "payload": {"id": topic_id}}, "human")
+    assert isinstance(result, Accept)
+    return result.event
+
+
+def edge(log: Log, frm: str, to: str, relation: str = "subtopic"):
+    return log.append(
+        {"type": "edge", "payload": {"from": frm, "to": to, "relation": relation}},
+        "human",
+    )
+
+
+def fact(log: Log, claim: str, kind: str, value, cites=None):
+    payload: dict = {"claim": claim, "kind": kind, "value": value}
+    if cites is not None:
+        payload["cites"] = cites
+    return log.append({"type": "fact-added", "payload": payload}, "human")
+
+
+def link(log: Log, claim: str, target: dict, relation: str = "supports"):
+    result = log.append(
+        {"type": "link", "payload": {"claim": claim, "target": target, "relation": relation}},
+        "human",
+    )
+    assert isinstance(result, Accept)
+    return result.event
+
+
+def span(digest: str, offset: int = 0, length: int = 1) -> dict:
+    return {"hash": digest, "offset": offset, "length": length}
+
+
+def test_empty_log_folds_empty(log):
+    result = fold(log)
+    assert result.seq == 0
+    assert result.topics == {}
+    assert result.evidence == {}
+    assert result.beliefs == {}
+    assert result.facts == {}
+    assert result.misc == []
+
+
+def test_belief_hypothesis(log, cas):
+    digest = cas.put(b"bare claim")
+    assert isinstance(
+        log.append({"type": "belief-added", "payload": {"sha256": digest}}, "human"), Accept
+    )
+    assert fold(log).beliefs[digest].standing == "hypothesis"
+
+
+def test_belief_substantiated(log, cas):
+    evidence, _ = arrive(log, cas)
+    belief = cas.put(b"grounded claim")
+    log.append({"type": "belief-added", "payload": {"sha256": belief}}, "human")
+    link(log, belief, span(evidence, 0, 5))
+    assert fold(log).beliefs[belief].standing == "substantiated"
+
+
+def test_belief_unsubstantiated_after_refutation(log, cas):
+    evidence, arrival = arrive(log, cas)
+    belief = cas.put(b"doomed claim")
+    log.append({"type": "belief-added", "payload": {"sha256": belief}}, "human")
+    link(log, belief, span(evidence, 0, 5))
+    assert fold(log).beliefs[belief].standing == "substantiated"
+
+    withdraw = log.append(
+        {"type": "withdraw", "payload": {"target": arrival.hash, "reason": "false"}}, "human"
+    )
+    assert isinstance(withdraw, Accept)
+
+    result = fold(log)
+    assert result.beliefs[belief].standing == "unsubstantiated"
+    # refutation propagated with no write to the belief itself
+    belief_events = [e for e in log.events() if e.type == EventType.BELIEF_ADDED]
+    assert len(belief_events) == 1
+
+
+def test_latest_wins_on_claim(log):
+    assert isinstance(fact(log, "k", "decision", "first"), Accept)
+    assert isinstance(fact(log, "k", "decision", "second"), Accept)
+    result = fold(log)
+    assert len(result.facts) == 1
+    assert result.facts[(FactKind.DECISION, claim_id("k"))].value == "second"
+
+
+def test_fact_replaced_supersedes(log, cas):
+    evidence, _ = arrive(log, cas)
+    assert isinstance(fact(log, "deploy", "value", "aaa", cites=[span(evidence, 0, 3)]), Accept)
+    replaced = log.append(
+        {
+            "type": "fact-replaced",
+            "payload": {
+                "claim": "deploy",
+                "kind": "value",
+                "value": "bbb",
+                "cites": [span(evidence, 0, 3)],
+            },
+        },
+        "human",
+    )
+    assert isinstance(replaced, Accept)
+    entry = fold(log).facts[(FactKind.VALUE, claim_id("deploy"))]
+    assert entry.value == "bbb"
+    assert entry.cites == [Span.from_pointer(span(evidence, 0, 3))]
+
+
+def test_withdraw_removes_from_live_view(log, cas):
+    belief = cas.put(b"temporary")
+    added = log.append({"type": "belief-added", "payload": {"sha256": belief}}, "human")
+    assert isinstance(added, Accept)
+    assert belief in fold(log).beliefs
+
+    withdraw = log.append(
+        {"type": "withdraw", "payload": {"target": added.event.hash, "reason": "replaced"}},
+        "human",
+    )
+    assert isinstance(withdraw, Accept)
+
+    assert belief not in fold(log).beliefs
+    # point-in-time: the fold before the withdraw still shows it live
+    assert belief in fold(log, seq=added.event.seq).beliefs
+
+
+def test_misc_renders_unfiled(log, cas):
+    topic(log, "t1")
+    evidence, _ = arrive(log, cas)
+    belief = cas.put(b"filed belief")
+    log.append({"type": "belief-added", "payload": {"sha256": belief}}, "human")
+    assert isinstance(fact(log, membership_key("t1", belief), "membership", belief), Accept)
+
+    result = fold(log)
+    assert result.membership == {"t1": {belief}}
+    assert belief not in result.misc
+    assert evidence in result.misc
+
+
+def test_cycle_backstop(tmp_path, cas):
+    log = Log(tmp_path / "log.db", cas)
+    for topic_id in ("a", "b", "c"):
+        log._chain(EventType.TOPIC_CREATE, {"id": topic_id}, "human")
+    log._chain(EventType.EDGE, {"from": "a", "to": "b", "relation": "subtopic"}, "human")
+    log._chain(EventType.EDGE, {"from": "b", "to": "c", "relation": "subtopic"}, "human")
+    log._chain(EventType.EDGE, {"from": "c", "to": "a", "relation": "subtopic"}, "human")
+
+    first = fold(log)
+    second = fold(log)
+    assert first == second  # deterministic on a cyclic (gated-invalid) log
+    assert first.topics["a"].ancestors(first.topics) == {"b", "c"}
+
+
+def test_rejected_claim_not_in_traversal(log, cas):
+    ghost = cas.put(b"never landed")
+    result = log.append({"type": "belief-added", "payload": {"sha256": ghost}}, "agent")
+    assert isinstance(result, Reject)
+
+    folded = fold(log)
+    assert folded.beliefs == {}
+    assert ghost not in folded.misc
+    assert any(e.type == EventType.REJECTED_CLAIM for e in log.events())
+
+
+def test_transitivity_computed(log):
+    for topic_id in ("a", "b", "c"):
+        topic(log, topic_id)
+    edge(log, "a", "b")
+    edge(log, "b", "c")
+    result = fold(log)
+    assert result.topics["c"].ancestors(result.topics) == {"a", "b"}
+    assert result.topics["b"].ancestors(result.topics) == {"a"}
+    # transitivity is computed, never stored as an edge
+    assert result.topics["a"].subtopics == {"b"}
+    assert "c" not in result.topics["a"].subtopics
+
+
+def test_traversal_dedupes(log):
+    for topic_id in ("a", "b", "c", "d"):
+        topic(log, topic_id)
+    edge(log, "a", "b")
+    edge(log, "a", "c")
+    edge(log, "b", "d")
+    edge(log, "c", "d")
+    result = fold(log)
+    # d is reachable from a by two paths; the set surfaces it once
+    assert result.topics["d"].ancestors(result.topics) == {"a", "b", "c"}
+
+
+def test_sensitivity_inheritance(log, cas):
+    evidence, _ = arrive(log, cas, b"private source")
+    belief = cas.put(b"citing belief")
+    log.append({"type": "belief-added", "payload": {"sha256": belief}}, "human")
+    link(log, belief, span(evidence, 0, 7))
+    assert isinstance(fact(log, "k", "value", 1, cites=[span(evidence, 0, 3)]), Accept)
+    mark = log.append(
+        {"type": "sensitivity-mark", "payload": {"target": evidence, "level": "confidential"}},
+        "human",
+    )
+    assert isinstance(mark, Accept)
+
+    result = fold(log)
+    assert result.sensitivity[evidence] == "confidential"
+    assert result.sensitivity[belief] is None
+    assert result.sensitivity[claim_id("k")] is None
+
+
+def test_names_registry(log):
+    assert isinstance(
+        log.append({"type": "topic-create", "payload": {"id": "t1", "name": "First"}}, "human"),
+        Accept,
+    )
+    topic(log, "t2")
+    assert isinstance(fact(log, "Alpha", "name", "t1"), Accept)
+    assert isinstance(fact(log, "Beta", "name", "t1"), Accept)
+    result = fold(log)
+    assert result.topics["t1"].name == "Beta"
+    assert result.topics["t2"].name is None
+    assert result.names == {"Alpha": "t1", "Beta": "t1"}
+
+    replaced = log.append(
+        {"type": "fact-replaced", "payload": {"claim": "Beta", "kind": "name", "value": "t2"}},
+        "human",
+    )
+    assert isinstance(replaced, Accept)
+    result = fold(log)
+    assert result.names["Beta"] == "t2"
+    assert result.topics["t2"].name == "Beta"
+    assert result.topics["t1"].name == "Alpha"
+
+
+def test_fold_is_pure(log, cas):
+    evidence, arrival = arrive(log, cas)
+    belief = cas.put(b"claim")
+    log.append({"type": "belief-added", "payload": {"sha256": belief}}, "human")
+    link(log, belief, span(evidence, 0, 3))
+    assert fold(log) == fold(log)
+    assert fold(log, seq=arrival.seq) == fold(log, seq=arrival.seq)
+
+
+def test_golden_log_fold(tmp_path, cas):
+    log = Log(tmp_path / "log.db", cas)
+
+    e1 = cas.put(b"paper one")
+    b1 = cas.put(b"belief one")
+    b2 = cas.put(b"belief two")
+    e2 = cas.put(b"paper two")
+
+    assert isinstance(
+        log.append({"type": "topic-create", "payload": {"id": "t1", "name": "Alpha"}}, "human"),
+        Accept,
+    )
+    topic(log, "t2")
+    assert isinstance(
+        log.append(
+            {"type": "evidence-arrived", "payload": {"sha256": e1, "mime": "text/plain"}},
+            "human",
+        ),
+        Accept,
+    )
+    assert isinstance(log.append({"type": "belief-added", "payload": {"sha256": b1}}, "human"), Accept)
+    link(log, b1, span(e1, 0, 5))
+    assert isinstance(fact(log, "deploy.hash", "value", "aaa", cites=[span(e1, 0, 3)]), Accept)
+    assert isinstance(
+        log.append(
+            {
+                "type": "fact-replaced",
+                "payload": {
+                    "claim": "deploy.hash",
+                    "kind": "value",
+                    "value": "bbb",
+                    "cites": [span(e1, 0, 3)],
+                },
+            },
+            "human",
+        ),
+        Accept,
+    )
+    assert isinstance(fact(log, "chosen.x", "decision", "we chose X"), Accept)
+    assert isinstance(fact(log, membership_key("t1", b1), "membership", b1), Accept)
+    assert isinstance(fact(log, "New Alpha", "name", "t1"), Accept)
+    assert isinstance(edge(log, "t1", "t2"), Accept)
+    assert isinstance(
+        log.append({"type": "sensitivity-mark", "payload": {"target": e1, "level": "high"}}, "human"),
+        Accept,
+    )
+
+    e2_arrival = log.append({"type": "evidence-arrived", "payload": {"sha256": e2}}, "human")
+    assert isinstance(e2_arrival, Accept)
+    assert isinstance(log.append({"type": "belief-added", "payload": {"sha256": b2}}, "human"), Accept)
+    link(log, b2, span(e2, 0, 5))
+    assert isinstance(
+        log.append(
+            {"type": "withdraw", "payload": {"target": e2_arrival.event.hash, "reason": "false"}},
+            "human",
+        ),
+        Accept,
+    )
+
+    ghost = cas.put(b"ghost belief")
+    assert isinstance(
+        log.append({"type": "belief-added", "payload": {"sha256": ghost}}, "agent"), Reject
+    )
+
+    result = fold(log)
+    assert result.seq == log.head().seq
+
+    assert set(result.topics) == {"t1", "t2"}
+    assert result.topics["t1"].name == "New Alpha"
+    assert result.topics["t2"].name is None
+    assert result.topics["t1"].subtopics == {"t2"}
+    assert result.topics["t2"].ancestors(result.topics) == {"t1"}
+
+    assert set(result.evidence) == {e1}
+    assert result.evidence[e1].mime == "text/plain"
+    assert result.beliefs[b1].standing == "substantiated"
+    assert result.beliefs[b2].standing == "unsubstantiated"
+
+    assert result.facts[(FactKind.VALUE, claim_id("deploy.hash"))].value == "bbb"
+    assert result.facts[(FactKind.DECISION, claim_id("chosen.x"))].value == "we chose X"
+    assert result.membership == {"t1": {b1}}
+    assert result.names == {"New Alpha": "t1"}
+
+    value_cid = claim_id("deploy.hash")
+    assert result.sensitivity[e1] == "high"
+    assert result.sensitivity[b1] is None
+    assert result.sensitivity[value_cid] is None
+
+    assert b1 not in result.misc
+    assert e1 in result.misc
+    assert b2 in result.misc
+    assert value_cid in result.misc
+    assert ghost not in result.beliefs

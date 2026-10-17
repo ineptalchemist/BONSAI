@@ -45,6 +45,7 @@ def test_span_validation():
     h = sha256_hex(b"blob")
     span = Span(hash=h, offset=3, length=5)
     assert span.to_pointer() == {"hash": h, "offset": 3, "length": 5}
+    assert Span.from_pointer(span.to_pointer()) == span
 
     # A zero-length span at offset 0 is legal.
     assert Span(hash=h, offset=0, length=0).to_pointer()["length"] == 0
