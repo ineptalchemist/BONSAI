@@ -398,6 +398,24 @@ def test_golden_log_fold(tmp_path, cas):
     assert ghost not in result.beliefs
 
 
+def test_misc_excludes_organizational_facts(log, cas):
+    unfiled, _ = arrive(log, cas, b"unfiled artifact")
+    filed, _ = arrive(log, cas, b"filed artifact")
+    topic(log, "t1")
+    assert isinstance(fact(log, membership_key("t1", filed), "membership", filed), Accept)
+    assert isinstance(fact(log, "chosen.x", "decision", "we chose X"), Accept)
+    assert isinstance(fact(log, "One", "name", "t1"), Accept)
+
+    result = fold(log)
+    # content items with zero membership
+    assert unfiled in result.misc
+    assert claim_id("chosen.x") in result.misc
+    # the filed artifact is not, and neither are the organizational facts
+    assert filed not in result.misc
+    assert claim_id(membership_key("t1", filed)) not in result.misc
+    assert claim_id("One") not in result.misc
+
+
 def test_claim_keys_are_spelling_independent(log):
     """NFC and NFD spellings of one key are one identity, not two facts."""
     nfc, nfd = "caf\u00e9", "cafe\u0301"

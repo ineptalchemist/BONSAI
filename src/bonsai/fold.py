@@ -331,12 +331,15 @@ def fold(log: Log, seq: int | None = None) -> Fold:
                 sensitivity[cid] = None
                 queue.append(cid)
 
-    # misc: the fold's rendering of live items with zero membership — a
-    # default, not a topic (D9).
+    # misc: the fold's rendering of live content items with zero membership — a
+    # default, not a topic (D9). Organizational facts (membership, name) are
+    # not content: nothing files them, so listing them would put every filing's
+    # own claim-id in a reader-facing pool.
     filed: set[str] = set()
     for members in membership.values():
         filed |= members
-    items = set(artifacts) | set(beliefs) | {cid for _kind, cid in facts}
+    content = {cid for kind, cid in facts if kind not in (FactKind.MEMBERSHIP, FactKind.NAME)}
+    items = set(artifacts) | set(beliefs) | content
     misc = sorted(items - filed)
 
     # Live links, each resolved to its target artifact's kind when there is
