@@ -106,10 +106,28 @@ def test_value_must_be_finite():
     for bad in (float("nan"), float("inf"), float("-inf")):
         errors = validate_event("fact-added", {"claim": "k", "kind": "decision", "value": bad})
         assert errors, bad
-        assert any("finite" in message for message in errors)
+        assert any("finite" in error.message for error in errors)
     # a finite float and an integer are still accepted
     assert validate_event("fact-added", {"claim": "k", "kind": "decision", "value": 1.5}) == []
     assert validate_event("fact-added", {"claim": "k", "kind": "decision", "value": 2}) == []
+
+
+def test_specific_reject_reasons_surface():
+    from bonsai.events import RejectReason, primary_reason
+
+    reason = primary_reason(
+        validate_event("withdraw", {"target": H})  # no reason
+    )
+    assert reason is RejectReason.WITHDRAW_REASON_REQUIRED
+
+    reason = primary_reason(
+        validate_event("fact-added", {"claim": "k", "kind": "value", "value": 1})
+    )
+    assert reason is RejectReason.FACT_VALUE_REQUIRES_CITES
+
+    # a plain structural failure stays generic
+    reason = primary_reason(validate_event("edge", {"from": "a", "relation": "subtopic"}))
+    assert reason is RejectReason.INVALID_PAYLOAD
 
 
 def test_artifact_kind_restricted():

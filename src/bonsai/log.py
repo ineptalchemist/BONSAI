@@ -33,6 +33,7 @@ from .events import (
     FactKind,
     LinkRelation,
     RejectReason,
+    primary_reason,
     validate_event,
 )
 from .identity import canonical_json, claim_id, normalize_json, sha256_hex
@@ -188,24 +189,10 @@ class Log:
                 RejectReason.INVALID_PAYLOAD,
                 f"payload cannot be canonicalized: {error}",
             )
-        if event_type == EventType.WITHDRAW and "reason" not in payload:
-            return self._reject(
-                event, author, RejectReason.WITHDRAW_REASON_REQUIRED, "withdraw requires a reason"
-            )
-        if (
-            event_type in (EventType.FACT_ADDED, EventType.FACT_REPLACED)
-            and payload.get("kind") == FactKind.VALUE
-            and not payload.get("cites")
-        ):
-            return self._reject(
-                event,
-                author,
-                RejectReason.FACT_VALUE_REQUIRES_CITES,
-                "a value fact requires at least one cite",
-            )
         errors = validate_event(event_type, payload)
         if errors:
-            return self._reject(event, author, RejectReason.INVALID_PAYLOAD, "; ".join(errors))
+            detail = "; ".join(error.message for error in errors)
+            return self._reject(event, author, primary_reason(errors), detail)
         try:
             canonical_json(payload)
         except (TypeError, ValueError) as error:
