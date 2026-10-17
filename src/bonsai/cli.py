@@ -21,6 +21,7 @@ import math
 import mimetypes
 import os
 import sys
+import traceback
 from pathlib import Path
 
 from .authority import Actor
@@ -33,15 +34,28 @@ from .log import Event, Log, Reject
 
 _DEFAULT_ROOT = "~/.bonsai"
 
+# Exit codes. A gate refusal is a normal outcome, not a failure — it is recorded
+# in the log — so it must not be indistinguishable from a mistyped argument or a
+# bug. argparse uses 2 for a usage error, so this stays in that convention.
+EXIT_OK = 0
+EXIT_REFUSED = 1  # a refused write, or a check that answered no
+EXIT_USAGE = 2  # bad input or an unresolvable reference
+EXIT_INTERNAL = 70  # an unexpected failure — a bug, not a refusal
+
 
 class CliError(Exception):
-    """A user-facing failure (printed without a traceback)."""
+    """A user-facing failure (reported, no traceback)."""
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bonsai",
         description="Append-only, content-addressed memory: record events, fold the picture.",
+        epilog=(
+            "exit codes: 0 ok; 1 a refused write or a failed check (a normal "
+            "outcome); 2 bad input or an unresolvable reference; 70 an "
+            "unexpected failure"
+        ),
     )
     parser.add_argument(
         "--root",
@@ -198,12 +212,16 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    args = _parser().parse_args(argv)  # argparse reports a usage error itself (exit 2)
     try:
         return args.handler(args)
     except CliError as error:
         print(f"error: {error}", file=sys.stderr)
-        return 1
+        return EXIT_USAGE
+    except Exception:  # noqa: BLE001 — a crash must not be readable as a refusal
+        traceback.print_exc()
+        print("internal error: unexpected failure (traceback above)", file=sys.stderr)
+        return EXIT_INTERNAL
 
 
 def _open(root: Path) -> tuple[Contract, Log]:
@@ -236,10 +254,10 @@ def _write(contract: Contract, event: dict, author: str) -> int:
     result = contract.append(event, author)
     if isinstance(result, Reject):
         detail = f" ({result.detail})" if result.detail else ""
-        print(f"rejected: {result.reason}{detail}")
-        return 1
+        print(f"rejected: {result.reason}{detail}", file=sys.stderr)
+        return EXIT_REFUSED
     print(f"accepted: seq {result.event.seq}  {result.event.hash[:12]}")
-    return 0
+    return EXIT_OK
 
 
 def _cmd_init(args) -> int:
@@ -247,13 +265,13 @@ def _cmd_init(args) -> int:
     _, log = _open(root)
     head = log.head()
     print(f"store ready: {root} (events: {head.seq if head else 0})")
-    return 0
+    return EXIT_OK
 
 
 def _cmd_put(args) -> int:
     contract, _ = _open(Path(args.root).expanduser())
     print(contract.put(_read_bytes(args.file)))
-    return 0
+    return EXIT_OK
 
 
 def _cmd_arrive(args) -> int:
@@ -438,8 +456,8 @@ def _cmd_sync(args) -> int:
                 {"type": "artifact-arrived", "payload": payload}, args.author
             )
             if isinstance(result, Reject):
-                print(f"rejected: {result.reason} ({result.detail}) for {uri}")
-                return 1
+                print(f"rejected: {result.reason} ({result.detail}) for {uri}", file=sys.stderr)
+                return EXIT_REFUSED
             seqs.append(result.event.seq)
 
     new_count = sum(1 for status, *_ in entries if status == "new")
@@ -452,7 +470,7 @@ def _cmd_sync(args) -> int:
         print(f"{summary}; committed {len(seqs)} arrivals (seq {seqs[0]}..{seqs[-1]})")
     else:
         print(f"{summary}; nothing to commit")
-    return 0
+    return EXIT_OK
 
 
 def _parse_scalar(text: str):
@@ -494,10 +512,10 @@ def _cmd_fold(args) -> int:
     contract, _ = _open(Path(args.root).expanduser())
     if args.as_json:
         print(json.dumps(contract.fold_json(args.seq), indent=2, sort_keys=True))
-        return 0
+        return EXIT_OK
     folded = contract.fold(args.seq)
     print(_format_fold(folded, contract, full=args.full))
-    return 0
+    return EXIT_OK
 
 
 def _cmd_log(args) -> int:
@@ -510,7 +528,7 @@ def _cmd_log(args) -> int:
             f"{event.seq:>4}  {event.type!s:<16} {event.author:<6}"
             f" {_short(event.hash, args.full)}  {_summarize(event, args.full)}"
         )
-    return 0
+    return EXIT_OK
 
 
 def _cmd_history(args) -> int:
@@ -529,10 +547,10 @@ def _cmd_history(args) -> int:
         if len(suffix_matches) == 1:
             target = suffix_matches[0]
         elif len(suffix_matches) > 1:
-            print(f"{len(suffix_matches)} sources match {args.uri!r}:")
+            print(f"{len(suffix_matches)} sources match {args.uri!r}:", file=sys.stderr)
             for uri in suffix_matches:
-                print(f"  {uri}")
-            return 1
+                print(f"  {uri}", file=sys.stderr)
+            return EXIT_USAGE
         else:
             raise CliError(f"no recorded source matches {args.uri!r}")
 
@@ -546,7 +564,7 @@ def _cmd_history(args) -> int:
     for seq, created_at, digest, size in versions:
         size_text = f"{size} B" if size is not None else "-"
         print(f"  seq {seq:<5} {created_at}  {size_text:>9}  {_short(digest, args.full)}")
-    return 0
+    return EXIT_OK
 
 
 def _cmd_show(args) -> int:
@@ -560,7 +578,7 @@ def _cmd_show(args) -> int:
         print(f"wrote {len(data)} bytes to {args.out}")
     else:
         sys.stdout.buffer.write(data)
-    return 0
+    return EXIT_OK
 
 
 def _cmd_diff(args) -> int:
@@ -585,24 +603,24 @@ def _cmd_diff(args) -> int:
         printed = True
     if not printed:
         print("no differences")
-    return 0
+    return EXIT_OK
 
 
 def _cmd_verify(args) -> int:
     contract, _ = _open(Path(args.root).expanduser())
     if not contract.verify():
         print("CHAIN BROKEN: verify() failed")
-        return 1
+        return EXIT_REFUSED
     folded = contract.fold()
     head = contract.head_hash()
     suffix = f", head {head[:12]}" if head else ""
     if not contract.verify(blobs=True):
         print(f"chain ok: {folded.seq} events{suffix}")
         print("CONTENT BROKEN: a stored blob does not hash to its digest")
-        return 1
+        return EXIT_REFUSED
     print(f"chain ok: {folded.seq} events{suffix}")
     print("content ok: every artifact and belief blob hashes to its digest")
-    return 0
+    return EXIT_OK
 
 
 def _short(value: str, full: bool) -> str:

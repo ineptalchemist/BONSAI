@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from bonsai.cli import main
 
 
@@ -55,9 +57,9 @@ def test_cli_agent_write_is_rejected_and_recorded(tmp_path, capsys):
     assert main(["--root", root, "init"]) == 0
 
     code = main(["--root", root, "--author", "agent", "believe", "an agent proposal"])
-    out = capsys.readouterr().out
-    assert code == 1
-    assert "approval-required" in out
+    err = capsys.readouterr().err
+    assert code == 1  # a refused write is a normal outcome, not a usage error
+    assert "approval-required" in err
 
     assert main(["--root", root, "log"]) == 0
     assert "rejected-claim" in capsys.readouterr().out
@@ -89,7 +91,7 @@ def test_cli_fact_file_and_topic(tmp_path, capsys):
     # a value fact with no cite is refused by the gate
     code = main(["--root", root, "fact", "deploy.hash", "value", "zzz"])
     assert code == 1
-    assert "fact-value-requires-cites" in capsys.readouterr().out
+    assert "fact-value-requires-cites" in capsys.readouterr().err
 
 
 def test_cli_sync_and_history(tmp_path, capsys):
@@ -194,8 +196,8 @@ def test_cli_withdraw_by_digest_and_by_event_hash(tmp_path, capsys):
     assert main(["--root", root, "fold", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["artifacts"] == {}
 
-    # a second attempt has no live event to resolve
-    assert main(["--root", root, "withdraw", digest, "--reason", "false"]) == 1
+    # a second attempt has no live event to resolve — a usage error, not a refusal
+    assert main(["--root", root, "withdraw", digest, "--reason", "false"]) == 2
     assert "no event or live artifact/belief" in capsys.readouterr().err
 
 
@@ -218,13 +220,13 @@ def test_cli_withdraw_by_event_hash_refuses_un_withdraw(tmp_path, capsys):
 
     # D19: the gate refuses a withdraw of a withdraw, and records the refusal
     assert main(["--root", root, "withdraw", withdraw[2], "--reason", "false"]) == 1
-    assert "withdraw-target-invalid" in capsys.readouterr().out
+    assert "withdraw-target-invalid" in capsys.readouterr().err
 
 
 def test_cli_withdraw_unknown_target(tmp_path, capsys):
     root = str(tmp_path / "store")
     assert main(["--root", root, "init"]) == 0
-    assert main(["--root", root, "withdraw", "deadbeef", "--reason", "false"]) == 1
+    assert main(["--root", root, "withdraw", "deadbeef", "--reason", "false"]) == 2
     assert "no event or live artifact/belief" in capsys.readouterr().err
 
 
@@ -255,7 +257,7 @@ def test_cli_sync_rearrives_a_withdrawn_file(tmp_path, capsys):
 def test_cli_fact_refuses_non_finite_value(tmp_path, capsys):
     root = str(tmp_path / "store")
     for bad in ("NaN", "Infinity", "1e999"):
-        assert main(["--root", root, "fact", "k", "decision", bad]) == 1
+        assert main(["--root", root, "fact", "k", "decision", bad]) == 2
         assert "not a finite JSON number" in capsys.readouterr().err
 
     # the earlier catch means no event was authored at all
@@ -265,6 +267,32 @@ def test_cli_fact_refuses_non_finite_value(tmp_path, capsys):
     # lowercase stays a plain string (the escape hatch for the literal text)
     assert main(["--root", root, "fact", "k", "decision", "nan"]) == 0
     assert "accepted" in capsys.readouterr().out
+
+
+def test_cli_exit_codes_are_distinct(tmp_path, capsys, monkeypatch):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    capsys.readouterr()
+
+    # a usage error — an unresolvable reference — is 2, not a refusal
+    assert main(["--root", root, "show", "not-a-digest"]) == 2
+    assert "error:" in capsys.readouterr().err
+
+    # argparse's own usage error is also 2
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--root", root, "arrive"])  # missing the required file argument
+    assert exit_info.value.code == 2
+
+    # an unexpected failure is 70, never confusable with a refusal
+    from bonsai import cli
+
+    def _boom(_args):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(cli, "_cmd_verify", _boom)
+    assert cli.main(["--root", root, "verify"]) == 70
+    err = capsys.readouterr().err
+    assert "internal error" in err
 
 
 def test_cli_show_writes_exact_bytes(tmp_path, capsysbinary):
