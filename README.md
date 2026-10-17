@@ -28,6 +28,10 @@ taproot integration.
   (human commentary), `decision` (an authored act) — optional, per arrival.
   The kind is what keeps "the paper" and "your notes about it" distinguishable
   without splitting tiers.
+- **Links and claim strings surface in the fold.** Every live link carries its
+  relation, its span target, and the target artifact's kind, so a reader can
+  prefer source-grounded chains without touching the log; facts carry their
+  claim string alongside the claim id.
 - **Trust is derived, never stored.** A belief's standing is a pure function of
   its live links: at least one live `supports` → *substantiated*; no links →
   *hypothesis*; links but no live support → *unsubstantiated*. Refuting or
