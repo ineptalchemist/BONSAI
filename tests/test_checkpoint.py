@@ -1,0 +1,134 @@
+"""Tests for bonsai.checkpoint — verifiable fold snapshots outside the log."""
+
+from pathlib import Path
+
+import pytest
+
+from bonsai.cas import CAS
+from bonsai.checkpoint import load_checkpoint, save_checkpoint, verify_checkpoint
+from bonsai.fold import fold, membership_key
+from bonsai.identity import sha256_hex
+from bonsai.log import Accept, Log
+
+
+@pytest.fixture()
+def cas(tmp_path: Path) -> CAS:
+    return CAS.local(tmp_path / "cas")
+
+
+@pytest.fixture()
+def log(tmp_path: Path, cas: CAS) -> Log:
+    return Log(tmp_path / "log.db", cas)
+
+
+def _seed(log: Log, cas: CAS) -> None:
+    """A small log whose fold exercises every pool, for round-trip coverage."""
+    evidence = cas.put(b"source bytes")
+    belief = cas.put(b"a belief")
+    span = {"hash": evidence, "offset": 0, "length": 6}
+    assert isinstance(
+        log.append({"type": "topic-create", "payload": {"id": "t1", "name": "One"}}, "human"),
+        Accept,
+    )
+    assert isinstance(
+        log.append({"type": "evidence-arrived", "payload": {"sha256": evidence}}, "human"),
+        Accept,
+    )
+    assert isinstance(
+        log.append({"type": "belief-added", "payload": {"sha256": belief}}, "human"), Accept
+    )
+    assert isinstance(
+        log.append(
+            {
+                "type": "link",
+                "payload": {"claim": belief, "target": span, "relation": "supports"},
+            },
+            "human",
+        ),
+        Accept,
+    )
+    assert isinstance(
+        log.append(
+            {
+                "type": "fact-added",
+                "payload": {"claim": "k", "kind": "value", "value": "aaa", "cites": [span]},
+            },
+            "human",
+        ),
+        Accept,
+    )
+    assert isinstance(
+        log.append(
+            {
+                "type": "fact-added",
+                "payload": {
+                    "claim": membership_key("t1", belief),
+                    "kind": "membership",
+                    "value": belief,
+                },
+            },
+            "human",
+        ),
+        Accept,
+    )
+    assert isinstance(
+        log.append(
+            {"type": "fact-added", "payload": {"claim": "One Renamed", "kind": "name", "value": "t1"}},
+            "human",
+        ),
+        Accept,
+    )
+    assert isinstance(
+        log.append({"type": "sensitivity-mark", "payload": {"target": evidence}}, "human"),
+        Accept,
+    )
+
+
+def test_checkpoint_verify_true(log, cas):
+    _seed(log, cas)
+    folded = fold(log)
+    data = save_checkpoint(folded, log.head().hash)
+    assert verify_checkpoint(data, log) is True
+    assert load_checkpoint(data) == folded
+
+
+def test_checkpoint_verify_fails_after_mutation(log, cas):
+    _seed(log, cas)
+    data = save_checkpoint(fold(log), log.head().hash)
+
+    corrupted = data.replace(b'"aaa"', b'"bbb"')  # valid JSON, wrong content
+    assert corrupted != data
+    assert verify_checkpoint(corrupted, log) is False
+
+    flipped = data[:-1] + bytes([data[-1] ^ 1])  # no longer valid JSON
+    assert verify_checkpoint(flipped, log) is False
+
+
+def test_checkpoint_binds_head_hash(log, cas):
+    _seed(log, cas)
+    data = save_checkpoint(fold(log), sha256_hex(b"not the head"))
+    assert verify_checkpoint(data, log) is False
+
+
+def test_checkpoint_at_seq_survives_later_appends(log, cas):
+    _seed(log, cas)
+    marker = log.append({"type": "topic-create", "payload": {"id": "t2"}}, "human")
+    assert isinstance(marker, Accept)
+    checkpoint = save_checkpoint(fold(log, marker.event.seq), marker.event.hash)
+
+    log.append({"type": "topic-create", "payload": {"id": "t3"}}, "human")
+    assert verify_checkpoint(checkpoint, log) is True
+
+
+def test_empty_fold_checkpoint(log):
+    data = save_checkpoint(fold(log), "")
+    assert verify_checkpoint(data, log) is True
+
+
+def test_load_checkpoint_rejects_garbage():
+    with pytest.raises(ValueError):
+        load_checkpoint(b"not a checkpoint")
+
+
+def test_verify_checkpoint_rejects_garbage(log):
+    assert verify_checkpoint(b"junk", log) is False

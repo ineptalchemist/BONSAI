@@ -1,0 +1,197 @@
+"""Checkpoints: a discardable, verifiable cache of fold output.
+
+A checkpoint lives **outside** the log — it is never an event — and holds only
+fold output (structure, latest values, derived state), never a consumer's
+annotations. It is bound to one exact chain state by the hash of the event at
+the folded seq, and verified by re-folding from the log and comparing
+structurally. The consumer owns snapshot policy; correctness stays here.
+"""
+
+from __future__ import annotations
+
+import json
+
+from .events import FactKind
+from .fold import Belief, Evidence, Fact, Fold, Topic, fold
+from .identity import Span, canonical_json
+from .log import Log
+
+__all__ = ["load_checkpoint", "save_checkpoint", "verify_checkpoint"]
+
+
+def _fold_to_json(fold_obj: Fold) -> dict:
+    """A JSON-native, deterministic rendering of a Fold (sets become sorted lists)."""
+    return {
+        "seq": fold_obj.seq,
+        "topics": {
+            topic_id: {
+                "name": topic.name,
+                "subtopics": sorted(topic.subtopics),
+                "see_also": sorted(topic.see_also),
+            }
+            for topic_id, topic in fold_obj.topics.items()
+        },
+        "membership": {
+            topic_id: sorted(members)
+            for topic_id, members in fold_obj.membership.items()
+        },
+        "evidence": {
+            digest: {
+                "size": evidence.size,
+                "mime": evidence.mime,
+                "source_uri": evidence.source_uri,
+                "kind": evidence.kind,
+                "author": evidence.author,
+                "seq": evidence.seq,
+            }
+            for digest, evidence in fold_obj.evidence.items()
+        },
+        "beliefs": {
+            digest: {
+                "author": belief.author,
+                "seq": belief.seq,
+                "standing": belief.standing,
+            }
+            for digest, belief in fold_obj.beliefs.items()
+        },
+        "facts": [
+            {
+                "kind": fact.kind.value,
+                "claim_id": key_claim_id,
+                "value": fact.value,
+                "cites": [citation.to_pointer() for citation in fact.cites or []],
+                "author": fact.author,
+                "seq": fact.seq,
+            }
+            for (kind, key_claim_id), fact in sorted(
+                fold_obj.facts.items(), key=lambda item: (item[0][0].value, item[0][1])
+            )
+        ],
+        "names": dict(fold_obj.names),
+        "sensitivity": dict(fold_obj.sensitivity),
+        "misc": list(fold_obj.misc),
+    }
+
+
+def _fold_from_json(payload: dict) -> Fold:
+    topics = {
+        topic_id: Topic(
+            id=topic_id,
+            name=spec["name"],
+            subtopics=set(spec["subtopics"]),
+            see_also=set(spec["see_also"]),
+        )
+        for topic_id, spec in payload["topics"].items()
+    }
+    facts = {
+        (FactKind(record["kind"]), record["claim_id"]): Fact(
+            claim_id=record["claim_id"],
+            kind=FactKind(record["kind"]),
+            value=record["value"],
+            cites=[Span.from_pointer(pointer) for pointer in record["cites"]] or None,
+            author=record["author"],
+            seq=record["seq"],
+        )
+        for record in payload["facts"]
+    }
+    return Fold(
+        seq=payload["seq"],
+        topics=topics,
+        membership={
+            topic_id: set(members)
+            for topic_id, members in payload["membership"].items()
+        },
+        evidence={
+            digest: Evidence(
+                digest=digest,
+                size=spec["size"],
+                mime=spec["mime"],
+                source_uri=spec["source_uri"],
+                kind=spec["kind"],
+                author=spec["author"],
+                seq=spec["seq"],
+            )
+            for digest, spec in payload["evidence"].items()
+        },
+        beliefs={
+            digest: Belief(
+                digest=digest,
+                author=spec["author"],
+                seq=spec["seq"],
+                standing=spec["standing"],
+            )
+            for digest, spec in payload["beliefs"].items()
+        },
+        facts=facts,
+        names=dict(payload["names"]),
+        sensitivity=dict(payload["sensitivity"]),
+        misc=list(payload["misc"]),
+    )
+
+
+def save_checkpoint(fold_obj: Fold, head_hash: str) -> bytes:
+    """Serialize fold output plus the chain hash of the event at ``fold_obj.seq``.
+
+    ``head_hash`` is the caller's to supply — typically ``log.head().hash``
+    when the fold was taken at head, or the folded event's own hash for a
+    prefix checkpoint ("" for an empty fold). It binds the checkpoint to one
+    exact chain state.
+    """
+    return canonical_json(
+        {"seq": fold_obj.seq, "head_hash": head_hash, "fold": _fold_to_json(fold_obj)}
+    )
+
+
+def load_checkpoint(data: bytes) -> Fold:
+    """Reconstruct a checkpoint's Fold; raises ValueError/TypeError on malformed data."""
+    try:
+        document = json.loads(data)
+    except ValueError as error:
+        raise ValueError(f"checkpoint is not valid JSON: {error}") from None
+    if not isinstance(document, dict) or not isinstance(document.get("fold"), dict):
+        raise TypeError("checkpoint envelope must be an object with a fold payload")
+    folded = _fold_from_json(document["fold"])
+    if document.get("seq") != folded.seq:
+        raise ValueError("checkpoint envelope seq does not match the fold")
+    return folded
+
+
+def verify_checkpoint(data: bytes, log: Log) -> bool:
+    """Whether the checkpoint matches a fresh re-fold of the log at its seq.
+
+    Three checks: the envelope parses, the log's event at ``seq`` carries the
+    stored ``head_hash`` (the chain binding), and a fresh fold equals the
+    stored fold structurably.
+    """
+    try:
+        document = json.loads(data)
+    except ValueError:
+        return False
+    if not isinstance(document, dict):
+        return False
+    seq = document.get("seq")
+    head_hash = document.get("head_hash")
+    if not isinstance(seq, int) or not isinstance(head_hash, str):
+        return False
+    try:
+        loaded = _fold_from_json(document["fold"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if loaded.seq != seq:
+        return False
+
+    if seq == 0:
+        if head_hash != "":
+            return False
+    else:
+        event_hash = None
+        for event in log.events():
+            if event.seq == seq:
+                event_hash = event.hash
+                break
+            if event.seq > seq:
+                break
+        if event_hash != head_hash:
+            return False
+
+    return fold(log, seq) == loaded
