@@ -31,7 +31,7 @@ def _seed(log: Log, cas: CAS) -> None:
         Accept,
     )
     assert isinstance(
-        log.append({"type": "artifact-arrived", "payload": {"sha256": artifact}}, "human"),
+        log.append({"type": "artifact-arrived", "payload": {"sha256": artifact, "kind": "source"}}, "human"),
         Accept,
     )
     assert isinstance(

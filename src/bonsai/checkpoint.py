@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import json
 
-from .events import ArtifactKind, FactKind
-from .fold import Artifact, Belief, Fact, Fold, Topic, fold
+from .events import ArtifactKind, FactKind, LinkRelation
+from .fold import Artifact, Belief, Fact, Fold, Link, Topic, fold
 from .identity import Span, canonical_json
 from .log import Log
 
@@ -54,10 +54,24 @@ def _fold_to_json(fold_obj: Fold) -> dict:
             }
             for digest, belief in fold_obj.beliefs.items()
         },
+        "links": [
+            {
+                "claim": link.claim,
+                "target": link.target.to_pointer(),
+                "relation": link.relation.value,
+                "author": link.author,
+                "seq": link.seq,
+                "target_kind": (
+                    link.target_kind.value if link.target_kind is not None else None
+                ),
+            }
+            for link in fold_obj.links
+        ],
         "facts": [
             {
                 "kind": fact.kind.value,
                 "claim_id": key_claim_id,
+                "claim": fact.claim,
                 "value": fact.value,
                 "cites": [citation.to_pointer() for citation in fact.cites or []],
                 "author": fact.author,
@@ -86,6 +100,7 @@ def _fold_from_json(payload: dict) -> Fold:
     facts = {
         (FactKind(record["kind"]), record["claim_id"]): Fact(
             claim_id=record["claim_id"],
+            claim=record["claim"],
             kind=FactKind(record["kind"]),
             value=record["value"],
             cites=[Span.from_pointer(pointer) for pointer in record["cites"]] or None,
@@ -122,6 +137,21 @@ def _fold_from_json(payload: dict) -> Fold:
             )
             for digest, spec in payload["beliefs"].items()
         },
+        links=[
+            Link(
+                claim=record["claim"],
+                target=Span.from_pointer(record["target"]),
+                relation=LinkRelation(record["relation"]),
+                author=record["author"],
+                seq=record["seq"],
+                target_kind=(
+                    ArtifactKind(record["target_kind"])
+                    if record["target_kind"] is not None
+                    else None
+                ),
+            )
+            for record in payload["links"]
+        ],
         facts=facts,
         names=dict(payload["names"]),
         sensitivity=dict(payload["sensitivity"]),

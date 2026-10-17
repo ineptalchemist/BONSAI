@@ -14,6 +14,10 @@ Two v1 conventions this module pins (the schema leaves them to the caller):
   the value. A topic's displayed name is the latest live name fact about it,
   falling back to the name given at ``topic-create``.
 
+Live links surface in the fold with their target artifact's kind (D32), and
+facts carry their claim string alongside the claim id — so a reader can prefer
+source-grounded chains without reading the log.
+
 The fold holds the mandatory cycle backstop (D4): a ``subtopic`` back-edge is
 treated as already-visited, so even a cyclic (gated-invalid, historical) log
 folds deterministically.
@@ -34,6 +38,7 @@ __all__ = [
     "Belief",
     "Fact",
     "Fold",
+    "Link",
     "Topic",
     "fold",
     "membership_key",
@@ -92,8 +97,19 @@ class Belief:
 
 
 @dataclass
+class Link:
+    claim: str  # belief digest or value-fact claim id
+    target: Span
+    relation: LinkRelation
+    author: str
+    seq: int
+    target_kind: ArtifactKind | None  # the target's artifact kind, when it is one
+
+
+@dataclass
 class Fact:
     claim_id: str
+    claim: str  # the raw claim key (the address stays claim_id)
     kind: FactKind
     value: Any  # JSON scalar (inline in the log, not CAS)
     cites: list[Span] | None
@@ -108,6 +124,7 @@ class Fold:
     membership: dict[str, set[str]]  # topic id -> set of item ids
     artifacts: dict[str, Artifact]  # digest -> Artifact (live)
     beliefs: dict[str, Belief]  # digest -> Belief (live)
+    links: list[Link]  # live links, in seq order; kind-visible targets (D32)
     facts: dict[tuple[FactKind, str], Fact]  # (kind, claim id) -> Fact (latest live)
     names: dict[str, str]  # name-string -> id (latest live name-fact)
     sensitivity: dict[str, str | None]  # hash -> level (inherited closure)
@@ -168,7 +185,7 @@ def fold(log: Log, seq: int | None = None) -> Fold:
     topics: dict[str, Topic] = {}
     create_names: dict[str, str] = {}
     fact_events: dict[tuple[FactKind, str], tuple[dict, str, int]] = {}
-    links: list[tuple[str, str, LinkRelation]] = []
+    links: list[tuple[str, Span, LinkRelation, str, int]] = []
     subtopic_edges: set[tuple[str, str]] = set()
     see_also_edges: set[tuple[str, str]] = set()
     marks: dict[str, str | None] = {}
@@ -203,8 +220,10 @@ def fold(log: Log, seq: int | None = None) -> Fold:
             links.append(
                 (
                     payload["claim"],
-                    payload["target"]["hash"],
+                    Span.from_pointer(payload["target"]),
                     LinkRelation(payload["relation"]),
+                    event.author,
+                    event.seq,
                 )
             )
         elif event.type == EventType.EDGE:
@@ -227,6 +246,7 @@ def fold(log: Log, seq: int | None = None) -> Fold:
         raw_cites = payload.get("cites") or []
         facts[(kind, cid)] = Fact(
             claim_id=cid,
+            claim=payload["claim"],
             kind=kind,
             value=payload["value"],
             cites=[Span.from_pointer(p) for p in raw_cites] or None,
@@ -276,11 +296,11 @@ def fold(log: Log, seq: int | None = None) -> Fold:
     # not back to `hypothesis`, with no write to the belief.
     live_supports: dict[str, int] = dict.fromkeys(beliefs, 0)
     has_link: dict[str, bool] = dict.fromkeys(beliefs, False)
-    for claim, target, relation in links:
+    for claim, target, relation, _author, _seq in links:
         if claim not in beliefs:
             continue
         has_link[claim] = True
-        if relation == LinkRelation.SUPPORTS and target in artifacts:
+        if relation == LinkRelation.SUPPORTS and target.hash in artifacts:
             live_supports[claim] += 1
     for digest, belief in beliefs.items():
         if live_supports[digest]:
@@ -296,10 +316,10 @@ def fold(log: Log, seq: int | None = None) -> Fold:
     queue = list(marks)
     while queue:
         digest = queue.pop()
-        for claim, target, relation in links:
+        for claim, target, relation, _author, _seq in links:
             if (
                 relation == LinkRelation.SUPPORTS
-                and target == digest
+                and target.hash == digest
                 and claim not in sensitivity
             ):
                 sensitivity[claim] = None
@@ -319,12 +339,30 @@ def fold(log: Log, seq: int | None = None) -> Fold:
     items = set(artifacts) | set(beliefs) | {cid for _kind, cid in facts}
     misc = sorted(items - filed)
 
+    # Live links, each resolved to its target artifact's kind when there is
+    # one (D32) — "prefer source-grounded" is reader policy, and this is the
+    # data it needs.
+    link_records = [
+        Link(
+            claim=claim,
+            target=target,
+            relation=relation,
+            author=author,
+            seq=seq,
+            target_kind=(
+                artifacts[target.hash].kind if target.hash in artifacts else None
+            ),
+        )
+        for claim, target, relation, author, seq in links
+    ]
+
     return Fold(
         seq=covered,
         topics=topics,
         membership=membership,
         artifacts=artifacts,
         beliefs=beliefs,
+        links=link_records,
         facts=facts,
         names=names,
         sensitivity=sensitivity,

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from bonsai.cas import CAS
-from bonsai.events import ArtifactKind, EventType, FactKind
+from bonsai.events import ArtifactKind, EventType, FactKind, LinkRelation
 from bonsai.fold import fold, membership_key
 from bonsai.identity import Span, claim_id
 from bonsai.log import Accept, Log, Reject
@@ -259,6 +259,35 @@ def test_names_registry(log):
     assert result.topics["t1"].name == "Alpha"
 
 
+def test_fold_exposes_links_and_claim_strings(log, cas):
+    source, _ = arrive(log, cas, b"a primary source")
+    note = cas.put(b"my commentary")
+    assert isinstance(
+        log.append(
+            {"type": "artifact-arrived", "payload": {"sha256": note, "kind": "note"}},
+            "human",
+        ),
+        Accept,
+    )
+    belief = cas.put(b"a claim")
+    log.append({"type": "belief-added", "payload": {"sha256": belief}}, "human")
+    link(log, belief, span(source, 0, 4))  # an unkinded artifact
+    link(log, belief, span(note, 0, 4))  # kind: note
+    assert isinstance(
+        fact(log, "deploy.hash", "value", "abc", cites=[span(source, 0, 4)]), Accept
+    )
+
+    result = fold(log)
+    supports = [
+        record for record in result.links if record.relation is LinkRelation.SUPPORTS
+    ]
+    assert len(supports) == 2
+    assert {record.target_kind for record in supports} == {None, ArtifactKind.NOTE}
+    assert {record.claim for record in supports} == {belief}
+    entry = result.facts[(FactKind.VALUE, claim_id("deploy.hash"))]
+    assert entry.claim == "deploy.hash"
+
+
 def test_fold_is_pure(log, cas):
     artifact, arrival = arrive(log, cas)
     belief = cas.put(b"claim")
@@ -350,7 +379,9 @@ def test_golden_log_fold(tmp_path, cas):
     assert result.beliefs[b1].standing == "substantiated"
     assert result.beliefs[b2].standing == "unsubstantiated"
 
-    assert result.facts[(FactKind.VALUE, claim_id("deploy.hash"))].value == "bbb"
+    value_fact = result.facts[(FactKind.VALUE, claim_id("deploy.hash"))]
+    assert value_fact.value == "bbb"
+    assert value_fact.claim == "deploy.hash"
     assert result.facts[(FactKind.DECISION, claim_id("chosen.x"))].value == "we chose X"
     assert result.membership == {"t1": {b1}}
     assert result.names == {"New Alpha": "t1"}

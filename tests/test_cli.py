@@ -26,7 +26,10 @@ def test_cli_full_flow(tmp_path, capsys):
 
     assert main(["--root", root, "link", belief, artifact]) == 0
     assert main(["--root", root, "fold"]) == 0
-    assert "substantiated" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "substantiated" in out
+    assert "links (1)" in out
+    assert "[artifact]" in out
 
     assert main(["--root", root, "log", "--tail", "10"]) == 0
     out = capsys.readouterr().out

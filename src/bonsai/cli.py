@@ -567,6 +567,22 @@ def _format_fold(folded: Fold, contract: Contract, log: Log, *, full: bool) -> s
                 f'  {belief.standing:<15} {_short(digest, full)}  "{_excerpt(contract, digest)}"'
             )
 
+    if folded.links:
+        lines.append(f"\nlinks ({len(folded.links)})")
+        for link_record in folded.links:
+            if link_record.target_kind:
+                label = str(link_record.target_kind)
+            elif link_record.target.hash in folded.artifacts:
+                label = "artifact"
+            elif link_record.target.hash in folded.beliefs:
+                label = "belief"
+            else:
+                label = "?"
+            lines.append(
+                f"  {link_record.relation!s:<12} {_short(link_record.claim, full)}"
+                f" -> {_short(link_record.target.hash, full)}  [{label}]"
+            )
+
     if folded.artifacts:
         lines.append(f"\nartifacts ({len(folded.artifacts)})")
         for digest in sorted(folded.artifacts):
