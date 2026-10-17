@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 
-from .events import FactKind
+from .events import ArtifactKind, FactKind
 from .fold import Artifact, Belief, Fact, Fold, Topic, fold
 from .identity import Span, canonical_json
 from .log import Log
@@ -107,7 +107,7 @@ def _fold_from_json(payload: dict) -> Fold:
                 size=spec["size"],
                 mime=spec["mime"],
                 source_uri=spec["source_uri"],
-                kind=spec["kind"],
+                kind=ArtifactKind(spec["kind"]) if spec["kind"] is not None else None,
                 author=spec["author"],
                 seq=spec["seq"],
             )

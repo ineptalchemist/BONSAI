@@ -25,7 +25,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from .events import EdgeRelation, EventType, FactKind, LinkRelation
+from .events import ArtifactKind, EdgeRelation, EventType, FactKind, LinkRelation
 from .identity import Span, canonical_json, claim_id
 from .log import Event, Log
 
@@ -78,7 +78,7 @@ class Artifact:
     size: int | None
     mime: str | None
     source_uri: str | None
-    kind: str | None  # "decision" or None
+    kind: ArtifactKind | None  # source | note | decision
     author: str
     seq: int  # the seq of its artifact-arrived (provenance)
 
@@ -183,7 +183,7 @@ def fold(log: Log, seq: int | None = None) -> Fold:
                     size=payload.get("size"),
                     mime=payload.get("mime"),
                     source_uri=payload.get("source_uri"),
-                    kind=payload.get("kind"),
+                    kind=ArtifactKind(payload["kind"]) if "kind" in payload else None,
                     author=event.author,
                     seq=event.seq,
                 )

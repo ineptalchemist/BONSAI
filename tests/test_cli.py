@@ -153,3 +153,21 @@ def test_cli_show_writes_exact_bytes(tmp_path, capsysbinary):
 
     assert main(["--root", root, "show", digest]) == 0
     assert capsysbinary.readouterr().out == b"\x00\x01binary payload"
+
+
+def test_cli_sync_kind(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "a.md").write_text("note content")
+
+    assert main(["--root", root, "sync", str(vault), "--kind", "note"]) == 0
+    capsys.readouterr()
+
+    assert main(["--root", root, "fold", "--json"]) == 0
+    folded = json.loads(capsys.readouterr().out)
+    artifact = next(iter(folded["artifacts"].values()))
+    assert artifact["kind"] == "note"
+
+    assert main(["--root", root, "fold"]) == 0
+    assert "[note]" in capsys.readouterr().out

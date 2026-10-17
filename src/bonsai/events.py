@@ -18,6 +18,7 @@ from collections.abc import Callable
 from enum import StrEnum
 
 __all__ = [
+    "ArtifactKind",
     "EdgeRelation",
     "EventType",
     "FactKind",
@@ -39,6 +40,12 @@ class EventType(StrEnum):
     REJECTED_CLAIM = "rejected-claim"
     SENSITIVITY_MARK = "sensitivity-mark"
     TOPIC_CREATE = "topic-create"
+
+
+class ArtifactKind(StrEnum):
+    SOURCE = "source"
+    NOTE = "note"
+    DECISION = "decision"
 
 
 class FactKind(StrEnum):
@@ -168,8 +175,7 @@ def _validate_artifact_arrived(payload: dict) -> list[str]:
     _int_field(payload, "size", errors, required=False)
     _str_field(payload, "mime", errors, required=False, nonempty=False)
     _str_field(payload, "source_uri", errors, required=False, nonempty=False)
-    if "kind" in payload and payload["kind"] != "decision":
-        errors.append("kind must be 'decision' when present")
+    _enum_field(payload, "kind", ArtifactKind, errors, required=False)
     return errors
 
 

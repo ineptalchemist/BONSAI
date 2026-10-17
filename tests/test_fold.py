@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from bonsai.cas import CAS
-from bonsai.events import EventType, FactKind
+from bonsai.events import ArtifactKind, EventType, FactKind
 from bonsai.fold import fold, membership_key
 from bonsai.identity import Span, claim_id
 from bonsai.log import Accept, Log, Reject
@@ -283,7 +283,10 @@ def test_golden_log_fold(tmp_path, cas):
     topic(log, "t2")
     assert isinstance(
         log.append(
-            {"type": "artifact-arrived", "payload": {"sha256": e1, "mime": "text/plain"}},
+            {
+                "type": "artifact-arrived",
+                "payload": {"sha256": e1, "mime": "text/plain", "kind": "source"},
+            },
             "human",
         ),
         Accept,
@@ -343,6 +346,7 @@ def test_golden_log_fold(tmp_path, cas):
 
     assert set(result.artifacts) == {e1}
     assert result.artifacts[e1].mime == "text/plain"
+    assert result.artifacts[e1].kind is ArtifactKind.SOURCE
     assert result.beliefs[b1].standing == "substantiated"
     assert result.beliefs[b2].standing == "unsubstantiated"
 

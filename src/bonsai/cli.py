@@ -21,7 +21,7 @@ from .authority import Actor
 from .cas import CAS
 from .checkpoint import _fold_to_json
 from .contract import Contract
-from .events import EventType, FactKind
+from .events import ArtifactKind, EventType, FactKind
 from .fold import Fold, membership_key, parse_membership_key
 from .identity import claim_id, sha256_hex
 from .log import Event, Log, Reject
@@ -63,6 +63,12 @@ def _parser() -> argparse.ArgumentParser:
         "--uri", default=None, help="source_uri to record (default: the given path)"
     )
     arrive_parser.add_argument("--mime", default=None, help="override the guessed mime type")
+    arrive_parser.add_argument(
+        "--kind",
+        choices=[member.value for member in ArtifactKind],
+        default=None,
+        help="provenance kind to record: source, note, or decision",
+    )
     arrive_parser.set_defaults(handler=_cmd_arrive)
 
     believe_parser = sub.add_parser("believe", help="record a belief (prose)")
@@ -123,6 +129,12 @@ def _parser() -> argparse.ArgumentParser:
         "--uri-prefix",
         default=None,
         help="source_uri prefix (default: the directory's name; empty string for none)",
+    )
+    sync_parser.add_argument(
+        "--kind",
+        choices=[member.value for member in ArtifactKind],
+        default=None,
+        help="provenance kind to record on every arrival: source, note, or decision",
     )
     sync_parser.add_argument(
         "--dry-run", action="store_true", help="show what would be committed"
@@ -228,6 +240,8 @@ def _cmd_arrive(args) -> int:
     mime = args.mime or mimetypes.guess_type(args.file)[0]
     if mime:
         payload["mime"] = mime
+    if args.kind:
+        payload["kind"] = args.kind
     payload["source_uri"] = args.uri or args.file
     return _write(contract, {"type": "artifact-arrived", "payload": payload}, args.author)
 
@@ -348,6 +362,8 @@ def _cmd_sync(args) -> int:
             payload: dict = {"sha256": digest, "size": size}
             if mime:
                 payload["mime"] = mime
+            if args.kind:
+                payload["kind"] = args.kind
             payload["source_uri"] = uri
             result = contract.append(
                 {"type": "artifact-arrived", "payload": payload}, args.author
@@ -555,7 +571,10 @@ def _format_fold(folded: Fold, contract: Contract, log: Log, *, full: bool) -> s
         lines.append(f"\nartifacts ({len(folded.artifacts)})")
         for digest in sorted(folded.artifacts):
             artifact = folded.artifacts[digest]
-            meta = "  ".join(
+            parts = []
+            if artifact.kind:
+                parts.append(f"[{artifact.kind}]")
+            parts.extend(
                 part
                 for part in (
                     artifact.mime,
@@ -564,7 +583,7 @@ def _format_fold(folded: Fold, contract: Contract, log: Log, *, full: bool) -> s
                 )
                 if part
             )
-            lines.append(f"  {_short(digest, full)}  {meta}".rstrip())
+            lines.append(f"  {_short(digest, full)}  {'  '.join(parts)}".rstrip())
 
     if folded.facts:
         lines.append(f"\nregistry ({len(folded.facts)})")

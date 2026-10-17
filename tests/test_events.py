@@ -103,5 +103,6 @@ def test_value_must_be_scalar():
 
 
 def test_artifact_kind_restricted():
+    for kind in ("source", "note", "decision"):
+        assert validate_event("artifact-arrived", {"sha256": H, "kind": kind}) == []
     assert validate_event("artifact-arrived", {"sha256": H, "kind": "guessing"}) != []
-    assert validate_event("artifact-arrived", {"sha256": H, "kind": "decision"}) == []

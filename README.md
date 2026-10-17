@@ -24,6 +24,10 @@ taproot integration.
   `link`, `edge`, `withdraw`, `rejected-claim`, `sensitivity-mark`,
   `topic-create`. Nothing is edited or deleted; every correction is an append,
   and every refused write is recorded as a `rejected-claim`, never dropped.
+- **Artifacts carry a provenance kind** — `source` (primary material), `note`
+  (human commentary), `decision` (an authored act) — optional, per arrival.
+  The kind is what keeps "the paper" and "your notes about it" distinguishable
+  without splitting tiers.
 - **Trust is derived, never stored.** A belief's standing is a pure function of
   its live links: at least one live `supports` → *substantiated*; no links →
   *hypothesis*; links but no live support → *unsubstantiated*. Refuting or
@@ -80,7 +84,7 @@ uv run bonsai fold                            # the picture for eyes; --json for
 uv run bonsai log --tail 20
 uv run bonsai verify
 
-uv run bonsai sync ~/notes_directory --exclude "agent_research/*"   # commit note versions
+uv run bonsai sync ~/notes_directory --kind note --exclude "agent_research/*"  # commit note versions
 uv run bonsai history notes_directory/design/x.md                   # a source's version history
 uv run bonsai show <digest> --out x.md                              # restore any version
 uv run bonsai diff <digest-a> <digest-b>
@@ -89,7 +93,9 @@ uv run bonsai diff <digest-a> <digest-b>
 `sync` walks a directory and records every changed file byte-for-byte as
 artifacts (dotfiles skipped; default glob `*.md`; dedupe comes from the log, so
 unchanged bytes record nothing). It is manual by design — run it at
-checkpoints; the same command on a timer would make it automatic.
+checkpoints; the same command on a timer would make it automatic. Tag arrivals
+with `--kind`: `source` for primary material, `note` for your own commentary,
+`decision` for authored acts (`arrive` takes the same flag per file).
 
 The store lives in `~/.bonsai/` by default (`--root` or `$BONSAI_ROOT` to
 override). Writes print `accepted` or the gate's rejection reason;
