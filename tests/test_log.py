@@ -63,6 +63,7 @@ def test_append_accept_and_chain(log):
     assert event.type == EventType.TOPIC_CREATE
     assert event.prev_hash == ""
     assert len(event.hash) == 64
+    assert len(event.created_at) == 19
     assert log.head() == event
 
 

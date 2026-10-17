@@ -18,6 +18,7 @@ import json
 import sqlite3
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .authority import Actor, policy_decision
@@ -47,7 +48,7 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_events_hash ON events(hash);
 """
 
-_SELECT = "SELECT seq, type, payload, author, prev_hash, hash FROM events"
+_SELECT = "SELECT seq, type, payload, author, prev_hash, hash, created_at FROM events"
 
 
 @dataclass(frozen=True)
@@ -58,6 +59,7 @@ class Event:
     author: str
     prev_hash: str
     hash: str
+    created_at: str  # wall-clock insert time (metadata; deliberately not chained)
 
 
 @dataclass(frozen=True)
@@ -304,10 +306,19 @@ class Log:
         seq = head.seq + 1 if head else 1
         prev_hash = head.hash if head else ""
         chain_hash = sha256_hex(_chaining_bytes(seq, str(event_type), payload, prev_hash, author))
+        created_at = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
         self._conn.execute(
-            "INSERT INTO events (seq, type, payload, author, prev_hash, hash)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (seq, str(event_type), canonical_json(payload).decode("utf-8"), author, prev_hash, chain_hash),
+            "INSERT INTO events (seq, type, payload, author, prev_hash, hash, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                seq,
+                str(event_type),
+                canonical_json(payload).decode("utf-8"),
+                author,
+                prev_hash,
+                chain_hash,
+                created_at,
+            ),
         )
         self._conn.commit()
         return Event(
@@ -317,6 +328,7 @@ class Log:
             author=author,
             prev_hash=prev_hash,
             hash=chain_hash,
+            created_at=created_at,
         )
 
     # ------------------------------------------------------------- derived state
@@ -385,7 +397,7 @@ class Log:
         prev_hash = ""
         expected_seq = 1
         for row in self._conn.execute(f"{_SELECT} ORDER BY seq"):
-            seq, type_, payload_text, author, stored_prev, stored_hash = row
+            seq, type_, payload_text, author, stored_prev, stored_hash, _ = row
             if seq != expected_seq or stored_prev != prev_hash:
                 return False
             try:
@@ -414,7 +426,7 @@ class Log:
 
     @staticmethod
     def _to_event(row: tuple) -> Event:
-        seq, type_, payload_text, author, prev_hash, chain_hash = row
+        seq, type_, payload_text, author, prev_hash, chain_hash, created_at = row
         return Event(
             seq=seq,
             type=EventType(type_),
@@ -422,4 +434,5 @@ class Log:
             author=author,
             prev_hash=prev_hash,
             hash=chain_hash,
+            created_at=created_at,
         )

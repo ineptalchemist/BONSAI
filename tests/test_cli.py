@@ -77,3 +77,79 @@ def test_cli_fact_file_and_topic(tmp_path, capsys):
     code = main(["--root", root, "fact", "deploy.hash", "value", "zzz"])
     assert code == 1
     assert "fact-value-requires-cites" in capsys.readouterr().out
+
+
+def test_cli_sync_and_history(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    vault = tmp_path / "vault"
+    (vault / "sub").mkdir(parents=True)
+    (vault / "a.md").write_text("first version")
+    (vault / "sub" / "b.md").write_text("b content")
+    (vault / ".hidden.md").write_text("hidden")
+    (vault / "skip.txt").write_text("not markdown")
+
+    assert main(["--root", root, "sync", str(vault)]) == 0
+    out = capsys.readouterr().out
+    assert "2 new" in out
+    assert "vault/a.md" in out and "vault/sub/b.md" in out
+    assert ".hidden.md" not in out
+    assert "skip.txt" not in out
+
+    assert main(["--root", root, "sync", str(vault)]) == 0
+    assert "nothing to commit" in capsys.readouterr().out
+
+    (vault / "a.md").write_text("second version")
+    assert main(["--root", root, "sync", str(vault)]) == 0
+    assert "1 changed" in capsys.readouterr().out
+
+    assert main(["--root", root, "history", "vault/a.md", "--full"]) == 0
+    out = capsys.readouterr().out
+    assert "2 versions" in out
+    digests = [
+        line.split()[-1] for line in out.splitlines() if line.strip().startswith("seq")
+    ]
+    latest_digest, old_digest = digests[0], digests[1]
+
+    # a bare filename resolves when unique
+    assert main(["--root", root, "history", "a.md"]) == 0
+    assert "2 versions" in capsys.readouterr().out
+
+    restored = tmp_path / "restored.md"
+    assert main(["--root", root, "show", old_digest, "--out", str(restored)]) == 0
+    assert restored.read_text() == "first version"
+    capsys.readouterr()
+
+    assert main(["--root", root, "diff", old_digest, latest_digest]) == 0
+    out = capsys.readouterr().out
+    assert "-first version" in out
+    assert "+second version" in out
+
+
+def test_cli_sync_dry_run_and_exclude(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    vault = tmp_path / "vault"
+    (vault / "sub").mkdir(parents=True)
+    (vault / "a.md").write_text("alpha")
+    (vault / "sub" / "b.md").write_text("beta")
+
+    assert (
+        main(["--root", root, "sync", str(vault), "--dry-run", "--exclude", "sub/*"]) == 0
+    )
+    out = capsys.readouterr().out
+    assert "dry run" in out
+    assert "a.md" in out
+    assert "b.md" not in out
+
+    assert main(["--root", root, "fold", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["seq"] == 0  # nothing was committed
+
+
+def test_cli_show_writes_exact_bytes(tmp_path, capsysbinary):
+    root = str(tmp_path / "store")
+    paper = tmp_path / "paper.bin"
+    paper.write_bytes(b"\x00\x01binary payload")
+    assert main(["--root", root, "put", str(paper)]) == 0
+    digest = capsysbinary.readouterr().out.decode().strip()
+
+    assert main(["--root", root, "show", digest]) == 0
+    assert capsysbinary.readouterr().out == b"\x00\x01binary payload"

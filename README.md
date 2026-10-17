@@ -77,7 +77,17 @@ uv run bonsai topic retrieval --name "Retrieval"
 uv run bonsai fold                            # the picture for eyes; --json for machines
 uv run bonsai log --tail 20
 uv run bonsai verify
+
+uv run bonsai sync ~/notes_directory --exclude "agent_research/*"   # commit note versions
+uv run bonsai history notes_directory/design/x.md                   # a source's version history
+uv run bonsai show <digest> --out x.md                              # restore any version
+uv run bonsai diff <digest-a> <digest-b>
 ```
+
+`sync` walks a directory and records every changed file byte-for-byte as
+evidence (dotfiles skipped; default glob `*.md`; dedupe comes from the log, so
+unchanged bytes record nothing). It is manual by design — run it at
+checkpoints; the same command on a timer would make it automatic.
 
 The store lives in `~/.bonsai/` by default (`--root` or `$BONSAI_ROOT` to
 override). Writes print `accepted` or the gate's rejection reason;

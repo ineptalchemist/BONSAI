@@ -9,6 +9,8 @@ eyes (``--json`` for machines).
 from __future__ import annotations
 
 import argparse
+import difflib
+import fnmatch
 import json
 import mimetypes
 import os
@@ -21,7 +23,7 @@ from .checkpoint import _fold_to_json
 from .contract import Contract
 from .events import EventType, FactKind
 from .fold import Fold, membership_key, parse_membership_key
-from .identity import claim_id
+from .identity import claim_id, sha256_hex
 from .log import Event, Log, Reject
 
 _DEFAULT_ROOT = "~/.bonsai"
@@ -99,6 +101,34 @@ def _parser() -> argparse.ArgumentParser:
     file_parser.add_argument("item", help="evidence/belief digest or fact claim id")
     file_parser.set_defaults(handler=_cmd_file)
 
+    sync_parser = sub.add_parser(
+        "sync", help="record every changed file under a directory as evidence"
+    )
+    sync_parser.add_argument("directory")
+    sync_parser.add_argument(
+        "--include",
+        action="append",
+        default=None,
+        metavar="GLOB",
+        help="file globs to include (repeatable; default: *.md)",
+    )
+    sync_parser.add_argument(
+        "--exclude",
+        action="append",
+        default=None,
+        metavar="GLOB",
+        help="file globs to skip (repeatable)",
+    )
+    sync_parser.add_argument(
+        "--uri-prefix",
+        default=None,
+        help="source_uri prefix (default: the directory's name; empty string for none)",
+    )
+    sync_parser.add_argument(
+        "--dry-run", action="store_true", help="show what would be committed"
+    )
+    sync_parser.set_defaults(handler=_cmd_sync)
+
     fold_parser = sub.add_parser("fold", help="print the current picture")
     fold_parser.add_argument("--seq", type=int, default=None, help="fold as of this seq")
     fold_parser.add_argument("--json", action="store_true", dest="as_json")
@@ -109,6 +139,25 @@ def _parser() -> argparse.ArgumentParser:
     log_parser.add_argument("--tail", type=int, default=None)
     log_parser.add_argument("--full", action="store_true", help="show full ids, not truncated ones")
     log_parser.set_defaults(handler=_cmd_log)
+
+    history_parser = sub.add_parser(
+        "history", help="list the recorded versions of an evidence source"
+    )
+    history_parser.add_argument(
+        "uri", help="source_uri as recorded (a bare filename matches when unique)"
+    )
+    history_parser.add_argument("--full", action="store_true", help="show full digests")
+    history_parser.set_defaults(handler=_cmd_history)
+
+    show_parser = sub.add_parser("show", help="write a stored blob's bytes to stdout")
+    show_parser.add_argument("digest")
+    show_parser.add_argument("--out", default=None, help="write to a file instead of stdout")
+    show_parser.set_defaults(handler=_cmd_show)
+
+    diff_parser = sub.add_parser("diff", help="unified diff between two stored blobs")
+    diff_parser.add_argument("a")
+    diff_parser.add_argument("b")
+    diff_parser.set_defaults(handler=_cmd_diff)
 
     sub.add_parser("verify", help="check chain integrity").set_defaults(handler=_cmd_verify)
 
@@ -137,11 +186,15 @@ def _read_bytes(path: str) -> bytes:
         raise CliError(str(error)) from None
 
 
-def _blob_size(contract: Contract, digest: str) -> int:
+def _resolve_blob(contract: Contract, digest: str) -> bytes:
     try:
-        return len(contract.resolve(digest))
+        return contract.resolve(digest)
     except KeyError:
         raise CliError(f"no blob {digest[:12]} in the CAS") from None
+
+
+def _blob_size(contract: Contract, digest: str) -> int:
+    return len(_resolve_blob(contract, digest))
 
 
 def _write(contract: Contract, event: dict, author: str) -> int:
@@ -229,6 +282,94 @@ def _cmd_file(args) -> int:
     return _write(contract, {"type": "fact-added", "payload": payload}, args.author)
 
 
+def _scan(root: Path, include: list[str], exclude: list[str]) -> list[Path]:
+    found: list[Path] = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        relative = path.relative_to(root)
+        if any(part.startswith(".") for part in relative.parts):
+            continue
+        rel = relative.as_posix()
+        if not any(fnmatch.fnmatch(rel, pattern) for pattern in include):
+            continue
+        if any(fnmatch.fnmatch(rel, pattern) for pattern in exclude):
+            continue
+        found.append(path)
+    return found
+
+
+def _latest_arrivals(log: Log) -> dict[str, str]:
+    """The most recently recorded digest per source_uri (dedupe source for sync)."""
+    latest: dict[str, str] = {}
+    for event in log.events():
+        if event.type == EventType.EVIDENCE_ARRIVED:
+            uri = event.payload.get("source_uri")
+            if uri:
+                latest[uri] = event.payload["sha256"]
+    return latest
+
+
+def _cmd_sync(args) -> int:
+    contract, log = _open(Path(args.root).expanduser())
+    root = Path(args.directory).expanduser().resolve()
+    if not root.is_dir():
+        raise CliError(f"not a directory: {root}")
+    prefix = args.uri_prefix if args.uri_prefix is not None else root.name
+    include = args.include or ["*.md"]
+    exclude = args.exclude or []
+    latest = _latest_arrivals(log)
+    files = _scan(root, include, exclude)
+
+    entries: list[tuple[str, str, str, int, str | None]] = []
+    for path in files:
+        try:
+            data = path.read_bytes()
+        except OSError as error:
+            raise CliError(str(error)) from None
+        rel = path.relative_to(root).as_posix()
+        uri = f"{prefix}/{rel}" if prefix else rel
+        digest = sha256_hex(data) if args.dry_run else contract.put(data)
+        previous = latest.get(uri)
+        if previous == digest:
+            continue
+        mime = mimetypes.guess_type(path.name)[0]
+        entries.append(("changed" if previous else "new", uri, digest, len(data), mime))
+
+    print(f"scanning {root}  ({len(files)} files match)")
+    for status, uri, *_ in entries[:40]:
+        print(f"  {status:<8} {uri}")
+    if len(entries) > 40:
+        print(f"  ... (+{len(entries) - 40} more)")
+
+    seqs: list[int] = []
+    if not args.dry_run:
+        for _status, uri, digest, size, mime in entries:
+            payload: dict = {"sha256": digest, "size": size}
+            if mime:
+                payload["mime"] = mime
+            payload["source_uri"] = uri
+            result = contract.append(
+                {"type": "evidence-arrived", "payload": payload}, args.author
+            )
+            if isinstance(result, Reject):
+                print(f"rejected: {result.reason} ({result.detail}) for {uri}")
+                return 1
+            seqs.append(result.event.seq)
+
+    new_count = sum(1 for status, *_ in entries if status == "new")
+    changed_count = len(entries) - new_count
+    unchanged = len(files) - len(entries)
+    summary = f"{unchanged} unchanged, {new_count} new, {changed_count} changed"
+    if args.dry_run:
+        print(f"{summary}; dry run, nothing committed")
+    elif seqs:
+        print(f"{summary}; committed {len(seqs)} arrivals (seq {seqs[0]}..{seqs[-1]})")
+    else:
+        print(f"{summary}; nothing to commit")
+    return 0
+
+
 def _parse_scalar(text: str):
     """The text as a JSON scalar when it parses to one, else the raw string."""
     try:
@@ -274,6 +415,81 @@ def _cmd_log(args) -> int:
             f"{event.seq:>4}  {event.type!s:<16} {event.author:<6}"
             f" {_short(event.hash, args.full)}  {_summarize(event, args.full)}"
         )
+    return 0
+
+
+def _cmd_history(args) -> int:
+    _, log = _open(Path(args.root).expanduser())
+    arrivals: list[tuple[str, Event]] = []
+    for event in log.events():
+        if event.type == EventType.EVIDENCE_ARRIVED:
+            uri = event.payload.get("source_uri")
+            if uri:
+                arrivals.append((uri, event))
+
+    candidates = sorted({uri for uri, _event in arrivals})
+    target = args.uri
+    if target not in candidates:
+        suffix_matches = [uri for uri in candidates if uri.endswith("/" + target)]
+        if len(suffix_matches) == 1:
+            target = suffix_matches[0]
+        elif len(suffix_matches) > 1:
+            print(f"{len(suffix_matches)} sources match {args.uri!r}:")
+            for uri in suffix_matches:
+                print(f"  {uri}")
+            return 1
+        else:
+            raise CliError(f"no recorded source matches {args.uri!r}")
+
+    versions = [
+        (event.seq, event.created_at, event.payload["sha256"], event.payload.get("size"))
+        for uri, event in arrivals
+        if uri == target
+    ]
+    versions.sort(reverse=True)
+    print(f"{target}  ({len(versions)} versions)")
+    for seq, created_at, digest, size in versions:
+        size_text = f"{size} B" if size is not None else "-"
+        print(f"  seq {seq:<5} {created_at}  {size_text:>9}  {_short(digest, args.full)}")
+    return 0
+
+
+def _cmd_show(args) -> int:
+    contract, _ = _open(Path(args.root).expanduser())
+    data = _resolve_blob(contract, args.digest)
+    if args.out:
+        try:
+            Path(args.out).write_bytes(data)
+        except OSError as error:
+            raise CliError(str(error)) from None
+        print(f"wrote {len(data)} bytes to {args.out}")
+    else:
+        sys.stdout.buffer.write(data)
+    return 0
+
+
+def _cmd_diff(args) -> int:
+    contract, _ = _open(Path(args.root).expanduser())
+    left = _resolve_blob(contract, args.a)
+    right = _resolve_blob(contract, args.b)
+    try:
+        left_text = left.decode("utf-8")
+        right_text = right.decode("utf-8")
+    except UnicodeDecodeError:
+        raise CliError("one or both blobs are not UTF-8 text; diff not available") from None
+    lines = difflib.unified_diff(
+        left_text.splitlines(),
+        right_text.splitlines(),
+        fromfile=_short(args.a, False),
+        tofile=_short(args.b, False),
+        lineterm="",
+    )
+    printed = False
+    for line in lines:
+        print(line)
+        printed = True
+    if not printed:
+        print("no differences")
     return 0
 
 
