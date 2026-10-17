@@ -102,7 +102,9 @@ uv run bonsai diff <digest-a> <digest-b>
 
 `sync` walks a directory and records every changed file byte-for-byte as
 artifacts (dotfiles skipped; default glob `*.md`; dedupe comes from the log, so
-unchanged bytes record nothing). It is manual by design — run it at
+unchanged bytes record nothing — unless the last arrival was withdrawn, in
+which case the bytes are re-arrived, a fresh add that leaves the withdraw and
+its scar in the log). It is manual by design — run it at
 checkpoints; the same command on a timer would make it automatic. Tag arrivals
 with `--kind`: `source` for primary material, `note` for your own commentary,
 `decision` for authored acts (`arrive` takes the same flag per file).

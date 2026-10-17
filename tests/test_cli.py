@@ -228,6 +228,30 @@ def test_cli_withdraw_unknown_target(tmp_path, capsys):
     assert "no event or live artifact/belief" in capsys.readouterr().err
 
 
+def test_cli_sync_rearrives_a_withdrawn_file(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "a.md").write_text("recover me")
+
+    assert main(["--root", root, "sync", str(vault)]) == 0
+    assert "1 new" in capsys.readouterr().out
+
+    assert main(["--root", root, "fold", "--json"]) == 0
+    digest = next(iter(json.loads(capsys.readouterr().out)["artifacts"]))
+
+    # revoke the arrival, then re-sync the unchanged bytes
+    assert main(["--root", root, "withdraw", digest, "--reason", "false"]) == 0
+    assert "accepted" in capsys.readouterr().out
+    assert main(["--root", root, "fold", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["artifacts"] == {}
+
+    assert main(["--root", root, "sync", str(vault)]) == 0
+    assert "1 new" in capsys.readouterr().out
+    assert main(["--root", root, "fold", "--json"]) == 0
+    assert digest in json.loads(capsys.readouterr().out)["artifacts"]
+
+
 def test_cli_show_writes_exact_bytes(tmp_path, capsysbinary):
     root = str(tmp_path / "store")
     paper = tmp_path / "paper.bin"

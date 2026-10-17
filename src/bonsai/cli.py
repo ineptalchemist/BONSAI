@@ -371,10 +371,21 @@ def _scan(root: Path, include: list[str], exclude: list[str]) -> list[Path]:
 
 
 def _latest_arrivals(log: Log) -> dict[str, str]:
-    """The most recently recorded digest per source_uri (dedupe source for sync)."""
+    """The most recent *live* arrival digest per source_uri (sync's dedupe source).
+
+    Withdrawn arrivals are ignored: a revoked artifact is gone from the fold, so
+    the next `sync` re-arrives its bytes — a fresh add, with the withdraw and
+    its scar left in the log (D19). Deduping against the raw log instead would
+    leave a revoked file permanently unsynced until its bytes changed.
+    """
+    dead = {
+        event.payload["target"]
+        for event in log.events()
+        if event.type == EventType.WITHDRAW
+    }
     latest: dict[str, str] = {}
     for event in log.events():
-        if event.type == EventType.ARTIFACT_ARRIVED:
+        if event.type == EventType.ARTIFACT_ARRIVED and event.hash not in dead:
             uri = event.payload.get("source_uri")
             if uri:
                 latest[uri] = event.payload["sha256"]
