@@ -322,6 +322,36 @@ def test_cli_write_requires_an_author(tmp_path, capsys):
     assert main(["--root", root, "sync", str(vault), "--dry-run"]) == 0
 
 
+def test_cli_show_out_is_owner_only_and_refuses_symlinks(tmp_path, capsys):
+    import stat as stat_module
+
+    root = str(tmp_path / "store")
+    paper = tmp_path / "paper.txt"
+    paper.write_bytes(b"sensitive bytes")
+    assert main(["--root", root, "put", str(paper)]) == 0
+    digest = capsys.readouterr().out.strip()
+
+    # a fresh restore is owner-only, not world-readable
+    target = tmp_path / "restored.bin"
+    assert main(["--root", root, "show", digest, "--out", str(target)]) == 0
+    assert target.read_bytes() == b"sensitive bytes"
+    assert stat_module.S_IMODE(target.stat().st_mode) == 0o600
+
+    # a pre-existing wider destination is tightened
+    target.chmod(0o644)
+    assert main(["--root", root, "show", digest, "--out", str(target)]) == 0
+    assert stat_module.S_IMODE(target.stat().st_mode) == 0o600
+
+    # a symlinked destination is refused, and the link's target is untouched
+    elsewhere = tmp_path / "elsewhere.txt"
+    elsewhere.write_bytes(b"do not overwrite")
+    link = tmp_path / "link.bin"
+    link.symlink_to(elsewhere)
+    assert main(["--root", root, "show", digest, "--out", str(link)]) == 2
+    assert "symlink" in capsys.readouterr().err
+    assert elsewhere.read_bytes() == b"do not overwrite"
+
+
 def test_cli_show_writes_exact_bytes(tmp_path, capsysbinary):
     root = str(tmp_path / "store")
     paper = tmp_path / "paper.bin"

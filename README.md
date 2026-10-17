@@ -130,7 +130,8 @@ refused (the scar is not revocable).
 The store lives in `~/.bonsai/` by default (`--root` or `$BONSAI_ROOT` to
 override) and is created owner-only (0700 directory, 0600 files): fact values
 sit inline in the log and refused writes are recorded verbatim, so it is not
-meant to be shared. Writes print `accepted` or the gate's rejection reason;
+meant to be shared. `show --out` restores a blob owner-only (0600) as well, and
+refuses a symlinked destination. Writes print `accepted` or the gate's rejection reason;
 `--author agent` is a good way to watch a suggestion get refused and recorded.
 
 ## Dev
