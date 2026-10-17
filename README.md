@@ -2,27 +2,75 @@
 
 An append-only, content-addressed, hash-chained event log of **evidence**,
 **beliefs**, and **facts**, from which a deterministic, model-free fold
-(`view = fold(log)`) is computed. Memory is organized by **topics** (a DAG), never
-folders. taproot is the first consumer — its arbiter reads the fold.
+(`view = fold(log)`) is computed. Memory is organized by **topics** (a DAG),
+never folders. taproot is the first consumer — its arbiter reads the fold.
 
-**Status:** freshly reset 2026-10-05. This is an empty scaffold; nothing is
-implemented yet. The build is planned locally at
-`~/.opencode/plan/bonsai-rebuild-2026-10-05.md`.
+**Status:** the v1 substrate is built: identity, CAS, hash-chained log with the
+write-gate, the fold, the read/write contract, and verifiable checkpoints —
+all covered by tests. Deferred deliberately: packing/compression, tenant
+namespacing, author attestation, the approval queue (T1), reconcile, and the
+taproot integration.
 
-The design is authoritative in the notes vault — start at
-`~/notes_directory/bonsai/README.md`; the human-facing brief is
-`~/notes_directory/bonsai_handoff/`.
+## The model
+
+- **Identity is content.** `sha256(bytes)`, never a path; a pointer is a
+  `{hash, offset, length}` span, and the span is the atomic unit. Topic ids are
+  the one deliberate exception: opaque, permanent, and not name-derived.
+- **The log is authoritative; the fold is a disposable projection.** Ten event
+  types: `evidence-arrived`, `belief-added`, `fact-added`, `fact-replaced`,
+  `link`, `edge`, `withdraw`, `rejected-claim`, `sensitivity-mark`,
+  `topic-create`. Nothing is edited or deleted; every correction is an append,
+  and every refused write is recorded as a `rejected-claim`, never dropped.
+- **Trust is derived, never stored.** A belief's standing is a pure function of
+  its live links: at least one live `supports` → *substantiated*; no links →
+  *hypothesis*; links but no live support → *unsubstantiated*. Refuting or
+  withdrawing evidence moves a belief to *unsubstantiated* without writing
+  anything to the belief itself.
+- **Facts are the keyed registry** — `value` / `decision` / `membership` /
+  `name`. Latest wins per `(kind, claim key)`, with replacement history in the
+  log. A `value` fact must cite live evidence.
+- **Withdrawal is one event** — `{target, reason: replaced|false, reasonText?}`
+  — reason mandatory, targeting any earlier event, and monotonic: you never
+  withdraw a withdraw; recovery is a fresh add and the scar remains.
+
+## Invariants
+
+1. Identity is `sha256(bytes)`, never a path (C1).
+2. The log is authoritative; the fold is deterministic and rebuildable — same
+   log in, same picture out (C2).
+3. **No fold invokes a model** (C3): a model may run once, at write time; an
+   event is a frozen answer. The fold only reads — it emits structure, bytes,
+   and integrity, and never ranks.
+4. Trust is derived, never stored (D14).
+5. **A reading has no power to amend the record** (D24). taproot relays writes
+   and holds no write authority: the model authors, taproot forwards, and
+   bonsai's gate decides what lands. "The model has no other path to the
+   record" is a deployment contract (B1), enforced by how the system is
+   deployed — not by this library.
+6. The chain is tamper-**evident**, not tamper-proof: `verify()` catches
+   piecemeal and accidental change; defending against a full consistent
+   rewrite is the deferred attestation work (T3).
 
 ## Layout
 
 | Path | What it is |
 |---|---|
-| `src/bonsai/` | the package (identity, cas, log, fold, contract, checkpoint) |
-| `tests/` | tests |
+| `src/bonsai/identity.py` | sha256, canonical JSON, `Span`, claim ids |
+| `src/bonsai/cas.py` | content-addressed blob store (pluggable backend seam) |
+| `src/bonsai/events.py` | the ten-event schema and structural validation |
+| `src/bonsai/authority.py` | the authority ladder and default write policy |
+| `src/bonsai/log.py` | the hash-chained log and the write-gate |
+| `src/bonsai/fold.py` | the deterministic projection |
+| `src/bonsai/contract.py` | the read/write facade (a consumer's only import) |
+| `src/bonsai/checkpoint.py` | verifiable fold snapshots (a cache outside the log) |
 
 ## Dev
 
 ```sh
-uv sync        # create the venv (pytest + ruff dev deps)
+uv sync
 uv run pytest
+uv run ruff check
 ```
+
+The design rationale lives in the local notes vault (`notes_directory/`);
+this README is the operational statement.
