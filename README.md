@@ -100,6 +100,12 @@ uv run bonsai show <digest> --out x.md                              # restore an
 uv run bonsai diff <digest-a> <digest-b>
 ```
 
+A write the gate refuses prints `rejected: <reason>` to stderr and exits `1` — a
+normal, recorded outcome, not an error. Exit codes: `0` ok; `1` a refused write
+or a failed check; `2` bad input or an unresolvable reference; `70` an
+unexpected failure. Command output goes to stdout; refusals and errors to
+stderr.
+
 `sync` walks a directory and records every changed file byte-for-byte as
 artifacts (dotfiles skipped; default glob `*.md`; dedupe comes from the log, so
 unchanged bytes record nothing — unless the last arrival was withdrawn, in
