@@ -173,15 +173,34 @@ def save_checkpoint(fold_obj: Fold, head_hash: str) -> bytes:
     )
 
 
+def _fold_from_document(document: object) -> Fold:
+    """Rebuild a fold from a checkpoint's ``fold`` payload, or raise ``ValueError``.
+
+    A hand-written decoder meets arbitrary shapes: a list where an object is
+    expected, a dict where a list is expected, a missing field, an unknown enum
+    spelling. Every such failure must surface uniformly as ``ValueError`` so the
+    callers can treat "malformed" as one thing — ``load_checkpoint`` raises it,
+    ``verify_checkpoint`` returns ``False``.
+    """
+    if not isinstance(document, dict):
+        # A wrong type is still just "malformed input" to every caller here, and
+        # they handle one case; the uniform ValueError is deliberate.
+        raise ValueError("checkpoint fold must be an object")  # noqa: TRY004
+    try:
+        return _fold_from_json(document)
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"checkpoint fold is malformed: {error}") from None
+
+
 def load_checkpoint(data: bytes) -> Fold:
     """Reconstruct a checkpoint's Fold; raises ValueError/TypeError on malformed data."""
     try:
         document = json.loads(data)
     except ValueError as error:
         raise ValueError(f"checkpoint is not valid JSON: {error}") from None
-    if not isinstance(document, dict) or not isinstance(document.get("fold"), dict):
+    if not isinstance(document, dict) or "fold" not in document:
         raise TypeError("checkpoint envelope must be an object with a fold payload")
-    folded = _fold_from_json(document["fold"])
+    folded = _fold_from_document(document["fold"])
     if document.get("seq") != folded.seq:
         raise ValueError("checkpoint envelope seq does not match the fold")
     return folded
@@ -190,10 +209,13 @@ def load_checkpoint(data: bytes) -> Fold:
 def verify_checkpoint(data: bytes, log: Log) -> bool:
     """Whether the checkpoint matches a fresh re-fold of the log at its seq.
 
-    Three checks: the envelope parses, the log's event at ``seq`` carries the
-    stored ``head_hash`` (the chain binding), and a fresh fold equals the
-    stored fold structurably.
+    Four checks, any failure returning ``False`` rather than raising: the log's
+    own chain is intact, the envelope parses, the log's event at ``seq`` carries
+    the stored ``head_hash`` (the chain binding), and a fresh fold equals the
+    stored fold structurally.
     """
+    if not log.verify():
+        return False
     try:
         document = json.loads(data)
     except ValueError:
@@ -205,8 +227,8 @@ def verify_checkpoint(data: bytes, log: Log) -> bool:
     if not isinstance(seq, int) or not isinstance(head_hash, str):
         return False
     try:
-        loaded = _fold_from_json(document["fold"])
-    except (KeyError, TypeError, ValueError):
+        loaded = _fold_from_document(document["fold"])
+    except (KeyError, ValueError):
         return False
     if loaded.seq != seq:
         return False

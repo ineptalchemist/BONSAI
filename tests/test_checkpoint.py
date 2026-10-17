@@ -1,5 +1,7 @@
 """Tests for bonsai.checkpoint — verifiable fold snapshots outside the log."""
 
+import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -132,3 +134,35 @@ def test_load_checkpoint_rejects_garbage():
 
 def test_verify_checkpoint_rejects_garbage(log):
     assert verify_checkpoint(b"junk", log) is False
+
+
+def test_verify_checkpoint_tolerates_malformed_fold_shapes(log, cas):
+    """A wrong-shaped fold reads as 'not verified', never as an exception."""
+    _seed(log, cas)
+    good = json.loads(save_checkpoint(fold(log), log.head().hash))
+
+    for bad_fold in ([], "not an object", 42, {"topics": []}, {"membership": []}, {"links": {}}):
+        document = {**good, "fold": bad_fold}
+        assert verify_checkpoint(json.dumps(document).encode(), log) is False
+
+
+def test_load_checkpoint_rejects_malformed_fold_shape(log, cas):
+    _seed(log, cas)
+    document = json.loads(save_checkpoint(fold(log), log.head().hash))
+    document["fold"] = {"topics": []}  # a list where an object is expected
+    with pytest.raises(ValueError):
+        load_checkpoint(json.dumps(document).encode())
+
+
+def test_verify_checkpoint_fails_on_a_broken_log(log, cas):
+    _seed(log, cas)
+    data = save_checkpoint(fold(log), log.head().hash)
+    assert verify_checkpoint(data, log) is True
+
+    log.close()
+    connection = sqlite3.connect(log.path)
+    connection.execute("UPDATE events SET author = 'mallory' WHERE seq = 1")
+    connection.commit()
+    connection.close()
+
+    assert verify_checkpoint(data, Log(log.path, cas)) is False
