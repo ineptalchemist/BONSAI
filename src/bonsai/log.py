@@ -480,6 +480,11 @@ class Log:
         row = self._conn.execute(f"{_SELECT} WHERE hash = ?", (event_hash,)).fetchone()
         return self._to_event(row) if row else None
 
+    def event_at(self, seq: int) -> Event | None:
+        """The event chained at ``seq``, or None if the log is shorter than that."""
+        row = self._conn.execute(f"{_SELECT} WHERE seq = ?", (seq,)).fetchone()
+        return self._to_event(row) if row else None
+
     @staticmethod
     def _to_event(row: tuple) -> Event:
         seq, type_, payload_text, author, prev_hash, chain_hash, created_at = row

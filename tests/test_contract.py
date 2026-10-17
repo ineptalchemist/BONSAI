@@ -129,4 +129,45 @@ def test_verify_checkpoint_delegates(contract, log):
 
 def test_surface_is_the_read_write_split(contract):
     public = {name for name in dir(contract) if not name.startswith("_")}
-    assert public == {"append", "fold", "put", "resolve", "verify", "verify_checkpoint"}
+    assert public == {
+        "append",
+        "checkpoint",
+        "fold",
+        "fold_json",
+        "head_hash",
+        "put",
+        "resolve",
+        "verify",
+        "verify_checkpoint",
+    }
+
+
+def test_fold_json_matches_the_checkpoint_rendering(contract):
+    from bonsai.checkpoint import fold_to_json
+
+    contract.append(
+        {"type": "topic-create", "payload": {"id": "t1", "name": "One"}}, "human"
+    )
+    assert contract.fold_json() == fold_to_json(contract.fold())
+    assert contract.fold_json(0)["seq"] == 0
+
+
+def test_head_hash_matches_the_log_head(contract, log):
+    assert contract.head_hash() is None
+    contract.append({"type": "topic-create", "payload": {"id": "t1"}}, "human")
+    assert contract.head_hash() == log.head().hash
+
+
+def test_checkpoint_round_trips_through_the_facade(contract):
+    contract.append(
+        {"type": "topic-create", "payload": {"id": "t1", "name": "One"}}, "human"
+    )
+    data = contract.checkpoint()
+    assert contract.verify_checkpoint(data) is True
+
+    contract.append({"type": "topic-create", "payload": {"id": "t2"}}, "human")
+    assert contract.verify_checkpoint(data) is True  # a prefix checkpoint stays valid
+
+    prefix = contract.checkpoint(1)
+    assert contract.verify_checkpoint(prefix) is True
+    assert contract.verify_checkpoint(contract.checkpoint(0)) is True

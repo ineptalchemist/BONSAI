@@ -16,10 +16,10 @@ from .fold import Artifact, Belief, Fact, Fold, Link, Topic, fold
 from .identity import Span, canonical_json
 from .log import Log
 
-__all__ = ["load_checkpoint", "save_checkpoint", "verify_checkpoint"]
+__all__ = ["fold_to_json", "load_checkpoint", "save_checkpoint", "verify_checkpoint"]
 
 
-def _fold_to_json(fold_obj: Fold) -> dict:
+def fold_to_json(fold_obj: Fold) -> dict:
     """A JSON-native, deterministic rendering of a Fold (sets become sorted lists)."""
     return {
         "seq": fold_obj.seq,
@@ -162,13 +162,14 @@ def _fold_from_json(payload: dict) -> Fold:
 def save_checkpoint(fold_obj: Fold, head_hash: str) -> bytes:
     """Serialize fold output plus the chain hash of the event at ``fold_obj.seq``.
 
-    ``head_hash`` is the caller's to supply — typically ``log.head().hash``
-    when the fold was taken at head, or the folded event's own hash for a
-    prefix checkpoint ("" for an empty fold). It binds the checkpoint to one
+    ``head_hash`` is the caller's to supply — ``Contract.checkpoint`` fills it
+    from the log, and a consumer using the substrate directly passes
+    ``log.head().hash`` for a head checkpoint or the folded event's own hash for
+    a prefix checkpoint ("" for an empty fold). It binds the checkpoint to one
     exact chain state.
     """
     return canonical_json(
-        {"seq": fold_obj.seq, "head_hash": head_hash, "fold": _fold_to_json(fold_obj)}
+        {"seq": fold_obj.seq, "head_hash": head_hash, "fold": fold_to_json(fold_obj)}
     )
 
 
@@ -214,14 +215,8 @@ def verify_checkpoint(data: bytes, log: Log) -> bool:
         if head_hash != "":
             return False
     else:
-        event_hash = None
-        for event in log.events():
-            if event.seq == seq:
-                event_hash = event.hash
-                break
-            if event.seq > seq:
-                break
-        if event_hash != head_hash:
+        anchored = log.event_at(seq)
+        if anchored is None or anchored.hash != head_hash:
             return False
 
     return fold(log, seq) == loaded

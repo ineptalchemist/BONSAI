@@ -10,6 +10,8 @@ consumer forwards, and the log's gate is the sole authority on what lands
 from __future__ import annotations
 
 from .cas import CAS
+from .checkpoint import fold_to_json
+from .checkpoint import save_checkpoint as serialize_checkpoint
 from .checkpoint import verify_checkpoint as validate_checkpoint
 from .events import EventType
 from .fold import Fold
@@ -32,6 +34,37 @@ class Contract:
     def fold(self, seq: int | None = None) -> Fold:
         """The fold of the log prefix ``[0..seq]`` (inclusive); None folds all."""
         return fold_log(self._log, seq)
+
+    def fold_json(self, seq: int | None = None) -> dict:
+        """The fold as JSON-native data — the checkpoint's own rendering.
+
+        A convenience for consumers that want to ship the fold over a wire or
+        compare it structurally without reimplementing the encoding.
+        """
+        return fold_to_json(self.fold(seq))
+
+    def head_hash(self) -> str | None:
+        """The head event's hash, or None on an empty log.
+
+        A string, not an ``Event``: the event schema stays substrate-internal
+        (D23), and this is what a checkpoint binds to.
+        """
+        head = self._log.head()
+        return head.hash if head else None
+
+    def checkpoint(self, seq: int | None = None) -> bytes:
+        """Serialize a checkpoint of the fold at ``seq`` (default: the whole log).
+
+        Binds the fold to the hash of the event at its seq — "" for an empty
+        fold — so ``verify_checkpoint`` can tell a moved or rewritten log. This
+        is the consumer's snapshot primitive; the consumer owns the policy.
+        """
+        folded = self.fold(seq)
+        anchor = ""
+        if folded.seq != 0:
+            event = self._log.event_at(folded.seq)
+            anchor = event.hash if event is not None else ""
+        return serialize_checkpoint(folded, anchor)
 
     def resolve(self, ptr: Span | str) -> bytes:
         """Bytes for a pointer: a Span returns its exact slice; a digest the whole blob.

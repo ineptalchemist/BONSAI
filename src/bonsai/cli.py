@@ -1,9 +1,14 @@
 """The command-line interface: drive a bonsai store from the shell.
 
-Thin by design — every command goes through the same ``Contract`` a consumer
-uses, so the CLI can never do anything the gate would not allow. Writes print
-``accepted`` or the gate's rejection reason; ``fold`` renders the picture for
-eyes (``--json`` for machines).
+Thin by design. The consumer surface is ``Contract``: ``fold``, ``fold --json``
+(via ``fold_json``), ``resolve`` (``show``/``diff``), ``verify``,
+``head_hash``/``checkpoint``, and the two write ops go through it, so a command
+can never do anything the write-gate would not allow. Three commands read the
+raw log instead — ``log``, ``history``, ``sync`` — because they are operator
+tooling *over the log itself* (event listing, full version history, arrival
+dedupe), which the fold does not carry. Writes print ``accepted`` or the gate's
+rejection reason; ``fold`` renders the picture for eyes (``--json`` for
+machines).
 """
 
 from __future__ import annotations
@@ -19,11 +24,10 @@ from pathlib import Path
 
 from .authority import Actor
 from .cas import CAS
-from .checkpoint import _fold_to_json
 from .contract import Contract
 from .events import ArtifactKind, EventType, FactKind
 from .fold import Fold, membership_key, parse_membership_key
-from .identity import claim_id, sha256_hex
+from .identity import sha256_hex
 from .log import Event, Log, Reject
 
 _DEFAULT_ROOT = "~/.bonsai"
@@ -414,12 +418,12 @@ def _parse_cite(contract: Contract, spec: str) -> dict:
 
 
 def _cmd_fold(args) -> int:
-    contract, log = _open(Path(args.root).expanduser())
-    folded = contract.fold(args.seq)
+    contract, _ = _open(Path(args.root).expanduser())
     if args.as_json:
-        print(json.dumps(_fold_to_json(folded), indent=2, sort_keys=True))
+        print(json.dumps(contract.fold_json(args.seq), indent=2, sort_keys=True))
         return 0
-    print(_format_fold(folded, contract, log, full=args.full))
+    folded = contract.fold(args.seq)
+    print(_format_fold(folded, contract, full=args.full))
     return 0
 
 
@@ -512,29 +516,20 @@ def _cmd_diff(args) -> int:
 
 
 def _cmd_verify(args) -> int:
-    contract, log = _open(Path(args.root).expanduser())
-    head = log.head()
+    contract, _ = _open(Path(args.root).expanduser())
     if not contract.verify():
         print("CHAIN BROKEN: verify() failed")
         return 1
-    suffix = f", head {head.hash[:12]}" if head else ""
+    folded = contract.fold()
+    head = contract.head_hash()
+    suffix = f", head {head[:12]}" if head else ""
     if not contract.verify(blobs=True):
-        print(f"chain ok: {head.seq if head else 0} events{suffix}")
+        print(f"chain ok: {folded.seq} events{suffix}")
         print("CONTENT BROKEN: a stored blob does not hash to its digest")
         return 1
-    print(f"chain ok: {head.seq if head else 0} events{suffix}")
+    print(f"chain ok: {folded.seq} events{suffix}")
     print("content ok: every artifact and belief blob hashes to its digest")
     return 0
-
-
-def _claim_strings(log: Log) -> dict[tuple[FactKind, str], str]:
-    """Recover claim keys from the log — the fold itself keeps only their hashes."""
-    index: dict[tuple[FactKind, str], str] = {}
-    for event in log.events():
-        if event.type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
-            payload = event.payload
-            index[(FactKind(payload["kind"]), claim_id(payload["claim"]))] = payload["claim"]
-    return index
 
 
 def _short(value: str, full: bool) -> str:
@@ -549,8 +544,7 @@ def _excerpt(contract: Contract, digest: str) -> str:
     return text[:64] + "..." if len(text) > 64 else text
 
 
-def _format_fold(folded: Fold, contract: Contract, log: Log, *, full: bool) -> str:
-    claims = _claim_strings(log)
+def _format_fold(folded: Fold, contract: Contract, *, full: bool) -> str:
     lines = [f"fold at seq {folded.seq}"]
 
     if folded.topics:
@@ -612,7 +606,7 @@ def _format_fold(folded: Fold, contract: Contract, log: Log, *, full: bool) -> s
         lines.append(f"\nregistry ({len(folded.facts)})")
         for kind, fact_id in sorted(folded.facts, key=lambda key: (key[0].value, key[1])):
             fact = folded.facts[(kind, fact_id)]
-            label = claims.get((kind, fact_id), _short(fact_id, full))
+            label = fact.claim
             if kind == FactKind.MEMBERSHIP:
                 pair = parse_membership_key(label)
                 if pair is not None:
