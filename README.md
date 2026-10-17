@@ -89,6 +89,7 @@ uv run bonsai --author human arrive paper.pdf --uri work/paper.pdf
 uv run bonsai --author human believe "mixing tasks hurts retrieval"
 uv run bonsai --author human link <belief-digest> <artifact-digest> --offset 0 --length 120
 uv run bonsai --author human withdraw <digest> --reason false --text "misread the source"
+uv run bonsai --author human mark <digest> --level high
 uv run bonsai --author human topic retrieval --name "Retrieval"
 uv run bonsai fold                            # the picture for eyes; --json for machines
 uv run bonsai log --tail 20
@@ -126,6 +127,10 @@ those, and facts, links, edges, and sensitivity marks have no digest to pass
 instead. `--reason` is mandatory (`false` to refute, `replaced` when a later
 write supersedes); `--text` is the stated reason. A withdraw of a withdraw is
 refused (the scar is not revocable).
+
+`mark` records a hash-bound **sensitivity mark** on a content digest (`--level`
+optional). It is human-authored, inherited by the claims resting on the marked
+content, and removed only by withdrawing its event hash — root-only.
 
 The store lives in `~/.bonsai/` by default (`--root` or `$BONSAI_ROOT` to
 override) and is created owner-only (0700 directory, 0600 files): fact values

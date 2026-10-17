@@ -143,6 +143,17 @@ def _parser() -> argparse.ArgumentParser:
     )
     withdraw_parser.set_defaults(handler=_cmd_withdraw)
 
+    mark_parser = sub.add_parser(
+        "mark", help="mark a content hash sensitive (human-authored, hash-bound)"
+    )
+    mark_parser.add_argument(
+        "target", help="the content hash to mark: an artifact or belief digest"
+    )
+    mark_parser.add_argument(
+        "--level", default=None, help="an optional level label (e.g. high, secret)"
+    )
+    mark_parser.set_defaults(handler=_cmd_mark)
+
     sync_parser = sub.add_parser(
         "sync", help="record every changed file under a directory as artifacts"
     )
@@ -390,6 +401,15 @@ def _resolve_withdraw_target(contract: Contract, log: Log, spec: str) -> str:
     if event is None:
         raise CliError(f"the live event for {spec!r} is missing from the log")
     return event.hash
+
+
+def _cmd_mark(args) -> int:
+    author = _author(args)
+    contract, _ = _open(Path(args.root).expanduser())
+    payload: dict = {"target": args.target}
+    if args.level is not None:
+        payload["level"] = args.level
+    return _write(contract, {"type": "sensitivity-mark", "payload": payload}, author)
 
 
 def _scan(root: Path, include: list[str], exclude: list[str]) -> list[Path]:

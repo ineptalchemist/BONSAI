@@ -375,6 +375,34 @@ def test_cli_sync_does_not_follow_symlinked_dirs(tmp_path, capsys):
     assert next(iter(artifacts.values()))["source_uri"].endswith("real.md")
 
 
+def test_cli_mark(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    paper = tmp_path / "paper.txt"
+    paper.write_bytes(b"sensitive source")
+    assert main(["--root", root, "put", str(paper)]) == 0
+    digest = capsys.readouterr().out.strip()
+    assert main(["--root", root, "--author", "human", "arrive", str(paper)]) == 0
+    capsys.readouterr()
+
+    assert main(["--root", root, "--author", "human", "mark", digest, "--level", "high"]) == 0
+    assert "accepted" in capsys.readouterr().out
+
+    assert main(["--root", root, "fold", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["sensitivity"] == {digest: "high"}
+    assert main(["--root", root, "fold"]) == 0
+    assert "sensitivity" in capsys.readouterr().out
+
+    # an agent may not mark; the refusal is recorded
+    assert main(["--root", root, "--author", "agent", "mark", digest]) == 1
+    assert "forbidden" in capsys.readouterr().err
+
+    # a write needs an author, and the target must be a digest
+    assert main(["--root", root, "mark", digest]) == 2
+    assert "--author" in capsys.readouterr().err
+    assert main(["--root", root, "--author", "human", "mark", "not-a-digest"]) == 1
+    assert "invalid-payload" in capsys.readouterr().err
+
+
 def test_cli_show_writes_exact_bytes(tmp_path, capsysbinary):
     root = str(tmp_path / "store")
     paper = tmp_path / "paper.bin"
