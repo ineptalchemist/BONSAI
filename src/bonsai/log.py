@@ -110,7 +110,11 @@ class Log:
         # beside the log, outside the DB, so a truncated tail cannot hide.
         self._anchor_path = Path(str(self.path) + ".head")
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(OSError):
+            os.chmod(self.path.parent, 0o700)  # the store directory, owner-only
         self._conn = sqlite3.connect(self.path)
+        with contextlib.suppress(OSError):
+            os.chmod(self.path, 0o600)  # fact values and refusals live inline
         self._conn.executescript(_SCHEMA)
         self._conn.commit()
         # Derived gate state — disposable, rebuilt from the log.
@@ -262,6 +266,14 @@ class Log:
                 return (
                     RejectReason.WITHDRAW_TARGET_MISSING,
                     f"no such event: {payload['target']}",
+                )
+            if target.type in (EventType.WITHDRAW, EventType.REJECTED_CLAIM):
+                return (
+                    RejectReason.WITHDRAW_TARGET_INVALID,
+                    (
+                        f"a {target.type} is not revocable: withdrawal is "
+                        "monotonic, and the audit scar stays"
+                    ),
                 )
             if target.type == EventType.SENSITIVITY_MARK and author != Actor.ROOT:
                 return (

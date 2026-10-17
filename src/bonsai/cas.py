@@ -78,6 +78,11 @@ class LocalBackend:
         if path.exists():
             return
         path.parent.mkdir(parents=True, exist_ok=True)
+        # Blob content can be sensitive; keep the store owner-only (mkstemp
+        # already creates the blob itself 0600).
+        with contextlib.suppress(OSError):
+            os.chmod(self.root, 0o700)
+            os.chmod(path.parent, 0o700)
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
         try:
             with os.fdopen(fd, "wb") as handle:

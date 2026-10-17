@@ -1,6 +1,7 @@
 """Tests for bonsai.cas — content-addressed blob storage."""
 
 import hashlib
+import stat
 from pathlib import Path
 
 import pytest
@@ -123,6 +124,15 @@ def test_digest_cannot_escape_the_store(tmp_path):
 def test_fanout_layout(cas, tmp_path):
     digest = cas.put(b"fanout")
     assert (tmp_path / digest[:2] / digest[2:]).read_bytes() == b"fanout"
+
+
+def test_store_is_created_owner_only(cas, tmp_path):
+    digest = cas.put(b"owner only")
+    blob = tmp_path / digest[:2] / digest[2:]
+
+    assert stat.S_IMODE(blob.stat().st_mode) == 0o600
+    assert stat.S_IMODE(tmp_path.stat().st_mode) == 0o700
+    assert stat.S_IMODE((tmp_path / digest[:2]).stat().st_mode) == 0o700
 
 
 def test_backend_seam():

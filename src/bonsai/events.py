@@ -84,6 +84,7 @@ class RejectReason(StrEnum):
     TOPIC_MISSING = "topic-missing"
     SUBTOPIC_CYCLE = "subtopic-cycle"
     WITHDRAW_TARGET_MISSING = "withdraw-target-missing"
+    WITHDRAW_TARGET_INVALID = "withdraw-target-invalid"
     WITHDRAW_REASON_REQUIRED = "withdraw-reason-required"
     APPROVAL_REQUIRED = "approval-required"
     FORBIDDEN = "forbidden"

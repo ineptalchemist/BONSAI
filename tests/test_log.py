@@ -1,12 +1,14 @@
 """Tests for bonsai.log — the hash chain and the write-gate."""
 
 import sqlite3
+import stat
 from pathlib import Path
 
 import pytest
 
 from bonsai.cas import CAS
 from bonsai.events import EventType, RejectReason
+from bonsai.fold import fold
 from bonsai.identity import sha256_hex
 from bonsai.log import Accept, Log, Reject
 
@@ -404,3 +406,77 @@ def test_verify_rejects_a_corrupt_anchor(tmp_path, cas):
     (tmp_path / "log.db.head").write_bytes(b"not json")
 
     assert not Log(tmp_path / "log.db", cas).verify()
+
+
+# ------------------------------------------------------------------ revocation
+
+
+def test_withdraw_of_a_withdraw_is_refused_and_recorded(tmp_path, cas):
+    log = Log(tmp_path / "log.db", cas)
+    _digest, arrived = arrive(log, cas, b"revocable")
+    first = log.append(
+        {"type": "withdraw", "payload": {"target": arrived.hash, "reason": "false"}},
+        "human",
+    )
+    assert isinstance(first, Accept)
+
+    second = log.append(
+        {
+            "type": "withdraw",
+            "payload": {
+                "target": first.event.hash,
+                "reason": "false",
+                "reasonText": "un-withdraw",
+            },
+        },
+        "human",
+    )
+    assert isinstance(second, Reject)
+    assert second.reason == RejectReason.WITHDRAW_TARGET_INVALID
+
+    # the refusal is itself recorded, never dropped
+    refusals = [e for e in log.events() if e.type == EventType.REJECTED_CLAIM]
+    assert refusals[-1].payload["reason"] == "withdraw-target-invalid"
+    assert refusals[-1].payload["event"]["type"] == "withdraw"
+    assert log.verify()
+
+
+def test_withdraw_of_a_rejected_claim_is_refused(tmp_path, cas):
+    log = Log(tmp_path / "log.db", cas)
+    bad = log.append({"type": "no-such-type", "payload": {}}, "human")
+    assert isinstance(bad, Reject)
+    refusal = [e for e in log.events() if e.type == EventType.REJECTED_CLAIM][-1]
+
+    attempt = log.append(
+        {"type": "withdraw", "payload": {"target": refusal.hash, "reason": "false"}},
+        "human",
+    )
+    assert isinstance(attempt, Reject)
+    assert attempt.reason == RejectReason.WITHDRAW_TARGET_INVALID
+
+
+def test_fold_stays_monotonic_even_if_an_un_withdraw_is_chained(tmp_path, cas):
+    """The gate refuses it; the fold's backstop must hold regardless (D4 ethos)."""
+    log = Log(tmp_path / "log.db", cas)
+    digest, arrived = arrive(log, cas, b"gone")
+    first = log.append(
+        {"type": "withdraw", "payload": {"target": arrived.hash, "reason": "false"}},
+        "human",
+    )
+    assert isinstance(first, Accept)
+    # Fabricate the refused event directly, as a gate-bypassing writer would.
+    log._chain(EventType.WITHDRAW, {"target": first.event.hash, "reason": "false"}, "human")
+
+    assert digest not in fold(log).artifacts
+
+
+# ----------------------------------------------------------------- permissions
+
+
+def test_store_is_created_owner_only(tmp_path, cas):
+    log = Log(tmp_path / "log.db", cas)
+    topic(log, "t1")
+
+    assert stat.S_IMODE((tmp_path / "log.db").stat().st_mode) == 0o600
+    assert stat.S_IMODE((tmp_path / "log.db.head").stat().st_mode) == 0o600
+    assert stat.S_IMODE(tmp_path.stat().st_mode) == 0o700

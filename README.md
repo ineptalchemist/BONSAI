@@ -41,8 +41,9 @@ taproot integration.
   `name`. Latest wins per `(kind, claim key)`, with replacement history in the
   log. A `value` fact must cite a live artifact.
 - **Withdrawal is one event** — `{target, reason: replaced|false, reasonText?}`
-  — reason mandatory, targeting any earlier event, and monotonic: you never
-  withdraw a withdraw; recovery is a fresh add and the scar remains.
+  — reason mandatory, targeting any earlier event, and monotonic: the gate
+  rejects a withdraw of a withdraw or of a `rejected-claim` (the audit scar is
+  not revocable); recovery is a fresh add and the scar remains.
 
 ## Invariants
 
@@ -106,7 +107,9 @@ with `--kind`: `source` for primary material, `note` for your own commentary,
 `decision` for authored acts (`arrive` takes the same flag per file).
 
 The store lives in `~/.bonsai/` by default (`--root` or `$BONSAI_ROOT` to
-override). Writes print `accepted` or the gate's rejection reason;
+override) and is created owner-only (0700 directory, 0600 files): fact values
+sit inline in the log and refused writes are recorded verbatim, so it is not
+meant to be shared. Writes print `accepted` or the gate's rejection reason;
 `--author agent` is a good way to watch a suggestion get refused and recorded.
 
 ## Dev
