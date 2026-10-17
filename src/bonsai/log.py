@@ -1,0 +1,416 @@
+"""The hash-chained append-only log and its write-gate.
+
+``view = fold(log)``: the log is the durable truth. Every accepted event is
+chained — sha256 over canonical bytes including seq, type, payload, prev_hash
+and author — so history is tamper-evident and writes are serialized into one
+total order. The gate validates *before* chaining; a refused write is recorded
+as a ``rejected-claim`` event, never silently dropped.
+
+The gate keeps a small derived ledger — live evidence, beliefs, value facts,
+topics, subtopic edges — rebuilt from the log on open. It is disposable,
+used only to answer resolvability and cycle questions at append time; the
+fold recomputes everything authoritative.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+from .authority import Actor, policy_decision
+from .cas import CAS
+from .events import (
+    EdgeRelation,
+    EventType,
+    FactKind,
+    LinkRelation,
+    RejectReason,
+    validate_event,
+)
+from .identity import canonical_json, claim_id, sha256_hex
+
+__all__ = ["Accept", "Event", "Log", "Reject"]
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS events (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    type       TEXT    NOT NULL,
+    payload    TEXT    NOT NULL,
+    author     TEXT    NOT NULL,
+    prev_hash  TEXT    NOT NULL,
+    hash       TEXT    NOT NULL,
+    created_at TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_events_hash ON events(hash);
+"""
+
+_SELECT = "SELECT seq, type, payload, author, prev_hash, hash FROM events"
+
+
+@dataclass(frozen=True)
+class Event:
+    seq: int
+    type: EventType
+    payload: dict
+    author: str
+    prev_hash: str
+    hash: str
+
+
+@dataclass(frozen=True)
+class Accept:
+    event: Event
+
+
+@dataclass(frozen=True)
+class Reject:
+    reason: RejectReason
+    detail: str | None = None
+
+
+def _chaining_bytes(
+    seq: int, type_: str, payload: dict, prev_hash: str, author: str
+) -> bytes:
+    return canonical_json(
+        {
+            "seq": seq,
+            "type": type_,
+            "payload": payload,
+            "prev_hash": prev_hash,
+            "author": author,
+        }
+    )
+
+
+def _jsonable(obj: object) -> object:
+    """A best-effort JSON-safe copy of a rejected write (non-JSON values as repr)."""
+    for kwargs in ({}, {"default": repr}):
+        try:
+            return json.loads(json.dumps(obj, **kwargs))
+        except (TypeError, ValueError):
+            continue
+    return repr(obj)
+
+
+class Log:
+    """SQLite-backed, hash-chained, append-only event log with a write-gate."""
+
+    def __init__(self, path: str | Path, cas: CAS) -> None:
+        self.path = Path(path)
+        self.cas = cas
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(self.path)
+        self._conn.executescript(_SCHEMA)
+        self._conn.commit()
+        # Derived gate state — disposable, rebuilt from the log.
+        self._evidence: dict[str, set[str]] = {}
+        self._beliefs: dict[str, set[str]] = {}
+        self._value_facts: dict[str, set[str]] = {}
+        self._topics: set[str] = set()
+        self._edges: set[tuple[str, str]] = set()
+        self._rebuild_state()
+
+    def close(self) -> None:
+        self._conn.close()
+
+    # ------------------------------------------------------------------ append
+
+    def append(self, event: dict, author: str) -> Accept | Reject:
+        """Validate, chain, and record — or refuse and record the refusal."""
+        # Tier 1 — structural, payload-only.
+        if not isinstance(event, dict):
+            return self._reject(event, author, RejectReason.INVALID_PAYLOAD, "event must be a dict")
+        try:
+            event_type = EventType(event.get("type"))
+        except (TypeError, ValueError):
+            return self._reject(
+                event, author, RejectReason.UNKNOWN_TYPE, f"unknown event type: {event.get('type')!r}"
+            )
+        if not isinstance(author, str) or not author:
+            return self._reject(event, author, RejectReason.MISSING_AUTHOR, "author must be a non-empty string")
+        payload = event.get("payload")
+        if not isinstance(payload, dict):
+            return self._reject(event, author, RejectReason.INVALID_PAYLOAD, "payload must be a dict")
+        if event_type == EventType.WITHDRAW and "reason" not in payload:
+            return self._reject(
+                event, author, RejectReason.WITHDRAW_REASON_REQUIRED, "withdraw requires a reason"
+            )
+        if (
+            event_type in (EventType.FACT_ADDED, EventType.FACT_REPLACED)
+            and payload.get("kind") == FactKind.VALUE
+            and not payload.get("cites")
+        ):
+            return self._reject(
+                event,
+                author,
+                RejectReason.FACT_VALUE_REQUIRES_CITES,
+                "a value fact requires at least one cite",
+            )
+        errors = validate_event(event_type, payload)
+        if errors:
+            return self._reject(event, author, RejectReason.INVALID_PAYLOAD, "; ".join(errors))
+
+        # Tier 2 — authority, then resolvability against the gate ledger.
+        relation = None
+        if event_type == EventType.EDGE:
+            relation = payload.get("relation")
+        elif event_type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
+            relation = payload.get("kind")
+        verdict = policy_decision(author, event_type, relation)
+        if verdict is None:
+            return self._reject(
+                event, author, RejectReason.FORBIDDEN, f"actor {author!r} may not write {event_type}"
+            )
+        if verdict == "require-approval":
+            return self._reject(
+                event,
+                author,
+                RejectReason.APPROVAL_REQUIRED,
+                f"{event_type} by {author!r} requires approval; resubmit as human",
+            )
+        rejection = self._stateful_check(event_type, payload, author)
+        if rejection is not None:
+            reason, detail = rejection
+            return self._reject(event, author, reason, detail)
+
+        chained = self._chain(event_type, payload, author)
+        self._apply(chained)
+        return Accept(chained)
+
+    # ------------------------------------------------------------- gate details
+
+    def _stateful_check(
+        self, event_type: EventType, payload: dict, author: str
+    ) -> tuple[RejectReason, str] | None:
+        if event_type in (EventType.EVIDENCE_ARRIVED, EventType.BELIEF_ADDED):
+            digest = payload["sha256"]
+            if not self.cas.has(digest):
+                return (
+                    RejectReason.EVIDENCE_MISSING,
+                    f"{event_type} digest is not in the CAS: {digest}",
+                )
+        elif event_type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
+            if FactKind(payload["kind"]) == FactKind.VALUE:
+                for pointer in payload["cites"]:
+                    if pointer["hash"] not in self._evidence:
+                        return (
+                            RejectReason.CITES_UNRESOLVABLE,
+                            f"cite target is not live evidence: {pointer['hash']}",
+                        )
+                    if not self._span_in_bounds(pointer):
+                        return (
+                            RejectReason.CITES_UNRESOLVABLE,
+                            f"cite span out of range: {pointer}",
+                        )
+        elif event_type == EventType.LINK:
+            claim = payload["claim"]
+            if claim not in self._beliefs and claim not in self._value_facts:
+                return (
+                    RejectReason.CLAIM_UNRESOLVABLE,
+                    f"link subject does not resolve to a live belief or value fact: {claim}",
+                )
+            target = payload["target"]
+            if payload["relation"] == LinkRelation.SUPPORTS:
+                live = target["hash"] in self._evidence
+            else:
+                live = target["hash"] in self._evidence or target["hash"] in self._beliefs
+            if not live:
+                return (
+                    RejectReason.TARGET_UNRESOLVABLE,
+                    f"link target is not live evidence/belief: {target['hash']}",
+                )
+            if not self._span_in_bounds(target):
+                return (
+                    RejectReason.TARGET_UNRESOLVABLE,
+                    f"link target span out of range: {target}",
+                )
+        elif event_type == EventType.EDGE:
+            frm, to = payload["from"], payload["to"]
+            if frm not in self._topics or to not in self._topics:
+                return (
+                    RejectReason.TOPIC_MISSING,
+                    f"edge endpoints must be existing topics: {frm!r}, {to!r}",
+                )
+            if payload["relation"] == EdgeRelation.SUBTOPIC and (frm == to or self._reaches(to, frm)):
+                return (
+                    RejectReason.SUBTOPIC_CYCLE,
+                    f"subtopic edge would close a cycle: {frm!r} -> {to!r}",
+                )
+        elif event_type == EventType.WITHDRAW:
+            target = self.get_by_hash(payload["target"])
+            if target is None:
+                return (
+                    RejectReason.WITHDRAW_TARGET_MISSING,
+                    f"no such event: {payload['target']}",
+                )
+            if target.type == EventType.SENSITIVITY_MARK and author != Actor.ROOT:
+                return (
+                    RejectReason.FORBIDDEN,
+                    "withdrawing a sensitivity-mark is root-only",
+                )
+        return None
+
+    def _span_in_bounds(self, pointer: dict) -> bool:
+        try:
+            self.cas.read_span(pointer["hash"], pointer["offset"], pointer["length"])
+            return True
+        except (KeyError, ValueError):
+            return False
+
+    def _reaches(self, source: str, target: str) -> bool:
+        """Whether ``target`` is reachable from ``source`` along live subtopic edges."""
+        children: dict[str, list[str]] = {}
+        for parent, child in self._edges:
+            children.setdefault(parent, []).append(child)
+        seen = {source}
+        stack = [source]
+        while stack:
+            node = stack.pop()
+            for child in children.get(node, ()):
+                if child == target:
+                    return True
+                if child not in seen:
+                    seen.add(child)
+                    stack.append(child)
+        return False
+
+    # ------------------------------------------------------------ chain writing
+
+    def _reject(
+        self, event: object, author: object, reason: RejectReason, detail: str | None = None
+    ) -> Reject:
+        """Record the refusal as a rejected-claim event (authored by the gate)."""
+        self._chain(
+            EventType.REJECTED_CLAIM,
+            {"event": _jsonable(event), "author": _jsonable(author), "reason": reason.value},
+            Actor.ROOT.value,
+        )
+        return Reject(reason, detail)
+
+    def _chain(self, event_type: EventType, payload: dict, author: str) -> Event:
+        head = self.head()
+        seq = head.seq + 1 if head else 1
+        prev_hash = head.hash if head else ""
+        chain_hash = sha256_hex(_chaining_bytes(seq, str(event_type), payload, prev_hash, author))
+        self._conn.execute(
+            "INSERT INTO events (seq, type, payload, author, prev_hash, hash)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (seq, str(event_type), canonical_json(payload).decode("utf-8"), author, prev_hash, chain_hash),
+        )
+        self._conn.commit()
+        return Event(
+            seq=seq,
+            type=event_type,
+            payload=payload,
+            author=author,
+            prev_hash=prev_hash,
+            hash=chain_hash,
+        )
+
+    # ------------------------------------------------------------- derived state
+
+    def _rebuild_state(self) -> None:
+        self._evidence.clear()
+        self._beliefs.clear()
+        self._value_facts.clear()
+        self._topics.clear()
+        self._edges.clear()
+        for event in self.events():
+            self._apply(event)
+
+    def _apply(self, event: Event) -> None:
+        payload = event.payload
+        if event.type == EventType.EVIDENCE_ARRIVED:
+            self._evidence.setdefault(payload["sha256"], set()).add(event.hash)
+        elif event.type == EventType.BELIEF_ADDED:
+            self._beliefs.setdefault(payload["sha256"], set()).add(event.hash)
+        elif event.type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
+            if payload["kind"] == FactKind.VALUE:
+                self._value_facts.setdefault(claim_id(payload["claim"]), set()).add(event.hash)
+        elif event.type == EventType.TOPIC_CREATE:
+            self._topics.add(payload["id"])
+        elif (
+            event.type == EventType.EDGE
+            and payload["relation"] == EdgeRelation.SUBTOPIC
+        ):
+            self._edges.add((payload["from"], payload["to"]))
+        elif event.type == EventType.WITHDRAW:
+            self._unapply(payload["target"])
+
+    def _unapply(self, target_hash: str) -> None:
+        target = self.get_by_hash(target_hash)
+        if target is None:
+            return
+        payload = target.payload
+        if target.type == EventType.EVIDENCE_ARRIVED:
+            self._drop(self._evidence, payload["sha256"], target.hash)
+        elif target.type == EventType.BELIEF_ADDED:
+            self._drop(self._beliefs, payload["sha256"], target.hash)
+        elif target.type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
+            if payload["kind"] == FactKind.VALUE:
+                self._drop(self._value_facts, claim_id(payload["claim"]), target.hash)
+        elif target.type == EventType.TOPIC_CREATE:
+            self._topics.discard(payload["id"])
+        elif (
+            target.type == EventType.EDGE
+            and payload["relation"] == EdgeRelation.SUBTOPIC
+        ):
+            self._edges.discard((payload["from"], payload["to"]))
+
+    @staticmethod
+    def _drop(ledger: dict[str, set[str]], key: str, event_hash: str) -> None:
+        entries = ledger.get(key)
+        if entries is None:
+            return
+        entries.discard(event_hash)
+        if not entries:
+            del ledger[key]
+
+    # -------------------------------------------------------------------- reads
+
+    def verify(self) -> bool:
+        """Recompute every link and digest in seq order; False on any mismatch."""
+        prev_hash = ""
+        expected_seq = 1
+        for row in self._conn.execute(f"{_SELECT} ORDER BY seq"):
+            seq, type_, payload_text, author, stored_prev, stored_hash = row
+            if seq != expected_seq or stored_prev != prev_hash:
+                return False
+            try:
+                payload = json.loads(payload_text)
+            except json.JSONDecodeError:
+                return False
+            if sha256_hex(_chaining_bytes(seq, type_, payload, stored_prev, author)) != stored_hash:
+                return False
+            prev_hash = stored_hash
+            expected_seq += 1
+        return True
+
+    def events(self) -> Iterator[Event]:
+        """All events in seq order."""
+        for row in self._conn.execute(f"{_SELECT} ORDER BY seq"):
+            yield self._to_event(row)
+
+    def head(self) -> Event | None:
+        """The latest chained event, or None on an empty log."""
+        row = self._conn.execute(f"{_SELECT} ORDER BY seq DESC LIMIT 1").fetchone()
+        return self._to_event(row) if row else None
+
+    def get_by_hash(self, event_hash: str) -> Event | None:
+        row = self._conn.execute(f"{_SELECT} WHERE hash = ?", (event_hash,)).fetchone()
+        return self._to_event(row) if row else None
+
+    @staticmethod
+    def _to_event(row: tuple) -> Event:
+        seq, type_, payload_text, author, prev_hash, chain_hash = row
+        return Event(
+            seq=seq,
+            type=EventType(type_),
+            payload=json.loads(payload_text),
+            author=author,
+            prev_hash=prev_hash,
+            hash=chain_hash,
+        )

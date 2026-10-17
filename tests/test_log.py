@@ -1,0 +1,324 @@
+"""Tests for bonsai.log — the hash chain and the write-gate."""
+
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from bonsai.cas import CAS
+from bonsai.events import EventType, RejectReason
+from bonsai.identity import sha256_hex
+from bonsai.log import Accept, Log, Reject
+
+
+@pytest.fixture()
+def cas(tmp_path: Path) -> CAS:
+    return CAS.local(tmp_path / "cas")
+
+
+@pytest.fixture()
+def log(tmp_path: Path, cas: CAS) -> Log:
+    return Log(tmp_path / "log.db", cas)
+
+
+def arrive(log: Log, cas: CAS, data: bytes = b"evidence bytes"):
+    digest = cas.put(data)
+    result = log.append({"type": "evidence-arrived", "payload": {"sha256": digest}}, "human")
+    assert isinstance(result, Accept)
+    return digest, result.event
+
+
+def topic(log: Log, topic_id: str) -> None:
+    result = log.append({"type": "topic-create", "payload": {"id": topic_id}}, "human")
+    assert isinstance(result, Accept)
+
+
+def edge(log: Log, frm: str, to: str, relation: str = "subtopic"):
+    return log.append(
+        {"type": "edge", "payload": {"from": frm, "to": to, "relation": relation}}, "human"
+    )
+
+
+def fact(log: Log, claim: str, kind: str, value, cites=None, author: str = "human"):
+    payload: dict = {"claim": claim, "kind": kind, "value": value}
+    if cites is not None:
+        payload["cites"] = cites
+    return log.append({"type": "fact-added", "payload": payload}, author)
+
+
+def span(digest: str, offset: int = 0, length: int = 1) -> dict:
+    return {"hash": digest, "offset": offset, "length": length}
+
+
+# ------------------------------------------------------------------- the chain
+
+
+def test_append_accept_and_chain(log):
+    result = log.append(
+        {"type": "topic-create", "payload": {"id": "t1", "name": "T One"}}, "human"
+    )
+    assert isinstance(result, Accept)
+    event = result.event
+    assert event.seq == 1
+    assert event.type == EventType.TOPIC_CREATE
+    assert event.prev_hash == ""
+    assert len(event.hash) == 64
+    assert log.head() == event
+
+
+def test_chain_verifies(log, cas):
+    arrive(log, cas, b"e1")
+    topic(log, "t1")
+    assert log.verify()
+
+
+def test_chain_survives_reopen(tmp_path, cas):
+    log = Log(tmp_path / "log.db", cas)
+    topic(log, "t1")
+    digest, _ = arrive(log, cas, b"source")
+    assert isinstance(fact(log, "k", "value", 1, cites=[span(digest, 0, 3)]), Accept)
+    assert log.verify()
+    log.close()
+
+    reopened = Log(tmp_path / "log.db", cas)
+    assert reopened.verify()
+    assert [event.seq for event in reopened.events()] == [1, 2, 3]
+
+
+def test_tamper_flips_verify(tmp_path, cas):
+    log = Log(tmp_path / "log.db", cas)
+    arrive(log, cas, b"x")
+    log.close()
+
+    connection = sqlite3.connect(tmp_path / "log.db")
+    connection.execute("UPDATE events SET author = 'mallory' WHERE seq = 1")
+    connection.commit()
+    connection.close()
+
+    assert not Log(tmp_path / "log.db", cas).verify()
+
+
+# ------------------------------------------------------------ rejection basics
+
+
+def test_reject_unknown_type(log):
+    result = log.append({"type": "promote", "payload": {}}, "human")
+    assert isinstance(result, Reject) and result.reason == RejectReason.UNKNOWN_TYPE
+    head = log.head()
+    assert head.type == EventType.REJECTED_CLAIM
+    assert head.payload["event"] == {"type": "promote", "payload": {}}
+    assert head.payload["reason"] == "unknown-type"
+    assert log.verify()
+
+
+def test_reject_missing_author(log):
+    result = log.append({"type": "topic-create", "payload": {"id": "t1"}}, "")
+    assert isinstance(result, Reject) and result.reason == RejectReason.MISSING_AUTHOR
+    assert log.head().payload["author"] == ""
+    assert log.verify()
+
+
+def test_reject_value_fact_without_cites(log):
+    result = fact(log, "k", "value", 1)
+    assert isinstance(result, Reject) and result.reason == RejectReason.FACT_VALUE_REQUIRES_CITES
+
+
+def test_reject_unresolvable_cites(log, cas):
+    stored = cas.put(b"never arrived")  # in the CAS, but not live evidence
+    result = fact(log, "k", "value", 1, cites=[span(stored)])
+    assert isinstance(result, Reject) and result.reason == RejectReason.CITES_UNRESOLVABLE
+
+
+def test_value_fact_with_live_cite_accepts(log, cas):
+    digest, _ = arrive(log, cas, b"measured")
+    assert isinstance(fact(log, "k", "value", 42, cites=[span(digest, 0, 8)]), Accept)
+
+
+def test_reject_withdraw_no_reason(log):
+    result = log.append({"type": "withdraw", "payload": {"target": "a" * 64}}, "human")
+    assert isinstance(result, Reject) and result.reason == RejectReason.WITHDRAW_REASON_REQUIRED
+
+
+def test_reject_withdraw_unknown_target(log):
+    result = log.append(
+        {"type": "withdraw", "payload": {"target": "a" * 64, "reason": "false"}}, "human"
+    )
+    assert isinstance(result, Reject) and result.reason == RejectReason.WITHDRAW_TARGET_MISSING
+
+
+# -------------------------------------------------------------------- links
+
+
+def test_link_supports_accepts(log, cas):
+    digest, _ = arrive(log, cas, b"supporting evidence")
+    belief = cas.put(b"the claim")
+    assert isinstance(log.append({"type": "belief-added", "payload": {"sha256": belief}}, "human"), Accept)
+    result = log.append(
+        {"type": "link", "payload": {"claim": belief, "target": span(digest, 0, 10), "relation": "supports"}},
+        "human",
+    )
+    assert isinstance(result, Accept)
+
+
+def test_reject_link_claim_unresolvable(log, cas):
+    digest, _ = arrive(log, cas, b"backing")
+    result = log.append(
+        {
+            "type": "link",
+            "payload": {
+                "claim": sha256_hex(b"ghost belief"),
+                "target": span(digest, 0, 3),
+                "relation": "supports",
+            },
+        },
+        "human",
+    )
+    assert isinstance(result, Reject) and result.reason == RejectReason.CLAIM_UNRESOLVABLE
+
+
+def test_reject_link_target_unresolvable(log, cas):
+    belief = cas.put(b"a belief")
+    assert isinstance(log.append({"type": "belief-added", "payload": {"sha256": belief}}, "human"), Accept)
+    ghost = span(sha256_hex(b"never stored"))
+    result = log.append(
+        {"type": "link", "payload": {"claim": belief, "target": ghost, "relation": "supports"}},
+        "human",
+    )
+    assert isinstance(result, Reject) and result.reason == RejectReason.TARGET_UNRESOLVABLE
+
+    digest, _ = arrive(log, cas, b"tiny")
+    result = log.append(
+        {"type": "link", "payload": {"claim": belief, "target": span(digest, 0, 99), "relation": "supports"}},
+        "human",
+    )
+    assert isinstance(result, Reject) and result.reason == RejectReason.TARGET_UNRESOLVABLE
+
+
+# -------------------------------------------------------------------- topics
+
+
+def test_reject_subtopic_cycle(log):
+    for topic_id in ("a", "b", "c"):
+        topic(log, topic_id)
+    assert isinstance(edge(log, "a", "b"), Accept)
+    assert isinstance(edge(log, "b", "c"), Accept)
+    assert edge(log, "c", "a").reason == RejectReason.SUBTOPIC_CYCLE
+    assert edge(log, "b", "a").reason == RejectReason.SUBTOPIC_CYCLE
+    assert edge(log, "a", "a").reason == RejectReason.SUBTOPIC_CYCLE
+    assert isinstance(edge(log, "a", "c"), Accept)  # a diamond, not a cycle
+
+
+def test_edge_see_also_cycle_allowed(log):
+    topic(log, "a")
+    topic(log, "b")
+    assert isinstance(edge(log, "a", "b", "see-also"), Accept)
+    assert isinstance(edge(log, "b", "a", "see-also"), Accept)
+
+
+def test_withdrawn_topic_is_missing(log):
+    created = log.append({"type": "topic-create", "payload": {"id": "t1"}}, "human")
+    assert isinstance(created, Accept)
+    topic(log, "t2")
+    withdrawn = log.append(
+        {"type": "withdraw", "payload": {"target": created.event.hash, "reason": "false"}}, "human"
+    )
+    assert isinstance(withdrawn, Accept)
+    assert edge(log, "t1", "t2").reason == RejectReason.TOPIC_MISSING
+
+
+# ----------------------------------------------------------------- authority
+
+
+def test_authority_agent_gated(log, cas):
+    belief = cas.put(b"suggested belief")
+    event = {"type": "belief-added", "payload": {"sha256": belief}}
+    result = log.append(event, "agent")
+    assert isinstance(result, Reject) and result.reason == RejectReason.APPROVAL_REQUIRED
+    assert log.head().type == EventType.REJECTED_CLAIM
+    assert isinstance(log.append(event, "human"), Accept)
+
+
+def test_rejected_claim_preserves_author(log, cas):
+    belief = cas.put(b"x")
+    result = log.append({"type": "belief-added", "payload": {"sha256": belief}}, "agent")
+    assert isinstance(result, Reject)
+    record = log.head()
+    assert record.author == "root"
+    assert record.payload["author"] == "agent"
+    assert record.payload["event"]["type"] == "belief-added"
+    assert record.payload["reason"] == "approval-required"
+
+
+def test_authority_agent_edge_subtopic_forbidden(log):
+    topic(log, "a")
+    topic(log, "b")
+    forbidden = log.append(
+        {"type": "edge", "payload": {"from": "a", "to": "b", "relation": "subtopic"}}, "agent"
+    )
+    assert isinstance(forbidden, Reject) and forbidden.reason == RejectReason.FORBIDDEN
+    gated = log.append(
+        {"type": "edge", "payload": {"from": "a", "to": "b", "relation": "see-also"}}, "agent"
+    )
+    assert isinstance(gated, Reject) and gated.reason == RejectReason.APPROVAL_REQUIRED
+
+
+def test_authority_agent_membership_filing(log):
+    topic(log, "t1")
+    event = {
+        "type": "fact-added",
+        "payload": {"claim": "t1/member/x", "kind": "membership", "value": "x"},
+    }
+    gated = log.append(event, "agent")
+    assert isinstance(gated, Reject) and gated.reason == RejectReason.APPROVAL_REQUIRED
+    assert isinstance(log.append(event, "human"), Accept)
+
+    forbidden = log.append(
+        {"type": "fact-added", "payload": {"claim": "chose", "kind": "decision", "value": "yes"}},
+        "agent",
+    )
+    assert isinstance(forbidden, Reject) and forbidden.reason == RejectReason.FORBIDDEN
+
+
+# --------------------------------------------------------------- sensitivity
+
+
+def test_withdraw_sensitivity_mark_root_only(log, cas):
+    digest, _ = arrive(log, cas, b"private")
+    mark = log.append({"type": "sensitivity-mark", "payload": {"target": digest}}, "human")
+    assert isinstance(mark, Accept)
+    withdraw = {"type": "withdraw", "payload": {"target": mark.event.hash, "reason": "false"}}
+    refused = log.append(withdraw, "human")
+    assert isinstance(refused, Reject) and refused.reason == RejectReason.FORBIDDEN
+    assert isinstance(log.append(withdraw, "root"), Accept)
+
+
+# ------------------------------------------------------------- derived ledger
+
+
+def test_withdraw_ends_evidence_liveness(log, cas):
+    digest, arrived = arrive(log, cas, b"temporary source")
+    assert isinstance(fact(log, "k1", "value", 1, cites=[span(digest, 0, 7)]), Accept)
+    withdrawn = log.append(
+        {"type": "withdraw", "payload": {"target": arrived.hash, "reason": "false"}}, "human"
+    )
+    assert isinstance(withdrawn, Accept)
+    result = fact(log, "k2", "value", 2, cites=[span(digest, 0, 7)])
+    assert isinstance(result, Reject) and result.reason == RejectReason.CITES_UNRESOLVABLE
+
+
+def test_reopen_rebuilds_gate_ledger(tmp_path, cas):
+    log = Log(tmp_path / "log.db", cas)
+    digest, arrived = arrive(log, cas, b"gone")
+    assert isinstance(
+        log.append({"type": "withdraw", "payload": {"target": arrived.hash, "reason": "false"}}, "human"),
+        Accept,
+    )
+    topic(log, "t1")
+    topic(log, "t2")
+    log.close()
+
+    reopened = Log(tmp_path / "log.db", cas)
+    withdrawn_cite = fact(reopened, "k", "value", 1, cites=[span(digest)])
+    assert isinstance(withdrawn_cite, Reject)
+    assert withdrawn_cite.reason == RejectReason.CITES_UNRESOLVABLE
+    assert isinstance(edge(reopened, "t1", "t2"), Accept)
