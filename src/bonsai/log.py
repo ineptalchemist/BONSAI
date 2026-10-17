@@ -152,6 +152,15 @@ class Log:
         errors = validate_event(event_type, payload)
         if errors:
             return self._reject(event, author, RejectReason.INVALID_PAYLOAD, "; ".join(errors))
+        try:
+            canonical_json(payload)
+        except (TypeError, ValueError) as error:
+            return self._reject(
+                event,
+                author,
+                RejectReason.INVALID_PAYLOAD,
+                f"payload is not JSON-serializable: {error}",
+            )
 
         # Tier 2 — authority, then resolvability against the gate ledger.
         relation = None

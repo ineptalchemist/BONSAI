@@ -146,6 +146,28 @@ def test_reject_withdraw_unknown_target(log):
     assert isinstance(result, Reject) and result.reason == RejectReason.WITHDRAW_TARGET_MISSING
 
 
+def test_reject_non_json_payload_is_recorded(log):
+    result = log.append(
+        {"type": "topic-create", "payload": {"id": "t1", "note": b"raw bytes"}}, "human"
+    )
+    assert isinstance(result, Reject) and result.reason == RejectReason.INVALID_PAYLOAD
+    record = log.head()
+    assert record.type == EventType.REJECTED_CLAIM
+    assert record.payload["reason"] == "invalid-payload"
+    # the audit copy survives: the refused event is preserved, bytes as repr
+    assert record.payload["event"]["payload"]["id"] == "t1"
+    assert record.payload["event"]["payload"]["note"] == repr(b"raw bytes")
+
+    # circular references are the other serialization failure
+    circular: dict = {}
+    circular["self"] = circular
+    result = log.append(
+        {"type": "topic-create", "payload": {"id": "t2", "extra": circular}}, "human"
+    )
+    assert isinstance(result, Reject) and result.reason == RejectReason.INVALID_PAYLOAD
+    assert log.verify()
+
+
 # -------------------------------------------------------------------- links
 
 
