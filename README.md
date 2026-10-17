@@ -58,9 +58,13 @@ taproot integration.
    bonsai's gate decides what lands. "The model has no other path to the
    record" is a deployment contract (B1), enforced by how the system is
    deployed — not by this library.
-6. The chain is tamper-**evident**, not tamper-proof: `verify()` catches
-   piecemeal and accidental change; defending against a full consistent
-   rewrite is the deferred attestation work (T3).
+6. The chain is tamper-**evident**, not tamper-proof. `verify()` recomputes
+   every link and compares the chain to an out-of-band head anchor
+   (`<store>/log.db.head`), so a reordered or missing middle event *and* a
+   truncated tail are caught; `verify(blobs=True)` — what the CLI runs — also
+   re-hashes every artifact and belief blob. Defending against a full
+   consistent rewrite of the log *and* its anchor is the deferred attestation
+   work (T3).
 
 ## Layout
 

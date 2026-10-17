@@ -345,3 +345,62 @@ def test_reopen_rebuilds_gate_ledger(tmp_path, cas):
     assert isinstance(withdrawn_cite, Reject)
     assert withdrawn_cite.reason == RejectReason.CITES_UNRESOLVABLE
     assert isinstance(edge(reopened, "t1", "t2"), Accept)
+
+
+# ------------------------------------------------------------------- the anchor
+
+
+def test_verify_catches_tail_truncation(tmp_path, cas):
+    """A self-consistent prefix must not pass: the anchor is the only signal."""
+    log = Log(tmp_path / "log.db", cas)
+    topic(log, "t1")
+    topic(log, "t2")
+    topic(log, "t3")
+    log.close()
+
+    connection = sqlite3.connect(tmp_path / "log.db")
+    connection.execute("DELETE FROM events WHERE seq = 3")
+    connection.commit()
+    connection.close()
+
+    assert not Log(tmp_path / "log.db", cas).verify()
+
+
+def test_verify_catches_emptied_log(tmp_path, cas):
+    log = Log(tmp_path / "log.db", cas)
+    topic(log, "t1")
+    log.close()
+
+    connection = sqlite3.connect(tmp_path / "log.db")
+    connection.execute("DELETE FROM events")
+    connection.commit()
+    connection.close()
+
+    assert not Log(tmp_path / "log.db", cas).verify()
+
+
+def test_verify_tolerates_a_missing_anchor(tmp_path, cas):
+    """A store predating the anchor still verifies on the chain alone."""
+    log = Log(tmp_path / "log.db", cas)
+    topic(log, "t1")
+    topic(log, "t2")
+    log.close()
+    (tmp_path / "log.db.head").unlink()
+
+    reopened = Log(tmp_path / "log.db", cas)
+    assert reopened.verify()
+    # ... and the chain half still does its job without the anchor
+    connection = sqlite3.connect(tmp_path / "log.db")
+    connection.execute("UPDATE events SET author = 'mallory' WHERE seq = 2")
+    connection.commit()
+    connection.close()
+    assert not Log(tmp_path / "log.db", cas).verify()
+
+
+def test_verify_rejects_a_corrupt_anchor(tmp_path, cas):
+    log = Log(tmp_path / "log.db", cas)
+    topic(log, "t1")
+    log.close()
+    (tmp_path / "log.db.head").write_bytes(b"not json")
+
+    assert not Log(tmp_path / "log.db", cas).verify()

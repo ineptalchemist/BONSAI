@@ -514,12 +514,17 @@ def _cmd_diff(args) -> int:
 def _cmd_verify(args) -> int:
     contract, log = _open(Path(args.root).expanduser())
     head = log.head()
-    if contract.verify():
-        suffix = f", head {head.hash[:12]}" if head else ""
+    if not contract.verify():
+        print("CHAIN BROKEN: verify() failed")
+        return 1
+    suffix = f", head {head.hash[:12]}" if head else ""
+    if not contract.verify(blobs=True):
         print(f"chain ok: {head.seq if head else 0} events{suffix}")
-        return 0
-    print("CHAIN BROKEN: verify() failed")
-    return 1
+        print("CONTENT BROKEN: a stored blob does not hash to its digest")
+        return 1
+    print(f"chain ok: {head.seq if head else 0} events{suffix}")
+    print("content ok: every artifact and belief blob hashes to its digest")
+    return 0
 
 
 def _claim_strings(log: Log) -> dict[tuple[FactKind, str], str]:

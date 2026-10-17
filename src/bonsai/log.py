@@ -14,8 +14,11 @@ fold recomputes everything authoritative.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import sqlite3
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -103,6 +106,9 @@ class Log:
     def __init__(self, path: str | Path, cas: CAS) -> None:
         self.path = Path(path)
         self.cas = cas
+        # An out-of-band high-water mark, written after every append. It sits
+        # beside the log, outside the DB, so a truncated tail cannot hide.
+        self._anchor_path = Path(str(self.path) + ".head")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(self.path)
         self._conn.executescript(_SCHEMA)
@@ -321,6 +327,7 @@ class Log:
             ),
         )
         self._conn.commit()
+        self._write_anchor(seq, chain_hash)
         return Event(
             seq=seq,
             type=event_type,
@@ -392,10 +399,58 @@ class Log:
 
     # -------------------------------------------------------------------- reads
 
+    def _write_anchor(self, seq: int, chain_hash: str) -> None:
+        """Record the chain's high-water mark beside the log (atomic write)."""
+        data = canonical_json({"seq": seq, "hash": chain_hash})
+        fd, tmp = tempfile.mkstemp(dir=self._anchor_path.parent, prefix=".head-")
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+            os.replace(tmp, self._anchor_path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise
+
+    def _anchor_ok(self, seq: int, chain_hash: str) -> bool:
+        """Whether the chain still reaches the anchor's high-water mark.
+
+        The anchor may legitimately sit *behind* the chain (a crash between the
+        insert and the anchor write), so it is a floor, not an equality check;
+        it must never sit ahead of the chain, and the event it names must still
+        carry the anchored hash. A missing anchor (a store predating this
+        feature) is not a failure — only a corrupt one is.
+        """
+        try:
+            data = self._anchor_path.read_bytes()
+        except OSError:
+            return True
+        try:
+            anchor = json.loads(data)
+            anchor_seq, anchor_hash = anchor["seq"], anchor["hash"]
+        except (ValueError, KeyError, TypeError):
+            return False
+        if anchor_seq == 0:
+            return True
+        if seq < anchor_seq:
+            return False
+        anchored = self.get_by_hash(anchor_hash)
+        return anchored is not None and anchored.seq == anchor_seq
+
     def verify(self) -> bool:
-        """Recompute every link and digest in seq order; False on any mismatch."""
+        """Recompute every link and digest in seq order; False on any mismatch.
+
+        Chain integrity only — it reads the log and the out-of-band head
+        anchor, never the CAS (``Contract.verify(blobs=True)`` covers blob
+        content). A missing middle row is caught by the seq check, a reordered
+        one by the prev_hash chain, and a deleted tail by the anchor; a
+        coordinated rewrite of both the log and its anchor is the deferred
+        attestation boundary (T3).
+        """
         prev_hash = ""
         expected_seq = 1
+        last_seq = 0
+        last_hash = ""
         for row in self._conn.execute(f"{_SELECT} ORDER BY seq"):
             seq, type_, payload_text, author, stored_prev, stored_hash, _ = row
             if seq != expected_seq or stored_prev != prev_hash:
@@ -407,8 +462,9 @@ class Log:
             if sha256_hex(_chaining_bytes(seq, type_, payload, stored_prev, author)) != stored_hash:
                 return False
             prev_hash = stored_hash
+            last_seq, last_hash = seq, stored_hash
             expected_seq += 1
-        return True
+        return self._anchor_ok(last_seq, last_hash)
 
     def events(self) -> Iterator[Event]:
         """All events in seq order."""

@@ -89,6 +89,26 @@ def test_verify_delegates_to_the_chain(contract):
     assert contract.verify() is True
 
 
+def test_verify_blobs_catches_corrupt_content(contract, tmp_path):
+    digest = contract.put(b"authentic bytes")
+    assert isinstance(
+        contract.append(
+            {"type": "artifact-arrived", "payload": {"sha256": digest}}, "human"
+        ),
+        Accept,
+    )
+    assert contract.verify() is True
+    assert contract.verify(blobs=True) is True
+
+    blob = tmp_path / "cas" / digest[:2] / digest[2:]
+    raw = bytearray(blob.read_bytes())
+    raw[0] ^= 0xFF
+    blob.write_bytes(bytes(raw))
+
+    assert contract.verify() is True  # the chain is untouched
+    assert contract.verify(blobs=True) is False  # but the content is not
+
+
 def test_folding_does_not_amend_the_record(contract, log):
     contract.append({"type": "topic-create", "payload": {"id": "t1"}}, "human")
     before = [(event.seq, event.hash) for event in log.events()]

@@ -147,6 +147,28 @@ def test_cli_sync_dry_run_and_exclude(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["seq"] == 0  # nothing was committed
 
 
+def test_cli_verify_reports_broken_content(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    paper = tmp_path / "paper.txt"
+    paper.write_bytes(b"original bytes")
+    assert main(["--root", root, "arrive", str(paper)]) == 0
+    capsys.readouterr()
+
+    assert main(["--root", root, "verify"]) == 0
+    out = capsys.readouterr().out
+    assert "chain ok" in out and "content ok" in out
+
+    blob = next(p for p in (tmp_path / "store" / "cas").rglob("*") if p.is_file())
+    raw = bytearray(blob.read_bytes())
+    raw[0] ^= 0xFF
+    blob.write_bytes(bytes(raw))
+
+    assert main(["--root", root, "verify"]) == 1
+    out = capsys.readouterr().out
+    assert "chain ok" in out and "CONTENT BROKEN" in out
+
+
 def test_cli_show_writes_exact_bytes(tmp_path, capsysbinary):
     root = str(tmp_path / "store")
     paper = tmp_path / "paper.bin"

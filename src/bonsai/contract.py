@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from .cas import CAS
 from .checkpoint import verify_checkpoint as validate_checkpoint
+from .events import EventType
 from .fold import Fold
 from .fold import fold as fold_log
 from .identity import Span
@@ -43,9 +44,25 @@ class Contract:
             return self._cas.read_span(ptr.hash, ptr.offset, ptr.length)
         return self._cas.get(ptr)
 
-    def verify(self) -> bool:
-        """Chain integrity (recompute every link and digest)."""
-        return self._log.verify()
+    def verify(self, blobs: bool = False) -> bool:
+        """Whether the chain (and, with ``blobs=True``, its content) is intact.
+
+        Chain integrity alone never reads the CAS. ``blobs=True`` also re-hashes
+        every artifact and belief blob the log references — D26 makes content
+        integrity a first-class read operation, and a corrupt blob is otherwise
+        served as authentic. Facts are inline in the log, so only artifacts and
+        belief prose live in the CAS.
+        """
+        if not self._log.verify():
+            return False
+        return self._blobs_ok() if blobs else True
+
+    def _blobs_ok(self) -> bool:
+        digests: set[str] = set()
+        for event in self._log.events():
+            if event.type in (EventType.ARTIFACT_ARRIVED, EventType.BELIEF_ADDED):
+                digests.add(event.payload["sha256"])
+        return all(self._cas.verify(digest) for digest in digests)
 
     def verify_checkpoint(self, data: bytes) -> bool:
         """Whether a checkpoint matches a fresh re-fold of this log."""
