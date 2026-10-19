@@ -93,6 +93,12 @@ def _parser() -> argparse.ArgumentParser:
 
     believe_parser = sub.add_parser("believe", help="record a belief (prose)")
     believe_parser.add_argument("text")
+    believe_parser.add_argument(
+        "--supersedes",
+        default=None,
+        metavar="DIGEST",
+        help="digest of the belief this one replaces (a lineage back-pointer)",
+    )
     believe_parser.set_defaults(handler=_cmd_believe)
 
     link_parser = sub.add_parser("link", help="link a claim to a span of an artifact")
@@ -316,7 +322,10 @@ def _cmd_believe(args) -> int:
     author = _author(args)
     contract, _ = _open(Path(args.root).expanduser())
     digest = contract.put(args.text.encode("utf-8"))
-    return _write(contract, {"type": "belief-added", "payload": {"sha256": digest}}, author)
+    payload: dict = {"sha256": digest}
+    if args.supersedes is not None:
+        payload["supersedes"] = args.supersedes
+    return _write(contract, {"type": "belief-added", "payload": payload}, author)
 
 
 def _cmd_link(args) -> int:
@@ -730,10 +739,20 @@ def _format_fold(folded: Fold, contract: Contract, *, full: bool) -> str:
 
     if folded.beliefs:
         lines.append(f"\nbeliefs ({len(folded.beliefs)})")
+        superseded_by = {
+            belief.supersedes: digest
+            for digest, belief in folded.beliefs.items()
+            if belief.supersedes is not None
+        }
         for digest in sorted(folded.beliefs, key=lambda d: folded.beliefs[d].seq):
             belief = folded.beliefs[digest]
+            if belief.current:
+                mark = "[current]"
+            else:
+                mark = f"[superseded by {_short(superseded_by.get(digest, ''), full)}]"
             lines.append(
-                f'  {belief.standing:<15} {_short(digest, full)}  "{_excerpt(contract, digest)}"'
+                f'  {belief.standing:<15} {_short(digest, full)}  {mark}  '
+                f'"{_excerpt(contract, digest)}"'
             )
 
     if folded.links:

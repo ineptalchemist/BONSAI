@@ -507,3 +507,49 @@ def test_topic_ids_are_spelling_independent(log):
 
     result = fold(log)
     assert sorted(result.topics) == ["caf\u00e9", "tea"]
+
+
+def test_belief_lineage_marks_current_heads(log, cas):
+    old = cas.put(b"the old position")
+    new = cas.put(b"the new position")
+    assert isinstance(
+        log.append({"type": "belief-added", "payload": {"sha256": old}}, "human"), Accept
+    )
+    assert isinstance(
+        log.append(
+            {"type": "belief-added", "payload": {"sha256": new, "supersedes": old}},
+            "human",
+        ),
+        Accept,
+    )
+
+    result = fold(log)
+    assert result.beliefs[old].supersedes is None
+    assert result.beliefs[old].current is False  # superseded by `new`
+    assert result.beliefs[new].supersedes == old
+    assert result.beliefs[new].current is True
+
+
+def test_lineage_currency_follows_liveness(log, cas):
+    old = cas.put(b"old")
+    new = cas.put(b"new")
+    assert isinstance(
+        log.append({"type": "belief-added", "payload": {"sha256": old}}, "human"), Accept
+    )
+    added = log.append(
+        {"type": "belief-added", "payload": {"sha256": new, "supersedes": old}}, "human"
+    )
+    assert isinstance(added, Accept)
+    assert fold(log).beliefs[old].current is False
+
+    # withdraw the superseder: its predecessor is current again (derived, no write)
+    assert isinstance(
+        log.append(
+            {"type": "withdraw", "payload": {"target": added.event.hash, "reason": "false"}},
+            "human",
+        ),
+        Accept,
+    )
+    result = fold(log)
+    assert new not in result.beliefs
+    assert result.beliefs[old].current is True

@@ -143,6 +143,28 @@ def test_load_checkpoint_rejects_malformed_fold_shape(log, cas):
         load_checkpoint(json.dumps(document).encode())
 
 
+def test_checkpoint_round_trips_lineage(log, cas):
+    old = cas.put(b"old claim")
+    new = cas.put(b"new claim")
+    assert isinstance(
+        log.append({"type": "belief-added", "payload": {"sha256": old}}, "human"), Accept
+    )
+    assert isinstance(
+        log.append(
+            {"type": "belief-added", "payload": {"sha256": new, "supersedes": old}}, "human"
+        ),
+        Accept,
+    )
+
+    folded = fold(log)
+    assert folded.beliefs[old].current is False
+    assert folded.beliefs[new].current is True
+
+    data = save_checkpoint(folded, log.head().hash)
+    assert load_checkpoint(data) == folded  # supersedes + current round-trip
+    assert verify_checkpoint(data, log) is True
+
+
 def test_verify_checkpoint_fails_on_a_broken_log(log, cas):
     _seed(log, cas)
     data = save_checkpoint(fold(log), log.head().hash)

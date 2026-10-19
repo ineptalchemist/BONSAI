@@ -227,6 +227,7 @@ def _validate_artifact_arrived(payload: dict) -> list[ValidationError]:
 def _validate_belief_added(payload: dict) -> list[ValidationError]:
     errors: list[ValidationError] = []
     _digest_field(payload, "sha256", errors)
+    _digest_field(payload, "supersedes", errors, required=False)
     return errors
 
 

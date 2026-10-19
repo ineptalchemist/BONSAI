@@ -94,6 +94,8 @@ class Belief:
     author: str
     seq: int
     standing: str  # "substantiated" | "hypothesis" | "unsubstantiated" (derived)
+    supersedes: str | None = None  # the belief this one replaces (D34; author-declared)
+    current: bool = True  # derived: no live belief supersedes it (D34)
 
 
 @dataclass
@@ -212,6 +214,7 @@ def fold(log: Log, seq: int | None = None) -> Fold:
                     author=event.author,
                     seq=event.seq,
                     standing="hypothesis",
+                    supersedes=payload.get("supersedes"),
                 )
         elif event.type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
             key = (FactKind(payload["kind"]), claim_id(payload["claim"]))
@@ -309,6 +312,13 @@ def fold(log: Log, seq: int | None = None) -> Fold:
             belief.standing = "unsubstantiated"
         else:
             belief.standing = "hypothesis"
+
+    # Claim lineage (D34): a belief is current when no *live* belief supersedes
+    # it. Derived from liveness like standing — withdraw the superseder and its
+    # predecessor is current again, with no write to either belief.
+    superseded = {b.supersedes for b in beliefs.values() if b.supersedes is not None}
+    for digest, belief in beliefs.items():
+        belief.current = digest not in superseded
 
     # Sensitivity: hash-bound, inherited along supports links and value-fact
     # cites edges, recomputed from live events each fold.

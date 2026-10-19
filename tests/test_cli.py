@@ -403,6 +403,34 @@ def test_cli_mark(tmp_path, capsys):
     assert "invalid-payload" in capsys.readouterr().err
 
 
+def test_cli_believe_supersedes_marks_lineage(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "--author", "human", "believe", "the first position"]) == 0
+    capsys.readouterr()
+    assert main(["--root", root, "fold", "--json"]) == 0
+    old = next(iter(json.loads(capsys.readouterr().out)["beliefs"]))
+
+    assert (
+        main(["--root", root, "--author", "human", "believe", "the revised position",
+              "--supersedes", old])
+        == 0
+    )
+    capsys.readouterr()
+
+    assert main(["--root", root, "fold", "--json"]) == 0
+    beliefs = json.loads(capsys.readouterr().out)["beliefs"]
+    assert len(beliefs) == 2
+    newer = next(digest for digest in beliefs if digest != old)
+    assert beliefs[old]["current"] is False
+    assert beliefs[newer]["supersedes"] == old
+    assert beliefs[newer]["current"] is True
+
+    assert main(["--root", root, "fold"]) == 0
+    out = capsys.readouterr().out
+    assert "[current]" in out
+    assert f"[superseded by {newer[:12]}]" in out
+
+
 def test_cli_show_writes_exact_bytes(tmp_path, capsysbinary):
     root = str(tmp_path / "store")
     paper = tmp_path / "paper.bin"

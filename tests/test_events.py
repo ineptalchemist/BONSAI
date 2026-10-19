@@ -134,3 +134,9 @@ def test_artifact_kind_restricted():
     for kind in ("source", "note", "decision"):
         assert validate_event("artifact-arrived", {"sha256": H, "kind": kind}) == []
     assert validate_event("artifact-arrived", {"sha256": H, "kind": "guessing"}) != []
+
+
+def test_belief_supersedes_is_an_optional_digest():
+    assert validate_event("belief-added", {"sha256": H}) == []
+    assert validate_event("belief-added", {"sha256": H, "supersedes": H}) == []
+    assert validate_event("belief-added", {"sha256": H, "supersedes": "xyz"}) != []

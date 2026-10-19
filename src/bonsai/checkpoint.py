@@ -51,6 +51,8 @@ def fold_to_json(fold_obj: Fold) -> dict:
                 "author": belief.author,
                 "seq": belief.seq,
                 "standing": belief.standing,
+                "supersedes": belief.supersedes,
+                "current": belief.current,
             }
             for digest, belief in fold_obj.beliefs.items()
         },
@@ -134,6 +136,8 @@ def _fold_from_json(payload: dict) -> Fold:
                 author=spec["author"],
                 seq=spec["seq"],
                 standing=spec["standing"],
+                supersedes=spec["supersedes"],
+                current=spec["current"],
             )
             for digest, spec in payload["beliefs"].items()
         },
