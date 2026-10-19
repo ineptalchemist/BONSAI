@@ -119,6 +119,9 @@ uv run bonsai --author human see-also retrieval memory     # relate two topics a
 uv run bonsai edges                               # live edges + their event hashes
 uv run bonsai edges memory                        # edges touching one topic
 
+uv run bonsai --author human file retrieval <digest>       # file an item into a topic
+uv run bonsai --author human unfile retrieval <digest> --reason false  # remove that filing
+
 uv run bonsai --author human sync ~/notes_directory --kind note --exclude "agent_research/*"  # commit note versions
 uv run bonsai history notes_directory/design/x.md                   # a source's version history
 uv run bonsai show <digest> --out x.md                              # restore any version
@@ -152,6 +155,15 @@ edge events with their event hashes — removal is
 `withdraw <hash> --reason replaced|false`, so every removal records a reason.
 An edge whose topic was withdrawn is marked `(orphaned)`. Re-adding an edge is
 allowed: the fold shows one relationship, `edges` shows every event.
+
+`file <topic> <item>` records membership — the item is an artifact or belief
+digest, or a fact claim id. `unfile <topic> <item> --reason replaced|false`
+withdraws **every** live membership event for the pair; withdrawing only the
+newest would let an older duplicate resurrect the filing, since facts are
+latest-wins. Both commands resolve the topic id-first, then by unique name, and
+treat the item as the handle it was filed with. A filing is independent of the
+topic hierarchy: `file` does not create a subtopic, and `subtopic` does not file
+anything.
 
 `sync` walks a directory and records every changed file byte-for-byte as
 artifacts (dotfiles skipped; default glob `*.md`; dedupe comes from the log, so

@@ -1100,3 +1100,150 @@ def test_cli_edges_marks_orphans_and_withdraws_an_edge(tmp_path, capsys):
         row["to"] == "retrieval" and row["relation"] == "subtopic"
         for row in remaining
     )
+
+
+# ---------------------------------------------------------------- membership
+
+def _event_count(root):
+    cas = CAS.local(Path(root) / "cas")
+    log = Log(Path(root) / "log.db", cas)
+    try:
+        return len(list(log.events()))
+    finally:
+        log.close()
+
+
+def test_cli_file_resolves_topic_names(tmp_path, capsys):
+    root, _, _, contrary = _seed_navigation_store(tmp_path, capsys)
+
+    assert main([
+        "--root", root, "--author", "human", "file", "Retrieval", contrary,
+    ]) == 0
+    capsys.readouterr()
+
+    assert main(["--root", root, "fold", "--json"]) == 0
+    folded = json.loads(capsys.readouterr().out)
+    assert contrary in folded["membership"]["retrieval"]
+    assert "Retrieval" not in folded["membership"]
+
+    assert main(["--root", root, "view", "retrieval"]) == 0
+    assert contrary[:12] in capsys.readouterr().out
+
+
+def test_cli_file_ambiguous_name_is_refused(tmp_path, capsys):
+    root, artifact, *_ = _seed_navigation_store(tmp_path, capsys)
+    assert main([
+        "--root", root, "--author", "human", "topic", "memory", "--name", "Retrieval",
+    ]) == 0
+    capsys.readouterr()
+
+    before = _event_count(root)
+    code = main(["--root", root, "--author", "human", "file", "Retrieval", artifact])
+    assert code == 2
+    assert "ambiguous topic" in capsys.readouterr().err
+    assert _event_count(root) == before
+
+
+def test_cli_unfile_removes_a_filing(tmp_path, capsys):
+    root, artifact, supportive, _ = _seed_navigation_store(tmp_path, capsys)
+
+    assert main([
+        "--root", root, "--author", "human", "unfile", "retrieval", artifact,
+        "--reason", "false", "--text", "wrong topic",
+    ]) == 0
+    out = capsys.readouterr().out
+    assert "unfiled" in out and "1 event(s) withdrawn" in out
+
+    assert main(["--root", root, "view", "retrieval"]) == 0
+    out = capsys.readouterr().out
+    assert artifact[:12] not in out
+    assert supportive[:12] in out  # the other filing is untouched
+
+    assert main(["--root", root, "fold", "--json"]) == 0
+    folded = json.loads(capsys.readouterr().out)
+    assert artifact not in folded["membership"]["retrieval"]
+    assert artifact in folded["misc"]
+
+    # the item itself and its links are untouched
+    assert main(["--root", root, "view", artifact[:8]]) == 0
+    out = capsys.readouterr().out
+    assert "links in (2)" in out
+    assert "filed in:" not in out
+
+    # re-filing works; the withdrawal scar stays in the log
+    assert main([
+        "--root", root, "--author", "human", "file", "retrieval", artifact,
+    ]) == 0
+    capsys.readouterr()
+    assert main(["--root", root, "view", "retrieval"]) == 0
+    assert artifact[:12] in capsys.readouterr().out
+
+
+def test_cli_unfile_by_display_name(tmp_path, capsys):
+    root, _, _, contrary = _seed_navigation_store(tmp_path, capsys)
+
+    assert main([
+        "--root", root, "--author", "human", "file", "Memory", contrary,
+    ]) == 0
+    capsys.readouterr()
+    assert main([
+        "--root", root, "--author", "human", "unfile", "Memory", contrary,
+        "--reason", "false",
+    ]) == 0
+    capsys.readouterr()
+
+    assert main(["--root", root, "view", "memory"]) == 0
+    assert "(no filed items)" in capsys.readouterr().out
+
+
+def test_cli_unfile_without_a_filing(tmp_path, capsys):
+    root, *_ = _seed_navigation_store(tmp_path, capsys)
+    before = _event_count(root)
+
+    code = main([
+        "--root", root, "--author", "human", "unfile", "retrieval", "deadbeef",
+        "--reason", "false",
+    ])
+    assert code == 2
+    assert "no filing" in capsys.readouterr().err
+    assert _event_count(root) == before
+
+
+def test_cli_unfile_requires_a_reason(tmp_path, capsys):
+    root, artifact, *_ = _seed_navigation_store(tmp_path, capsys)
+
+    with pytest.raises(SystemExit) as raised:
+        main(["--root", root, "--author", "human", "unfile", "retrieval", artifact])
+    assert raised.value.code == 2
+
+
+def test_cli_unfile_withdraws_every_live_duplicate(tmp_path, capsys):
+    root, artifact, *_ = _seed_navigation_store(tmp_path, capsys)
+    # the seed filed the artifact once; file it again
+    assert main([
+        "--root", root, "--author", "human", "file", "retrieval", artifact,
+    ]) == 0
+    capsys.readouterr()
+
+    assert main([
+        "--root", root, "--author", "human", "unfile", "retrieval", artifact,
+        "--reason", "false", "--text", "filed twice",
+    ]) == 0
+    assert "2 event(s) withdrawn" in capsys.readouterr().out
+
+    # neither event can resurrect the filing
+    assert main(["--root", root, "fold", "--json"]) == 0
+    folded = json.loads(capsys.readouterr().out)
+    assert artifact not in folded["membership"].get("retrieval", [])
+
+    cas = CAS.local(Path(root) / "cas")
+    log = Log(Path(root) / "log.db", cas)
+    try:
+        withdraws = [event for event in log.events() if str(event.type) == "withdraw"]
+    finally:
+        log.close()
+    assert len(withdraws) == 2
+    assert all(event.payload["reason"] == "false" for event in withdraws)
+    assert all(
+        event.payload.get("reasonText") == "filed twice" for event in withdraws
+    )

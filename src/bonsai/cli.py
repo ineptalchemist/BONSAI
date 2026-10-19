@@ -16,7 +16,8 @@ views over the same fold (plus a fact's replacement history from the log, the
 ``--json`` for a model driving the shell, and ``view`` accepts a topic id or
 name, a unique digest prefix, a fact claim, or a source URI. The topic DAG is
 authored with ``subtopic`` and ``see-also``; ``edges`` lists live edge events
-with the hashes ``withdraw`` needs.
+with the hashes ``withdraw`` needs. ``file`` and ``unfile`` add and remove a
+topic's membership; both resolve the topic by id or unique name.
 """
 
 from __future__ import annotations
@@ -155,9 +156,25 @@ def _parser() -> argparse.ArgumentParser:
     fact_parser.set_defaults(handler=_cmd_fact)
 
     file_parser = sub.add_parser("file", help="file an item into a topic (a membership fact)")
-    file_parser.add_argument("topic")
+    file_parser.add_argument("topic", help="the topic (an id, or a unique name)")
     file_parser.add_argument("item", help="artifact or belief digest, or a fact claim id")
     file_parser.set_defaults(handler=_cmd_file)
+
+    unfile_parser = sub.add_parser(
+        "unfile", help="remove an item's filing from a topic (the item is untouched)"
+    )
+    unfile_parser.add_argument("topic", help="the topic (an id, or a unique name)")
+    unfile_parser.add_argument("item", help="the item exactly as it was filed")
+    unfile_parser.add_argument(
+        "--reason",
+        choices=["replaced", "false"],
+        required=True,
+        help="replaced (filed elsewhere) or false (filed wrongly); mandatory",
+    )
+    unfile_parser.add_argument(
+        "--text", default=None, help="a stated reason (optional)"
+    )
+    unfile_parser.set_defaults(handler=_cmd_unfile)
 
     withdraw_parser = sub.add_parser("withdraw", help="revoke an earlier event")
     withdraw_parser.add_argument(
@@ -481,12 +498,59 @@ def _cmd_fact(args) -> int:
 def _cmd_file(args) -> int:
     author = _author(args)
     contract, _ = _open(Path(args.root).expanduser())
+    folded = contract.fold()
+    topic_id = _resolve_topic(folded, args.topic)
     payload = {
-        "claim": membership_key(args.topic, args.item),
+        "claim": membership_key(topic_id, args.item),
         "kind": "membership",
         "value": args.item,
     }
     return _write(contract, {"type": "fact-added", "payload": payload}, author)
+
+
+def _cmd_unfile(args) -> int:
+    """Withdraw every live membership event for a (topic, item) pair.
+
+    Facts are latest-wins in the fold: withdrawing only the newest event would
+    let an older duplicate become current and resurrect the filing, so every
+    live match is revoked. Each withdrawal records the user's stated reason,
+    like any other withdrawal.
+    """
+    author = _author(args)
+    contract, log = _open(Path(args.root).expanduser())
+    folded = contract.fold()
+    topic_id = _resolve_topic(folded, args.topic)
+    cid = claim_id(membership_key(topic_id, args.item))
+
+    events = list(log.events())
+    withdrawn = {
+        event.payload["target"]
+        for event in events
+        if event.type == EventType.WITHDRAW
+    }
+    targets = [
+        event
+        for event in events
+        if event.type in (EventType.FACT_ADDED, EventType.FACT_REPLACED)
+        and event.payload.get("kind") == FactKind.MEMBERSHIP.value
+        and claim_id(event.payload["claim"]) == cid
+        and event.hash not in withdrawn
+    ]
+    if not targets:
+        raise CliError(f"no filing of {args.item!r} in topic {topic_id!r}")
+
+    for event in targets:
+        payload = {"target": event.hash, "reason": args.reason}
+        if args.text is not None:
+            payload["reasonText"] = args.text
+        code = _write(contract, {"type": "withdraw", "payload": payload}, author)
+        if code != EXIT_OK:
+            return code
+    print(
+        f"unfiled {args.item!r} from {topic_id!r} "
+        f"({len(targets)} event(s) withdrawn)"
+    )
+    return EXIT_OK
 
 
 def _append_edge(args, first: str, second: str, relation: str) -> int:
