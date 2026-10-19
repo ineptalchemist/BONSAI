@@ -10,11 +10,11 @@ first consumer — its arbiter reads the fold.
 **Status:** the v1 substrate is built: identity, CAS, hash-chained log with the
 write-gate, the fold, the read/write contract, and verifiable checkpoints —
 all covered by tests. A small CLI (`bonsai`, or `python -m bonsai`) drives it
-from the shell, including a read-only navigation layer (`topics`, `view`,
-`links`, `names`) so browsing the store needs no second reader or program.
-Deferred deliberately: packing/compression, tenant namespacing, author
-attestation, the approval queue (T1), reconcile, full-text search, and the
-taproot integration.
+from the shell, including a read-only `topics`/`view`/`links`/`names`
+navigation layer and the `subtopic`/`see-also` verbs that author the topic DAG —
+browsing and shaping a store need no second reader or program. Deferred
+deliberately: packing/compression, tenant namespacing, author attestation, the
+approval queue (T1), reconcile, full-text search, and the taproot integration.
 
 ## The model
 
@@ -114,6 +114,11 @@ uv run bonsai show --uri papers/clm.txt           # the latest live version of a
 uv run bonsai names                               # the name registry
 uv run bonsai names Retrieval                     # resolve a name to its id
 
+uv run bonsai --author human subtopic memory agent-memory  # file one topic under another
+uv run bonsai --author human see-also retrieval memory     # relate two topics as peers
+uv run bonsai edges                               # live edges + their event hashes
+uv run bonsai edges memory                        # edges touching one topic
+
 uv run bonsai --author human sync ~/notes_directory --kind note --exclude "agent_research/*"  # commit note versions
 uv run bonsai history notes_directory/design/x.md                   # a source's version history
 uv run bonsai show <digest> --out x.md                              # restore any version
@@ -140,6 +145,13 @@ two facts sharing one claim key. Every navigation command has `--json` for a
 machine reader (JSON always carries full ids; `--full` only widens the
 human-readable text). `show` takes `HASH:OFFSET[:LENGTH]` — the same grammar as
 `--cite` — or `--uri`, so the exact text behind a link is one command away.
+
+`subtopic <parent> <child>` and `see-also <a> <b>` author the topic DAG; both
+arguments resolve id-first, then by unique name. `edges [<topic>]` lists live
+edge events with their event hashes — removal is
+`withdraw <hash> --reason replaced|false`, so every removal records a reason.
+An edge whose topic was withdrawn is marked `(orphaned)`. Re-adding an edge is
+allowed: the fold shows one relationship, `edges` shows every event.
 
 `sync` walks a directory and records every changed file byte-for-byte as
 artifacts (dotfiles skipped; default glob `*.md`; dedupe comes from the log, so

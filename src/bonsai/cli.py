@@ -12,9 +12,11 @@ reason; ``fold`` renders the picture for eyes (``--json`` for machines).
 
 The navigation reads — ``topics``, ``view``, ``links``, ``names`` — are pure
 views over the same fold (plus a fact's replacement history from the log, the
-``history`` precedent), so browsing the store needs no second program. Each
-has ``--json`` for a model driving the shell, and ``view`` accepts a topic id
-or name, a unique digest prefix, a fact claim, or a source URI.
+``history`` precedent), so browsing the store needs no second program. Each has
+``--json`` for a model driving the shell, and ``view`` accepts a topic id or
+name, a unique digest prefix, a fact claim, or a source URI. The topic DAG is
+authored with ``subtopic`` and ``see-also``; ``edges`` lists live edge events
+with the hashes ``withdraw`` needs.
 """
 
 from __future__ import annotations
@@ -122,6 +124,24 @@ def _parser() -> argparse.ArgumentParser:
     topic_parser.add_argument("--name", default=None)
     topic_parser.set_defaults(handler=_cmd_topic)
 
+    subtopic_parser = sub.add_parser(
+        "subtopic", help="make one topic a subtopic of another (a DAG edge)"
+    )
+    subtopic_parser.add_argument(
+        "parent", help="the parent topic (an id, or a unique name)"
+    )
+    subtopic_parser.add_argument(
+        "child", help="the child topic (an id, or a unique name)"
+    )
+    subtopic_parser.set_defaults(handler=_cmd_subtopic)
+
+    see_also_parser = sub.add_parser(
+        "see-also", help="relate two topics as peers (a symmetric edge)"
+    )
+    see_also_parser.add_argument("a", help="a topic (an id, or a unique name)")
+    see_also_parser.add_argument("b", help="the other topic (an id, or a unique name)")
+    see_also_parser.set_defaults(handler=_cmd_see_also)
+
     fact_parser = sub.add_parser("fact", help="record a value/decision/name fact")
     fact_parser.add_argument("claim", help="the opaque claim key")
     fact_parser.add_argument("kind", choices=["value", "decision", "name"])
@@ -206,6 +226,21 @@ def _parser() -> argparse.ArgumentParser:
         "--full", action="store_true", help="show full ids, not truncated ones"
     )
     topics_parser.set_defaults(handler=_cmd_topics)
+
+    edges_parser = sub.add_parser(
+        "edges", help="list live edges with their event hashes (for withdraw)"
+    )
+    edges_parser.add_argument(
+        "topic",
+        nargs="?",
+        default=None,
+        help="only edges touching this topic (an id, or a unique name)",
+    )
+    edges_parser.add_argument("--json", action="store_true", dest="as_json")
+    edges_parser.add_argument(
+        "--full", action="store_true", help="show full ids, not truncated ones"
+    )
+    edges_parser.set_defaults(handler=_cmd_edges)
 
     view_parser = sub.add_parser(
         "view", help="show one topic, artifact, belief, or fact in detail"
@@ -452,6 +487,25 @@ def _cmd_file(args) -> int:
         "value": args.item,
     }
     return _write(contract, {"type": "fact-added", "payload": payload}, author)
+
+
+def _append_edge(args, first: str, second: str, relation: str) -> int:
+    """Resolve two topic references, then append the edge the gate validates."""
+    author = _author(args)
+    contract, _ = _open(Path(args.root).expanduser())
+    folded = contract.fold()
+    source = _resolve_topic(folded, first)
+    target = _resolve_topic(folded, second)
+    payload = {"from": source, "to": target, "relation": relation}
+    return _write(contract, {"type": "edge", "payload": payload}, author)
+
+
+def _cmd_subtopic(args) -> int:
+    return _append_edge(args, args.parent, args.child, "subtopic")
+
+
+def _cmd_see_also(args) -> int:
+    return _append_edge(args, args.a, args.b, "see-also")
 
 
 def _cmd_withdraw(args) -> int:
@@ -709,6 +763,23 @@ def _topic_matches(folded: Fold, ref: str) -> list[str]:
     return sorted(loose)
 
 
+def _resolve_topic(folded: Fold, ref: str) -> str:
+    """A topic id from an id or a unique name. An exact id always wins.
+
+    The id-first guard keeps ids perfectly stable even if another topic adopts
+    that id as a display name; names are the best-effort convenience, and an
+    ambiguous or unknown name is refused rather than guessed.
+    """
+    if ref in folded.topics:
+        return ref
+    matches = _topic_matches(folded, ref)
+    if not matches:
+        raise CliError(f"no topic matches {ref!r}")
+    if len(matches) > 1:
+        raise CliError(f"ambiguous topic {ref!r}; candidates: " + ", ".join(matches))
+    return matches[0]
+
+
 def _artifact_by_uri(folded: Fold, ref: str):
     """The latest live artifact for a source URI: exact, else a unique suffix.
 
@@ -819,6 +890,11 @@ def _resolve_ref(
         wanted = f"no {kind_hint} matches" if kind_hint else "no record matches"
         raise CliError(f"{wanted} {ref!r}")
     return matches[0]
+
+
+def _topic_ref(folded: Fold, topic_id: str) -> str:
+    """A topic id, marked when the topic no longer exists (an orphaned edge)."""
+    return topic_id if topic_id in folded.topics else f"{topic_id} (orphaned)"
 
 
 def _filed_in(folded: Fold, item_id: str) -> list[str]:
@@ -989,6 +1065,11 @@ def _topic_json(topic, folded: Fold, contract: Contract) -> dict:
         "ancestors": sorted(topic.ancestors(folded.topics)),
         "subtopics": sorted(topic.subtopics),
         "see_also": sorted(topic.see_also),
+        "orphaned": sorted(
+            topic_id
+            for topic_id in topic.subtopics | topic.see_also
+            if topic_id not in folded.topics
+        ),
         "artifacts": [
             {
                 "digest": artifact.digest,
@@ -1109,9 +1190,15 @@ def _topic_text(topic, folded: Fold, contract: Contract, *, full: bool) -> str:
     if parents:
         lines.append("  parents: " + ", ".join(parents))
     if topic.subtopics:
-        lines.append("  subtopics: " + ", ".join(sorted(topic.subtopics)))
+        lines.append(
+            "  subtopics: "
+            + ", ".join(_topic_ref(folded, child) for child in sorted(topic.subtopics))
+        )
     if topic.see_also:
-        lines.append("  see-also: " + ", ".join(sorted(topic.see_also)))
+        lines.append(
+            "  see-also: "
+            + ", ".join(_topic_ref(folded, peer) for peer in sorted(topic.see_also))
+        )
     artifacts, beliefs, facts, unresolved = _topic_items(folded, topic.id)
     if not (artifacts or beliefs or facts or unresolved):
         lines.append("  (no filed items)")
@@ -1336,6 +1423,58 @@ def _cmd_topics(args) -> int:
         print(f"  {topic_id}{label}  ({', '.join(bits)})")
     if folded.misc:
         print(f"\nmisc: {len(folded.misc)} unfiled items (see `bonsai fold`)")
+    return EXIT_OK
+
+
+def _cmd_edges(args) -> int:
+    contract, log = _open(Path(args.root).expanduser())
+    folded = contract.fold()
+    topic = _resolve_topic(folded, args.topic) if args.topic is not None else None
+
+    events = list(log.events())
+    withdrawn = {
+        event.payload["target"]
+        for event in events
+        if event.type == EventType.WITHDRAW
+    }
+    rows = []
+    for event in events:
+        if event.type != EventType.EDGE or event.hash in withdrawn:
+            continue
+        payload = event.payload
+        source, target = payload["from"], payload["to"]
+        if topic is not None and topic not in (source, target):
+            continue
+        rows.append(
+            {
+                "hash": event.hash,
+                "seq": event.seq,
+                "relation": str(payload["relation"]),
+                "from": source,
+                "to": target,
+                "author": event.author,
+                "orphaned": (
+                    source not in folded.topics or target not in folded.topics
+                ),
+            }
+        )
+
+    if args.as_json:
+        payload = {"seq": folded.seq, "topic": topic, "edges": rows}
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return EXIT_OK
+
+    header = (
+        f"edges ({len(rows)})" if topic is None else f"edges for {topic} ({len(rows)})"
+    )
+    print(header)
+    for row in rows:
+        orphan = "  (orphaned)" if row["orphaned"] else ""
+        print(
+            f"  seq {row['seq']:<5} {_short(row['hash'], args.full):<12} "
+            f"{row['relation']:<9} {row['from']} -> {row['to']}  "
+            f"{row['author']}{orphan}"
+        )
     return EXIT_OK
 
 

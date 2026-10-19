@@ -847,3 +847,256 @@ def test_cli_view_unknown_reference_and_short_prefix(tmp_path, capsys):
     assert main(["--root", root, "view", "no-such-thing"]) == 2
     assert "no record matches" in capsys.readouterr().err
     assert main(["--root", root, "view", "ab"]) == 2
+
+
+# -------------------------------------------------------------------- edges
+
+def _seed_edge_store(tmp_path, capsys):
+    """Three named topics and no edges, so each test controls the DAG."""
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    assert main([
+        "--root", root, "--author", "human", "topic", "memory", "--name", "Memory",
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "topic", "agent-memory",
+        "--name", "Agent memory",
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "topic", "retrieval",
+        "--name", "Retrieval",
+    ]) == 0
+    capsys.readouterr()
+    return root
+
+
+def _event_hash(root, predicate):
+    cas = CAS.local(Path(root) / "cas")
+    log = Log(Path(root) / "log.db", cas)
+    try:
+        return next(event.hash for event in log.events() if predicate(event))
+    finally:
+        log.close()
+
+
+def test_cli_subtopic_writes_and_renders(tmp_path, capsys):
+    root = _seed_edge_store(tmp_path, capsys)
+
+    assert main([
+        "--root", root, "--author", "human", "subtopic", "memory", "agent-memory",
+    ]) == 0
+    assert "accepted" in capsys.readouterr().out
+
+    assert main(["--root", root, "view", "memory"]) == 0
+    assert "subtopics: agent-memory" in capsys.readouterr().out
+
+    assert main(["--root", root, "topics"]) == 0
+    assert "parents: memory" in capsys.readouterr().out
+
+    assert main(["--root", root, "edges"]) == 0
+    out = capsys.readouterr().out
+    assert "subtopic" in out and "memory -> agent-memory" in out
+
+
+def test_cli_see_also_is_symmetric(tmp_path, capsys):
+    root = _seed_edge_store(tmp_path, capsys)
+
+    assert main([
+        "--root", root, "--author", "human", "see-also", "retrieval", "memory",
+    ]) == 0
+    capsys.readouterr()
+
+    assert main(["--root", root, "view", "retrieval"]) == 0
+    assert "see-also: memory" in capsys.readouterr().out
+    assert main(["--root", root, "view", "memory"]) == 0
+    assert "see-also: retrieval" in capsys.readouterr().out
+
+
+def test_cli_edge_name_resolution_and_ambiguity(tmp_path, capsys):
+    root = _seed_edge_store(tmp_path, capsys)
+
+    # display names resolve
+    assert main([
+        "--root", root, "--author", "human", "subtopic", "Memory", "Agent memory",
+    ]) == 0
+    assert main(["--root", root, "edges"]) == 0
+    assert "memory -> agent-memory" in capsys.readouterr().out
+
+    # give a second topic the same display name; an exact id must still work
+    assert main([
+        "--root", root, "--author", "human", "topic", "memory", "--name", "Retrieval",
+    ]) == 0
+    capsys.readouterr()
+    assert main([
+        "--root", root, "--author", "human", "subtopic", "memory", "retrieval",
+    ]) == 0
+    capsys.readouterr()
+
+    code = main([
+        "--root", root, "--author", "human", "subtopic", "Retrieval", "memory",
+    ])
+    err = capsys.readouterr().err
+    assert code == 2
+    assert "ambiguous topic" in err and "memory" in err and "retrieval" in err
+
+    code = main([
+        "--root", root, "--author", "human", "see-also", "nope", "memory",
+    ])
+    assert code == 2
+    assert "no topic matches" in capsys.readouterr().err
+
+
+def test_cli_subtopic_rejects_self_and_cycles(tmp_path, capsys):
+    root = _seed_edge_store(tmp_path, capsys)
+    assert main([
+        "--root", root, "--author", "human", "subtopic", "memory", "agent-memory",
+    ]) == 0
+    capsys.readouterr()
+
+    code = main([
+        "--root", root, "--author", "human", "subtopic", "agent-memory", "memory",
+    ])
+    err = capsys.readouterr().err
+    assert code == 1 and "subtopic-cycle" in err
+
+    code = main([
+        "--root", root, "--author", "human", "subtopic", "memory", "memory",
+    ])
+    err = capsys.readouterr().err
+    assert code == 1 and "subtopic-cycle" in err
+
+    # both refusals are recorded, not dropped
+    assert main(["--root", root, "log"]) == 0
+    assert capsys.readouterr().out.count("rejected-claim") == 2
+
+
+def test_cli_edge_agent_policy_is_unchanged(tmp_path, capsys):
+    root = _seed_edge_store(tmp_path, capsys)
+
+    code = main([
+        "--root", root, "--author", "agent", "subtopic", "memory", "agent-memory",
+    ])
+    err = capsys.readouterr().err
+    assert code == 1 and "forbidden" in err
+
+    code = main([
+        "--root", root, "--author", "agent", "see-also", "memory", "retrieval",
+    ])
+    err = capsys.readouterr().err
+    assert code == 1 and "approval-required" in err
+
+    assert main(["--root", root, "log"]) == 0
+    assert capsys.readouterr().out.count("rejected-claim") == 2
+
+
+def test_cli_edges_lists_hashes_and_filters(tmp_path, capsys):
+    root = _seed_edge_store(tmp_path, capsys)
+    assert main([
+        "--root", root, "--author", "human", "subtopic", "memory", "agent-memory",
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "see-also", "agent-memory", "retrieval",
+    ]) == 0
+    capsys.readouterr()
+
+    assert main(["--root", root, "edges"]) == 0
+    out = capsys.readouterr().out
+    assert "edges (2)" in out
+    assert "memory -> agent-memory" in out
+    assert "agent-memory -> retrieval" in out
+
+    assert main(["--root", root, "edges", "agent-memory"]) == 0
+    assert "edges for agent-memory (2)" in capsys.readouterr().out
+    assert main(["--root", root, "edges", "retrieval"]) == 0
+    assert "edges for retrieval (1)" in capsys.readouterr().out
+
+    assert main(["--root", root, "edges", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["topic"] is None
+    assert len(payload["edges"]) == 2
+    assert all(len(row["hash"]) == 64 for row in payload["edges"])
+    assert {row["relation"] for row in payload["edges"]} == {"subtopic", "see-also"}
+    assert not any(row["orphaned"] for row in payload["edges"])
+
+
+def test_cli_edge_duplicates_are_visible_in_edges(tmp_path, capsys):
+    root = _seed_edge_store(tmp_path, capsys)
+    for _ in range(2):
+        assert main([
+            "--root", root, "--author", "human", "subtopic", "memory",
+            "agent-memory",
+        ]) == 0
+    capsys.readouterr()
+
+    # the tree collapses the duplicate; the listing does not
+    assert main(["--root", root, "view", "memory"]) == 0
+    assert "subtopics: agent-memory" in capsys.readouterr().out
+    assert main(["--root", root, "edges", "--json"]) == 0
+    edges = json.loads(capsys.readouterr().out)["edges"]
+    assert len(edges) == 2
+    assert edges[0]["hash"] != edges[1]["hash"]
+
+    # withdrawing one leaves the relationship in the tree
+    assert main([
+        "--root", root, "--author", "human", "withdraw", edges[0]["hash"],
+        "--reason", "replaced",
+    ]) == 0
+    capsys.readouterr()
+    assert main(["--root", root, "edges", "--json"]) == 0
+    assert len(json.loads(capsys.readouterr().out)["edges"]) == 1
+    assert main(["--root", root, "view", "memory"]) == 0
+    assert "subtopics: agent-memory" in capsys.readouterr().out
+
+
+def test_cli_edges_marks_orphans_and_withdraws_an_edge(tmp_path, capsys):
+    root = _seed_edge_store(tmp_path, capsys)
+    assert main([
+        "--root", root, "--author", "human", "subtopic", "memory", "agent-memory",
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "see-also", "agent-memory", "retrieval",
+    ]) == 0
+    capsys.readouterr()
+
+    # withdraw the child topic: both of its edges become orphaned
+    topic_hash = _event_hash(
+        root,
+        lambda event: str(event.type) == "topic-create"
+        and event.payload["id"] == "agent-memory",
+    )
+    assert main([
+        "--root", root, "--author", "human", "withdraw", topic_hash,
+        "--reason", "false", "--text", "testing orphan handling",
+    ]) == 0
+    capsys.readouterr()
+
+    assert main(["--root", root, "edges"]) == 0
+    out = capsys.readouterr().out
+    assert out.count("(orphaned)") == 2
+    assert main(["--root", root, "view", "memory"]) == 0
+    assert "agent-memory (orphaned)" in capsys.readouterr().out
+    assert main(["--root", root, "edges", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert all(row["orphaned"] for row in payload["edges"])
+
+    # the D37 removal flow: hash from `edges`, then withdraw
+    assert main([
+        "--root", root, "--author", "human", "subtopic", "memory", "retrieval",
+    ]) == 0
+    capsys.readouterr()
+    assert main(["--root", root, "edges", "memory", "--json"]) == 0
+    edges = json.loads(capsys.readouterr().out)["edges"]
+    target = next(
+        row for row in edges if row["to"] == "retrieval" and row["relation"] == "subtopic"
+    )
+    assert main([
+        "--root", root, "--author", "human", "withdraw", target["hash"],
+        "--reason", "replaced", "--text", "re-parented",
+    ]) == 0
+    capsys.readouterr()
+    assert main(["--root", root, "edges", "memory", "--json"]) == 0
+    remaining = json.loads(capsys.readouterr().out)["edges"]
+    assert not any(
+        row["to"] == "retrieval" and row["relation"] == "subtopic"
+        for row in remaining
+    )
