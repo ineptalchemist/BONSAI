@@ -44,6 +44,12 @@ taproot integration.
   — reason mandatory, targeting any earlier event, and monotonic: the gate
   rejects a withdraw of a withdraw or of a `rejected-claim` (the audit scar is
   not revocable); recovery is a fresh add and the scar remains.
+- **A belief may name what it supersedes.** `belief-added.supersedes` is an
+  optional back-pointer to the belief it replaces; the fold marks the **current**
+  head — the belief no live belief supersedes — so "what is my current claim
+  here, and what did it replace?" is answerable from the fold alone. Retirement
+  (`withdraw`) and succession stay separate acts, and identity stays content:
+  nothing is versioned under a name.
 
 ## Invariants
 
