@@ -1,10 +1,14 @@
 """Tests for the bonsai command-line interface."""
 
 import json
+from pathlib import Path
 
 import pytest
 
+from bonsai.cas import CAS
 from bonsai.cli import main
+from bonsai.identity import claim_id, sha256_hex
+from bonsai.log import Accept, Log
 
 
 def _events_from_log(out: str) -> list[tuple[int, str, str]]:
@@ -458,3 +462,388 @@ def test_cli_sync_kind(tmp_path, capsys):
 
     assert main(["--root", root, "fold"]) == 0
     assert "[note]" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------- navigation
+
+def _seed_navigation_store(tmp_path, capsys):
+    """A small store: a topic DAG, filed items, links, and a citable value fact."""
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    work = tmp_path / "work"
+    work.mkdir()
+    paper = work / "paper.txt"
+    paper.write_bytes(b"Retrieval quality degrades when contexts mix unrelated tasks.")
+    artifact = sha256_hex(paper.read_bytes())
+    supportive = sha256_hex(b"Mixing tasks hurts retrieval.")
+    contrary = sha256_hex(b"Context mixing has no effect.")
+
+    assert main([
+        "--root", root, "--author", "human", "arrive", str(paper),
+        "--uri", "papers/clm.txt", "--kind", "source",
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "believe",
+        "Mixing tasks hurts retrieval.",
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "believe",
+        "Context mixing has no effect.",
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "link", supportive, artifact,
+        "--offset", "0", "--length", "26",
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "link", contrary, artifact,
+        "--offset", "0", "--length", "26", "--relation", "contradicts",
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "topic", "retrieval",
+        "--name", "Retrieval",
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "topic", "memory", "--name", "Memory",
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "fact", "Retrieval", "name", "retrieval",
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "fact", "paper.count", "value", "42",
+        "--cite", f"{artifact}:0:9",
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "file", "retrieval", artifact,
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "file", "retrieval", supportive,
+    ]) == 0
+
+    # Edges have no CLI verb yet (a write-side gap); append one directly.
+    cas = CAS.local(Path(root) / "cas")
+    log = Log(Path(root) / "log.db", cas)
+    created = log.append(
+        {
+            "type": "edge",
+            "payload": {
+                "from": "retrieval", "to": "memory", "relation": "subtopic"
+            },
+        },
+        "human",
+    )
+    assert isinstance(created, Accept)
+    log.close()
+    capsys.readouterr()
+    return root, artifact, supportive, contrary
+
+
+def test_cli_topics_lists_names_counts_and_parents(tmp_path, capsys):
+    root, *_ = _seed_navigation_store(tmp_path, capsys)
+
+    assert main(["--root", root, "topics"]) == 0
+    out = capsys.readouterr().out
+    assert "topics (2)" in out
+    assert 'retrieval "Retrieval"' in out
+    assert 'memory "Memory"' in out
+    assert "subtopics" in out
+    assert "parents: retrieval" in out
+    assert "misc: 2 unfiled items" in out
+
+    assert main(["--root", root, "topics", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    rows = {row["id"]: row for row in payload["topics"]}
+    assert set(rows) == {"retrieval", "memory"}
+    assert rows["retrieval"]["subtopics"] == ["memory"]
+    assert rows["memory"]["parents"] == ["retrieval"]
+    assert rows["retrieval"]["items"] == 2
+    assert len(payload["misc"]) == 2
+
+
+def test_cli_view_topic_by_name_id_and_case(tmp_path, capsys):
+    root, artifact, supportive, _ = _seed_navigation_store(tmp_path, capsys)
+
+    assert main(["--root", root, "view", "Retrieval"]) == 0
+    out = capsys.readouterr().out
+    assert 'topic retrieval  "Retrieval"' in out
+    assert "subtopics: memory" in out
+    assert "artifacts (1)" in out
+    assert "[source]" in out and "papers/clm.txt" in out
+    assert "beliefs (1)" in out and "substantiated" in out
+
+    assert main(["--root", root, "view", "RETRIEVAL"]) == 0  # case-insensitive
+    assert "topic retrieval" in capsys.readouterr().out
+
+    assert main(["--root", root, "view", "memory"]) == 0
+    out = capsys.readouterr().out
+    assert "parents: retrieval" in out
+    assert "(no filed items)" in out
+
+    assert main(["--root", root, "view", "retrieval", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["id"] == "retrieval"
+    assert payload["subtopics"] == ["memory"]
+    assert payload["artifacts"][0]["digest"] == artifact
+    assert payload["beliefs"][0]["digest"] == supportive
+
+
+def test_cli_view_belief_shows_prose_links_and_span(tmp_path, capsys):
+    root, artifact, supportive, contrary = _seed_navigation_store(tmp_path, capsys)
+
+    assert main(["--root", root, "view", supportive[:12]]) == 0
+    out = capsys.readouterr().out
+    assert "standing: substantiated" in out
+    assert "current: yes" in out
+    assert "Mixing tasks hurts retrieval." in out
+    assert "filed in: retrieval" in out
+    assert f"-> {artifact[:12]}" in out
+    assert "[source]" in out
+    assert "Retrieval quality degrades" in out
+
+    assert main(["--root", root, "view", contrary[:12]]) == 0
+    out = capsys.readouterr().out
+    assert "standing: unsubstantiated" in out
+    assert "contradicts" in out
+
+    assert main(["--root", root, "view", supportive[:12], "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["prose"] == "Mixing tasks hurts retrieval."
+    assert payload["standing"] == "substantiated"
+    assert payload["links"][0]["target"]["hash"] == artifact
+    assert payload["links"][0]["excerpt"].startswith("Retrieval quality")
+
+    # a claim-vs-claim contradiction lands as an incoming link on the target
+    assert main([
+        "--root", root, "--author", "human", "link", supportive, contrary,
+        "--offset", "0", "--length", "9", "--relation", "contradicts",
+    ]) == 0
+    capsys.readouterr()
+    assert main(["--root", root, "view", contrary[:12]]) == 0
+    out = capsys.readouterr().out
+    assert "links in (1)" in out and supportive[:12] in out
+
+    assert main(["--root", root, "view", contrary[:12], "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["links_in"][0]["claim"] == supportive
+
+
+def test_cli_view_artifact_by_prefix_uri_and_full_digest(tmp_path, capsys):
+    root, artifact, supportive, contrary = _seed_navigation_store(tmp_path, capsys)
+
+    assert main(["--root", root, "view", artifact[:8]]) == 0
+    out = capsys.readouterr().out
+    assert "kind: source" in out
+    assert "uri: papers/clm.txt" in out
+    assert "links in (2)" in out
+    assert "supports" in out and "contradicts" in out
+    assert "filed in: retrieval" in out
+
+    assert main(["--root", root, "view", "clm.txt"]) == 0  # a uri suffix
+    assert "artifact " + artifact[:12] in capsys.readouterr().out
+
+    assert main(["--root", root, "view", artifact[:8], "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["source_uri"] == "papers/clm.txt"
+    assert payload["kind"] == "source"
+    assert len(payload["links_in"]) == 2
+    assert {record["claim"] for record in payload["links_in"]} == {
+        supportive,
+        contrary,
+    }
+    assert payload["versions"][0]["live"] is True
+
+
+def test_cli_view_artifact_lists_versions(tmp_path, capsys):
+    root, *_ = _seed_navigation_store(tmp_path, capsys)
+    paper = tmp_path / "work" / "paper.txt"
+    paper.write_bytes(b"Revised: retrieval quality degrades when contexts mix tasks.")
+    assert main([
+        "--root", root, "--author", "human", "arrive", str(paper),
+        "--uri", "papers/clm.txt", "--kind", "source",
+    ]) == 0
+    latest = sha256_hex(paper.read_bytes())
+    capsys.readouterr()
+
+    assert main(["--root", root, "view", "papers/clm.txt"]) == 0
+    out = capsys.readouterr().out
+    assert f"artifact {latest[:12]}" in out
+    assert "versions (2)" in out
+
+
+def test_cli_view_fact_value_cites_and_history(tmp_path, capsys):
+    root, artifact, *_ = _seed_navigation_store(tmp_path, capsys)
+
+    assert main(["--root", root, "view", "paper.count", "--type", "fact"]) == 0
+    out = capsys.readouterr().out
+    assert "fact value  paper.count" in out
+    assert "value: 42" in out
+    assert "cites (1)" in out
+    assert '"Retrieval"' in out
+
+    # a second kind under the same claim key: a bare ref is ambiguous
+    assert main([
+        "--root", root, "--author", "human", "fact", "paper.count", "decision",
+        "keep both",
+    ]) == 0
+    capsys.readouterr()
+    code = main(["--root", root, "view", "paper.count"])
+    err = capsys.readouterr().err
+    assert code == 2
+    assert "ambiguous" in err and "--fact-kind" in err
+
+    assert main([
+        "--root", root, "view", "paper.count", "--fact-kind", "decision",
+    ]) == 0
+    assert "value: 'keep both'" in capsys.readouterr().out
+
+    # a later value replaces the current one; the log keeps both
+    assert main([
+        "--root", root, "--author", "human", "fact", "paper.count", "value", "43",
+        "--cite", f"{artifact}:0:9",
+    ]) == 0
+    capsys.readouterr()
+
+    # withdrawing the superseded event keeps its row, marked honestly
+    cas = CAS.local(Path(root) / "cas")
+    log = Log(Path(root) / "log.db", cas)
+    old_event = next(
+        event.hash
+        for event in log.events()
+        if str(event.type) == "fact-added" and event.payload.get("value") == 42
+    )
+    log.close()
+    assert main([
+        "--root", root, "--author", "human", "withdraw", old_event,
+        "--reason", "replaced",
+    ]) == 0
+    capsys.readouterr()
+
+    assert main([
+        "--root", root, "view", "paper.count", "--fact-kind", "value",
+    ]) == 0
+    out = capsys.readouterr().out
+    assert "value: 43" in out
+    assert "history (2)" in out
+    assert "42" in out and "(withdrawn)" in out
+    assert "43" in out
+
+
+def test_cli_links_outgoing_incoming_and_fact_subject(tmp_path, capsys):
+    root, artifact, supportive, contrary = _seed_navigation_store(tmp_path, capsys)
+
+    assert main(["--root", root, "links", supportive[:12]]) == 0
+    out = capsys.readouterr().out
+    assert "outgoing (1)" in out and "supports" in out
+    assert "incoming (0)" in out
+
+    assert main(["--root", root, "links", artifact[:8]]) == 0
+    out = capsys.readouterr().out
+    assert "outgoing (0)" in out
+    assert "incoming (2)" in out
+    assert supportive[:12] in out and contrary[:12] in out
+
+    # a value fact is a valid link subject; its claim id is the anchor
+    claim = claim_id("paper.count")
+    assert main([
+        "--root", root, "--author", "human", "link", claim, artifact,
+        "--offset", "0", "--length", "9",
+    ]) == 0
+    capsys.readouterr()
+    assert main(["--root", root, "links", claim[:10]]) == 0
+    out = capsys.readouterr().out
+    assert "outgoing (1)" in out and "supports" in out
+
+    assert main(["--root", root, "view", "paper.count", "--type", "fact"]) == 0
+    out = capsys.readouterr().out
+    assert "links out (1)" in out and "[source]" in out
+
+    code = main(["--root", root, "links", "retrieval"])
+    assert code == 2
+    assert "use `view`" in capsys.readouterr().err
+
+
+def test_cli_names_list_and_resolve(tmp_path, capsys):
+    root, *_ = _seed_navigation_store(tmp_path, capsys)
+
+    assert main(["--root", root, "names"]) == 0
+    out = capsys.readouterr().out
+    assert "names (1)" in out
+    assert "'Retrieval' -> retrieval" in out
+
+    assert main(["--root", root, "names", "Retrieval"]) == 0
+    assert capsys.readouterr().out.strip() == "retrieval"
+
+    assert main(["--root", root, "names", "memory"]) == 0  # display-name fallback
+    assert capsys.readouterr().out.strip() == "memory"
+
+    assert main(["--root", root, "names", "Retrieval", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload == {"name": "Retrieval", "id": "retrieval"}
+
+    assert main(["--root", root, "names", "nope"]) == 2
+
+
+def test_cli_show_span_and_uri(tmp_path, capsys):
+    root, artifact, *_ = _seed_navigation_store(tmp_path, capsys)
+
+    assert main(["--root", root, "show", f"{artifact[:8]}:0:9"]) == 0
+    assert capsys.readouterr().out == "Retrieval"
+
+    assert main(["--root", root, "show", f"{artifact}:0:26"]) == 0
+    assert capsys.readouterr().out == "Retrieval quality degrades"
+
+    assert main(["--root", root, "show", "--uri", "clm.txt"]) == 0
+    assert capsys.readouterr().out.startswith("Retrieval quality degrades")
+
+    assert main(["--root", root, "show", artifact[:8]]) == 0
+    assert capsys.readouterr().out.startswith("Retrieval quality degrades")
+
+    slice_file = tmp_path / "slice.txt"
+    assert main([
+        "--root", root, "show", f"{artifact[:8]}:0:9", "--out", str(slice_file),
+    ]) == 0
+    assert slice_file.read_text() == "Retrieval"
+
+    assert main(["--root", root, "show"]) == 2
+    assert main(["--root", root, "show", artifact[:8], "--uri", "clm.txt"]) == 2
+    assert main(["--root", root, "show", f"{artifact[:8]}:0:9999"]) == 2
+
+
+def test_cli_view_reports_ambiguous_reference(tmp_path, capsys):
+    root, artifact, *_ = _seed_navigation_store(tmp_path, capsys)
+    # key a value fact by the artifact digest: one 64-hex string is now both
+    assert main([
+        "--root", root, "--author", "human", "fact", artifact, "value", "1",
+        "--cite", f"{artifact}:0:1",
+    ]) == 0
+    capsys.readouterr()
+
+    code = main(["--root", root, "view", artifact])
+    err = capsys.readouterr().err
+    assert code == 2
+    assert "ambiguous" in err and "artifact" in err and "fact" in err
+
+    assert main(["--root", root, "view", artifact, "--type", "artifact"]) == 0
+    assert "artifact " + artifact[:12] in capsys.readouterr().out
+
+
+def test_cli_view_surfaces_sensitivity(tmp_path, capsys):
+    root, artifact, supportive, _ = _seed_navigation_store(tmp_path, capsys)
+    assert main([
+        "--root", root, "--author", "human", "mark", artifact, "--level", "high",
+    ]) == 0
+    capsys.readouterr()
+
+    assert main(["--root", root, "view", artifact[:8]]) == 0
+    assert "sensitivity: marked (high)" in capsys.readouterr().out
+
+    # inherited along the supports link, without a level of its own
+    assert main(["--root", root, "view", supportive[:12]]) == 0
+    assert "sensitivity: marked" in capsys.readouterr().out
+
+
+def test_cli_view_unknown_reference_and_short_prefix(tmp_path, capsys):
+    root, *_ = _seed_navigation_store(tmp_path, capsys)
+
+    assert main(["--root", root, "view", "no-such-thing"]) == 2
+    assert "no record matches" in capsys.readouterr().err
+    assert main(["--root", root, "view", "ab"]) == 2
