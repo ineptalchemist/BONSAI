@@ -31,6 +31,7 @@ import math
 import mimetypes
 import os
 import shutil
+import sqlite3
 import sys
 import traceback
 from pathlib import Path
@@ -119,13 +120,18 @@ def _parser() -> argparse.ArgumentParser:
     climb_parser.set_defaults(handler=_cmd_climb)
 
     chop_parser = sub.add_parser(
-        "chop", help="unregister a Trunk (and with --delete, remove its store)"
+        "chop", help="unregister a Trunk (and with --delete --force, remove its store)"
     )
     chop_parser.add_argument("name")
     chop_parser.add_argument(
         "--delete",
         action="store_true",
-        help="also delete the store directory (destructive)",
+        help="also delete the store directory (destructive; requires --force)",
+    )
+    chop_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="confirm a --delete without an interactive prompt",
     )
     chop_parser.set_defaults(handler=_cmd_chop)
 
@@ -652,13 +658,31 @@ def _cmd_climb(args) -> int:
     return EXIT_OK
 
 
+def _event_count(root: Path) -> int:
+    """The store's high-water seq, read read-only (no Log open, no side effects)."""
+    db = (root / "log.db").resolve()
+    try:
+        conn = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return 0
+    try:
+        row = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()
+        return int(row[0]) if row else 0
+    except sqlite3.Error:
+        return 0
+    finally:
+        conn.close()
+
+
 def _cmd_chop(args) -> int:
-    """Unregister a Trunk; ``--delete`` also removes its store directory."""
+    """Unregister a Trunk; ``--delete`` removes its store and needs ``--force``."""
     _reject_trunk_flag(args)
     registry = _registry()
     path = registry.get(args.name)
     if path is None:
         raise CliError(f"no Trunk named {args.name!r}")
+    if args.force and not args.delete:
+        raise CliError("--force requires --delete")
     if args.delete:
         if path.is_symlink():
             raise CliError(f"refusing to delete {path}: it is a symlink")
@@ -669,6 +693,13 @@ def _cmd_chop(args) -> int:
             raise CliError(
                 f"{path} does not look like a bonsai store (no log.db); not deleting"
             )
+        events = _event_count(path)
+        print(
+            f"chopping {args.name!r} — will permanently delete {path} ({events} events)",
+            flush=True,
+        )
+        if not args.force:
+            raise CliError(f"pass --force to confirm deleting {path}")
     was_current = registry.current == args.name
     registry.remove(args.name)
     if registry.current is None and registry.trunks:
