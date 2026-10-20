@@ -13,8 +13,9 @@ all covered by tests. A small CLI (`bonsai`, or `python -m bonsai`) drives it
 from the shell, including a read-only `topics`/`view`/`links`/`names`
 navigation layer and the `subtopic`/`see-also` verbs that author the topic DAG —
 browsing and shaping a store need no second reader or program. The agent-write
-gate now has its approval queue (`queue`/`approve`), and basic deterministic
-search (`search`) makes the store usable on its own. Deferred
+gate now has its approval queue (`queue`/`approve`), basic deterministic search
+(`search`) makes the store usable on its own, and several independent stores —
+**Trunks** — can be named and switched (`plant`/`climb`/`chop`). Deferred
 deliberately: packing/compression, tenant namespacing, author attestation,
 reconcile, and the taproot integration.
 
@@ -91,12 +92,18 @@ reconcile, and the taproot integration.
 | `src/bonsai/search.py` | deterministic, model-free text search over the fold |
 | `src/bonsai/contract.py` | the read/write facade (a consumer's only import) |
 | `src/bonsai/checkpoint.py` | verifiable fold snapshots (a cache outside the log) |
+| `src/bonsai/trunk.py` | named, fully independent stores (the registry + switching) |
 | `src/bonsai/cli.py`, `__main__.py` | the command-line interface |
 
 ## CLI
 
 ```sh
 uv run bonsai --help                          # or: python -m bonsai
+uv run bonsai plant work                      # create an independent store, switch to it
+uv run bonsai plant personal                  # a second Trunk, fully separate
+uv run bonsai climb                           # list Trunks; the current is marked
+uv run bonsai climb work                      # switch to a Trunk
+uv run bonsai --trunk work search ...         # target one Trunk without switching
 uv run bonsai --author human arrive paper.pdf --uri work/paper.pdf
 uv run bonsai --author human believe "mixing tasks hurts retrieval"
 uv run bonsai --author human link <belief-digest> <artifact-digest> --offset 0 --length 120
@@ -194,6 +201,17 @@ recent first), and nothing on the read path calls a model. Relevance, ranking,
 and composition belong to taproot (or any reader built on the contract).
 `--in TYPE` narrows the scope, `--limit` caps it, `--case-sensitive` turns off
 the default case-insensitive matching, and `--json` gives full ids.
+
+`plant <name>` creates and registers a **Trunk** — a fully independent store
+with its own CAS and log, the way an Obsidian vault is a separate container of
+notes. `climb` lists Trunks or switches the current one; `chop` unregisters one
+(`--delete` also removes the store, guarded against home, `/`, and
+non-stores). `--trunk <name>` targets a Trunk for one command, and
+`BONSAI_TRUNK` does it ambiently; `--root` still points at a store directly.
+Trunks share nothing: a search in one never sees another, and deleting one
+cannot touch another. Resolution refuses a missing Trunk rather than silently
+creating it. This is deliberately *not* multi-tenancy, and cross-Trunk search is
+out of scope — that is a reader's job.
 
 `sync` walks a directory and records every changed file byte-for-byte as
 artifacts (dotfiles skipped; default glob `*.md`; dedupe comes from the log, so

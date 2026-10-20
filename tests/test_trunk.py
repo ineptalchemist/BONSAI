@@ -1,0 +1,177 @@
+"""Tests for trunk management: named, fully independent stores."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from bonsai.cli import main
+from bonsai.trunk import TrunkRegistry, valid_name
+
+
+@pytest.fixture()
+def xdg(tmp_path, monkeypatch):
+    """A throwaway config + data home, and no ambient BONSAI_* variables."""
+    config = tmp_path / "config"
+    data = tmp_path / "data"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
+    monkeypatch.setenv("XDG_DATA_HOME", str(data))
+    monkeypatch.delenv("BONSAI_ROOT", raising=False)
+    monkeypatch.delenv("BONSAI_TRUNK", raising=False)
+    return config, data
+
+
+def _registry() -> TrunkRegistry:
+    return TrunkRegistry.load()
+
+
+def test_valid_name():
+    assert valid_name("work")
+    assert valid_name("work-2.1")
+    assert not valid_name("")
+    assert not valid_name("../escape")
+    assert not valid_name("has space")
+
+
+def test_registry_roundtrip(tmp_path):
+    reg = TrunkRegistry(tmp_path / "trunks.json")
+    reg.add("work", Path("/tmp/work"))
+    reg.current = "work"
+    reg.save()
+
+    loaded = TrunkRegistry.load(tmp_path / "trunks.json")
+    assert loaded.current == "work"
+    assert loaded.get("work") == Path("/tmp/work")
+    assert loaded.remove("work") == Path("/tmp/work")
+    assert loaded.current is None
+
+
+def test_plant_creates_and_climbs(xdg, capsys):
+    assert main(["plant", "work"]) == 0
+    out = capsys.readouterr().out
+    assert "planted 'work'" in out
+    assert "climbed into 'work'" in out
+
+    _config, data = xdg
+    registry = _registry()
+    path = registry.get("work")
+    assert path == data / "bonsai" / "work"
+    assert path.is_dir()
+    assert (path / "log.db").exists()
+    assert registry.current == "work"
+
+
+def test_plant_duplicate_is_usage_error(xdg, capsys):
+    assert main(["plant", "work"]) == 0
+    assert main(["plant", "work"]) == 2
+    assert "already registered" in capsys.readouterr().err
+
+
+def test_plant_custom_path(xdg, tmp_path):
+    target = tmp_path / "elsewhere"
+    assert main(["plant", "work", "--path", str(target)]) == 0
+    assert (target / "log.db").exists()
+    assert _registry().get("work") == target
+
+
+def test_climb_switches_current(xdg):
+    assert main(["plant", "work"]) == 0
+    assert main(["plant", "personal"]) == 0
+    assert _registry().current == "personal"
+    assert main(["climb", "work"]) == 0
+    assert _registry().current == "work"
+
+
+def test_climb_lists_with_current_marked(xdg, capsys):
+    assert main(["plant", "work"]) == 0
+    assert main(["plant", "personal"]) == 0
+    capsys.readouterr()
+    assert main(["climb"]) == 0
+    out = capsys.readouterr().out
+    assert "personal" in out and "work" in out
+    assert "* personal" in out
+
+
+def test_climb_json(xdg, capsys):
+    assert main(["plant", "work"]) == 0
+    capsys.readouterr()
+    assert main(["climb", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["current"] == "work"
+    assert payload["trunks"] == [
+        {"name": "work", "path": payload["trunks"][0]["path"], "current": True, "exists": True}
+    ]
+
+
+def test_climb_unknown_is_usage_error(xdg, capsys):
+    assert main(["climb", "nope"]) == 2
+    assert "no Trunk named" in capsys.readouterr().err
+
+
+def test_store_isolation(xdg, capsys):
+    assert main(["plant", "work"]) == 0
+    assert main(["plant", "personal"]) == 0
+    capsys.readouterr()
+
+    # current is personal
+    assert main(["--author", "human", "believe", "personal claim"]) == 0
+    assert main(["--trunk", "work", "--author", "human", "believe", "work claim"]) == 0
+    capsys.readouterr()
+
+    assert main(["--trunk", "work", "search", "claim", "--json"]) == 0
+    work = json.loads(capsys.readouterr().out)["results"]
+    assert [row["snippet"] for row in work] == ["work claim"]
+
+    assert main(["search", "claim", "--json"]) == 0
+    personal = json.loads(capsys.readouterr().out)["results"]
+    assert [row["snippet"] for row in personal] == ["personal claim"]
+
+
+def test_chop_unregisters_without_deleting(xdg):
+    assert main(["plant", "work"]) == 0
+    path = _registry().get("work")
+    assert main(["chop", "work"]) == 0
+    assert _registry().get("work") is None
+    assert path.exists()
+
+
+def test_chop_delete_removes_store(xdg):
+    assert main(["plant", "work"]) == 0
+    path = _registry().get("work")
+    assert main(["chop", "work", "--delete"]) == 0
+    assert not path.exists()
+
+
+def test_chop_current_hands_off(xdg, capsys):
+    assert main(["plant", "work"]) == 0
+    assert main(["plant", "personal"]) == 0
+    assert main(["chop", "personal"]) == 0
+    assert _registry().current == "work"
+    assert "now in 'work'" in capsys.readouterr().out
+
+
+def test_trunk_flag_and_env(xdg, capsys, monkeypatch):
+    assert main(["plant", "work"]) == 0
+    assert main(["plant", "personal"]) == 0
+    capsys.readouterr()
+
+    assert main(["--trunk", "work", "--author", "human", "believe", "via flag"]) == 0
+    monkeypatch.setenv("BONSAI_TRUNK", "work")
+    assert main(["--author", "human", "believe", "via env"]) == 0
+    capsys.readouterr()
+
+    assert main(["--trunk", "work", "search", "via", "--json"]) == 0
+    assert len(json.loads(capsys.readouterr().out)["results"]) == 2
+    assert main(["--trunk", "personal", "search", "via", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["results"] == []
+
+
+def test_root_and_trunk_together_refused(xdg, tmp_path, capsys):
+    assert main(["plant", "work"]) == 0
+    assert main(["--root", str(tmp_path / "other"), "--trunk", "work", "init"]) == 2
+    assert "not both" in capsys.readouterr().err
+
+
+def test_unknown_trunk_refused(xdg, capsys):
+    assert main(["--trunk", "nope", "fold"]) == 2
+    assert "no Trunk named" in capsys.readouterr().err
