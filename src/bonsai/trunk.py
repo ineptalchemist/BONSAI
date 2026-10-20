@@ -84,21 +84,29 @@ class TrunkRegistry:
         return cls(path, current if isinstance(current, str) else None, trunks)
 
     def save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "current": self.current,
-            "trunks": {name: str(path) for name, path in sorted(self.trunks.items())},
-        }
-        data = json.dumps(payload, indent=2, sort_keys=True) + "\n"
-        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".trunks-")
+        data = json.dumps(
+            {
+                "current": self.current,
+                "trunks": {name: str(path) for name, path in sorted(self.trunks.items())},
+            },
+            indent=2,
+            sort_keys=True,
+        ) + "\n"
         try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise TrunkError(f"cannot create {self.path.parent}: {error}") from None
+        tmp = None
+        try:
+            fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".trunks-")
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(data)
             os.replace(tmp, self.path)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
-            raise
+        except OSError as error:
+            if tmp is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp)
+            raise TrunkError(f"cannot write the trunk registry {self.path}: {error}") from None
 
     def get(self, name: str) -> Path | None:
         return self.trunks.get(name)

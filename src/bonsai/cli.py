@@ -584,11 +584,14 @@ def _cmd_plant(args) -> int:
             f"at {registry.get(args.name)}"
         )
     path = (
-        Path(args.path).expanduser()
+        Path(args.path).expanduser().resolve()
         if args.path is not None
-        else default_store_path(args.name)
+        else default_store_path(args.name).resolve()
     )
-    _, log = _open(path)  # creates the directory, CAS, and log
+    try:
+        _, log = _open(path)  # creates the directory, CAS, and log
+    except OSError as error:
+        raise CliError(f"cannot create a store at {path}: {error}") from None
     registry.add(args.name, path)
     registry.current = args.name  # planting puts you in the new Trunk
     registry.save()
@@ -649,6 +652,7 @@ def _cmd_chop(args) -> int:
             raise CliError(
                 f"{path} does not look like a bonsai store (no log.db); not deleting"
             )
+    was_current = registry.current == args.name
     registry.remove(args.name)
     if registry.current is None and registry.trunks:
         # Chopping the current Trunk hands off to a surviving one rather than
@@ -663,7 +667,7 @@ def _cmd_chop(args) -> int:
         print(f"chopped {args.name!r} and deleted {path}")
     else:
         print(f"chopped {args.name!r} (store left at {path})")
-    if registry.current is not None:
+    if was_current and registry.current is not None:
         print(f"now in {registry.current!r}")
     return EXIT_OK
 
