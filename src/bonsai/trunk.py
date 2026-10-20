@@ -74,12 +74,22 @@ class TrunkRegistry:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:
             raise TrunkError(f"cannot read the trunk registry {path}: {error}") from None
-        raw = data.get("trunks") or {}
-        trunks = {
-            name: Path(value).expanduser()
-            for name, value in raw.items()
-            if isinstance(name, str) and isinstance(value, str) and value
-        }
+        if not isinstance(data, dict):
+            raise TrunkError(f"the trunk registry {path} is not a JSON object")
+        raw = data.get("trunks", {})
+        if raw is None:
+            raw = {}
+        if not isinstance(raw, dict):
+            raise TrunkError(
+                f"the trunk registry {path} has a malformed 'trunks' (expected an object)"
+            )
+        trunks: dict[str, Path] = {}
+        for name, value in raw.items():
+            if not isinstance(name, str) or not isinstance(value, str) or not value:
+                raise TrunkError(
+                    f"the trunk registry {path} has a malformed entry {name!r}: {value!r}"
+                )
+            trunks[name] = Path(value).expanduser()
         current = data.get("current")
         return cls(path, current if isinstance(current, str) else None, trunks)
 

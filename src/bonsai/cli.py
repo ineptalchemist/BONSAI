@@ -521,6 +521,16 @@ def _store_root(args) -> Path:
     return Path(_DEFAULT_ROOT).expanduser()
 
 
+def _reject_trunk_flag(args) -> None:
+    """`--trunk` targets a store for a data command; the Trunk commands take the
+    name positionally, so a `--trunk` there is a mistake, not a preference."""
+    if args.trunk is not None:
+        raise CliError(
+            "--trunk selects a store for a data command; "
+            "plant/climb/chop take the Trunk name positionally"
+        )
+
+
 def _open(root: Path) -> tuple[Contract, Log]:
     cas = CAS.local(root / "cas")
     log = Log(root / "log.db", cas)
@@ -573,6 +583,7 @@ def _cmd_put(args) -> int:
 
 def _cmd_plant(args) -> int:
     """Create a store and register it as a Trunk."""
+    _reject_trunk_flag(args)
     if not valid_name(args.name):
         raise CliError(
             f"invalid Trunk name {args.name!r} (letters, digits, '.', '_', '-')"
@@ -603,6 +614,7 @@ def _cmd_plant(args) -> int:
 
 def _cmd_climb(args) -> int:
     """List Trunks, or switch the current one."""
+    _reject_trunk_flag(args)
     registry = _registry()
     if args.name is not None:
         path = registry.get(args.name)
@@ -635,16 +647,21 @@ def _cmd_climb(args) -> int:
         mark = "*" if row["current"] else " "
         missing = "" if row["exists"] else "  (missing)"
         print(f" {mark} {row['name']:<16} {row['path']}{missing}")
+    if any(not row["exists"] for row in rows):
+        print("hint: a (missing) Trunk's store is gone — `chop <name>` to unregister it")
     return EXIT_OK
 
 
 def _cmd_chop(args) -> int:
     """Unregister a Trunk; ``--delete`` also removes its store directory."""
+    _reject_trunk_flag(args)
     registry = _registry()
     path = registry.get(args.name)
     if path is None:
         raise CliError(f"no Trunk named {args.name!r}")
     if args.delete:
+        if path.is_symlink():
+            raise CliError(f"refusing to delete {path}: it is a symlink")
         resolved = path.resolve()
         if resolved in (Path.home().resolve(), Path("/")):
             raise CliError(f"refusing to delete {resolved}")
@@ -667,8 +684,11 @@ def _cmd_chop(args) -> int:
         print(f"chopped {args.name!r} and deleted {path}")
     else:
         print(f"chopped {args.name!r} (store left at {path})")
-    if was_current and registry.current is not None:
-        print(f"now in {registry.current!r}")
+    if was_current:
+        if registry.current is not None:
+            print(f"now in {registry.current!r}")
+        else:
+            print("no Trunks left; bare commands now use the default store (~/.bonsai)")
     return EXIT_OK
 
 

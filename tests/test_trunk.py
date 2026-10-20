@@ -1,6 +1,7 @@
 """Tests for trunk management: named, fully independent stores."""
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -212,3 +213,57 @@ def test_root_and_trunk_together_refused(xdg, tmp_path, capsys):
 def test_unknown_trunk_refused(xdg, capsys):
     assert main(["--trunk", "nope", "fold"]) == 2
     assert "no Trunk named" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", [["plant", "foo"], ["climb"], ["chop", "x"]])
+def test_trunk_flag_rejected_on_management_commands(xdg, capsys, command):
+    assert main(["--trunk", "work", *command]) == 2
+    assert "--trunk" in capsys.readouterr().err
+
+
+def test_climb_missing_shows_hint(xdg, capsys):
+    assert main(["plant", "work"]) == 0
+    shutil.rmtree(_registry().get("work"))
+    assert main(["climb"]) == 0
+    out = capsys.readouterr().out
+    assert "(missing)" in out
+    assert "chop" in out
+
+
+def test_chop_delete_symlink_refused(xdg, tmp_path, capsys):
+    assert main(["plant", "work"]) == 0
+    store = _registry().get("work")
+    link = tmp_path / "link-store"
+    link.symlink_to(store)
+    registry = _registry()
+    registry.add("link", link)
+    registry.save()
+
+    assert main(["chop", "link", "--delete"]) == 2
+    assert "symlink" in capsys.readouterr().err
+    assert store.exists()  # the real store survives
+
+
+def test_load_rejects_malformed_registry(tmp_path):
+    path = tmp_path / "trunks.json"
+
+    path.write_text(json.dumps({"trunks": {"work": 123}}), encoding="utf-8")
+    with pytest.raises(TrunkError):
+        TrunkRegistry.load(path)
+
+    path.write_text(json.dumps({"trunks": "oops"}), encoding="utf-8")
+    with pytest.raises(TrunkError):
+        TrunkRegistry.load(path)
+
+    path.write_text(json.dumps([1, 2, 3]), encoding="utf-8")
+    with pytest.raises(TrunkError):
+        TrunkRegistry.load(path)
+
+
+def test_chop_last_trunk_warns_fallback(xdg, capsys):
+    assert main(["plant", "work"]) == 0
+    capsys.readouterr()
+    assert main(["chop", "work"]) == 0
+    out = capsys.readouterr().out
+    assert "default store" in out
+    assert _registry().current is None
