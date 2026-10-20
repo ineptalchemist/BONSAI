@@ -204,9 +204,11 @@ the default case-insensitive matching, and `--json` gives full ids.
 
 `plant <name>` creates and registers a **Trunk** — a fully independent store
 with its own CAS and log, the way an Obsidian vault is a separate container of
-notes. `climb` lists Trunks or switches the current one; `chop` unregisters one
-(`--delete` also removes the store, guarded against home, `/`, and
-non-stores). `--trunk <name>` targets a Trunk for one command, and
+notes. `climb` lists Trunks or switches the current one; `chop` unregisters one.
+`chop --delete --force` permanently removes the store: it first prints the
+resolved path and the store's event count, and a bare `chop --delete` is refused
+without `--force`. It is guarded against home, `/`, symlinks, and non-stores.
+`--trunk <name>` targets a Trunk for one command, and
 `BONSAI_TRUNK` does it ambiently; `--root` still points at a store directly.
 `--trunk` overrides both `BONSAI_ROOT` and the current Trunk, but `BONSAI_ROOT`
 (a store *path*) still outranks the registry's current Trunk — an explicit path
