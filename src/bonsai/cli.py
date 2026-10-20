@@ -30,6 +30,7 @@ import json
 import math
 import mimetypes
 import os
+import shutil
 import sys
 import traceback
 from pathlib import Path
@@ -42,6 +43,7 @@ from .fold import Fold, membership_key, parse_membership_key
 from .identity import Span, claim_id, sha256_hex
 from .log import Event, Log, Reject
 from .search import search
+from .trunk import TrunkError, TrunkRegistry, default_store_path, valid_name
 
 _DEFAULT_ROOT = "~/.bonsai"
 
@@ -70,8 +72,17 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--root",
-        default=os.environ.get("BONSAI_ROOT") or _DEFAULT_ROOT,
-        help="store directory holding cas/ and log.db (default: %(default)s)",
+        default=None,
+        help=(
+            "store directory holding cas/ and log.db "
+            "(default: the current Trunk, else ~/.bonsai)"
+        ),
+    )
+    parser.add_argument(
+        "--trunk",
+        default=None,
+        metavar="NAME",
+        help="use the registered Trunk NAME (see `climb`)",
     )
     parser.add_argument(
         "--author",
@@ -86,6 +97,37 @@ def _parser() -> argparse.ArgumentParser:
     put_parser = sub.add_parser("put", help="store a file's bytes in the CAS")
     put_parser.add_argument("file")
     put_parser.set_defaults(handler=_cmd_put)
+
+    plant_parser = sub.add_parser(
+        "plant", help="create and register a new Trunk (an independent store)"
+    )
+    plant_parser.add_argument("name")
+    plant_parser.add_argument(
+        "--path",
+        default=None,
+        help="store directory (default: ~/.local/share/bonsai/<name>)",
+    )
+    plant_parser.set_defaults(handler=_cmd_plant)
+
+    climb_parser = sub.add_parser(
+        "climb", help="list Trunks, or switch to one (the current Trunk)"
+    )
+    climb_parser.add_argument(
+        "name", nargs="?", default=None, help="the Trunk to climb into"
+    )
+    climb_parser.add_argument("--json", action="store_true", dest="as_json")
+    climb_parser.set_defaults(handler=_cmd_climb)
+
+    chop_parser = sub.add_parser(
+        "chop", help="unregister a Trunk (and with --delete, remove its store)"
+    )
+    chop_parser.add_argument("name")
+    chop_parser.add_argument(
+        "--delete",
+        action="store_true",
+        help="also delete the store directory (destructive)",
+    )
+    chop_parser.set_defaults(handler=_cmd_chop)
 
     arrive_parser = sub.add_parser("arrive", help="store a file and record it as an artifact")
     arrive_parser.add_argument("file")
@@ -415,6 +457,9 @@ def main(argv: list[str] | None = None) -> int:
     except CliError as error:
         print(f"error: {error}", file=sys.stderr)
         return EXIT_USAGE
+    except TrunkError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return EXIT_USAGE
     except Exception:  # noqa: BLE001 — a crash must not be readable as a refusal
         traceback.print_exc()
         print("internal error: unexpected failure (traceback above)", file=sys.stderr)
@@ -431,6 +476,49 @@ def _author(args) -> str:
     if args.author is None:
         raise CliError("a write requires an explicit --author (human, agent, or root)")
     return args.author
+
+
+def _registry() -> TrunkRegistry:
+    try:
+        return TrunkRegistry.load()
+    except TrunkError as error:
+        raise CliError(str(error)) from None
+
+
+def _trunk_path(name: str) -> Path:
+    registry = _registry()
+    path = registry.get(name)
+    if path is None:
+        raise CliError(f"no Trunk named {name!r}; run `climb` to list them")
+    if not path.is_dir():
+        raise CliError(f"Trunk {name!r} points at a missing directory: {path}")
+    return path
+
+
+def _store_root(args) -> Path:
+    """The store a command targets.
+
+    Precedence: ``--root`` > ``--trunk`` > ``BONSAI_ROOT`` > ``BONSAI_TRUNK`` >
+    the registry's current Trunk > ``~/.bonsai``. A Trunk name is resolved
+    through the registry, and a missing target is refused rather than created,
+    so a typo cannot silently start a fresh store.
+    """
+    if args.root is not None and args.trunk is not None:
+        raise CliError("give --root or --trunk, not both")
+    if args.root is not None:
+        return Path(args.root).expanduser()
+    if args.trunk is not None:
+        return _trunk_path(args.trunk)
+    env_root = os.environ.get("BONSAI_ROOT")
+    if env_root:
+        return Path(env_root).expanduser()
+    env_trunk = os.environ.get("BONSAI_TRUNK")
+    if env_trunk:
+        return _trunk_path(env_trunk)
+    current = _registry().current
+    if current is not None:
+        return _trunk_path(current)
+    return Path(_DEFAULT_ROOT).expanduser()
 
 
 def _open(root: Path) -> tuple[Contract, Log]:
@@ -470,7 +558,7 @@ def _write(contract: Contract, event: dict, author: str) -> int:
 
 
 def _cmd_init(args) -> int:
-    root = Path(args.root).expanduser()
+    root = _store_root(args)
     _, log = _open(root)
     head = log.head()
     print(f"store ready: {root} (events: {head.seq if head else 0})")
@@ -478,14 +566,111 @@ def _cmd_init(args) -> int:
 
 
 def _cmd_put(args) -> int:
-    contract, _ = _open(Path(args.root).expanduser())
+    contract, _ = _open(_store_root(args))
     print(contract.put(_read_bytes(args.file)))
+    return EXIT_OK
+
+
+def _cmd_plant(args) -> int:
+    """Create a store and register it as a Trunk."""
+    if not valid_name(args.name):
+        raise CliError(
+            f"invalid Trunk name {args.name!r} (letters, digits, '.', '_', '-')"
+        )
+    registry = _registry()
+    if registry.get(args.name) is not None:
+        raise CliError(
+            f"a Trunk named {args.name!r} is already registered "
+            f"at {registry.get(args.name)}"
+        )
+    path = (
+        Path(args.path).expanduser()
+        if args.path is not None
+        else default_store_path(args.name)
+    )
+    _, log = _open(path)  # creates the directory, CAS, and log
+    registry.add(args.name, path)
+    registry.current = args.name  # planting puts you in the new Trunk
+    registry.save()
+    head = log.head()
+    print(f"planted {args.name!r} at {path} ({head.seq if head else 0} events)")
+    print(f"climbed into {args.name!r}")
+    return EXIT_OK
+
+
+def _cmd_climb(args) -> int:
+    """List Trunks, or switch the current one."""
+    registry = _registry()
+    if args.name is not None:
+        path = registry.get(args.name)
+        if path is None:
+            raise CliError(f"no Trunk named {args.name!r}; run `climb` to list them")
+        if not path.is_dir():
+            raise CliError(f"Trunk {args.name!r} points at a missing directory: {path}")
+        registry.set_current(args.name)
+        registry.save()
+        print(f"climbed into {args.name!r} ({path})")
+        return EXIT_OK
+
+    rows = [
+        {
+            "name": name,
+            "path": str(path),
+            "current": name == registry.current,
+            "exists": path.is_dir(),
+        }
+        for name, path in sorted(registry.trunks.items())
+    ]
+    if args.as_json:
+        print(json.dumps({"current": registry.current, "trunks": rows}, indent=2, sort_keys=True))
+        return EXIT_OK
+    if not rows:
+        print("no Trunks yet; plant one")
+        return EXIT_OK
+    print(f"Trunks ({len(rows)})")
+    for row in rows:
+        mark = "*" if row["current"] else " "
+        missing = "" if row["exists"] else "  (missing)"
+        print(f" {mark} {row['name']:<16} {row['path']}{missing}")
+    return EXIT_OK
+
+
+def _cmd_chop(args) -> int:
+    """Unregister a Trunk; ``--delete`` also removes its store directory."""
+    registry = _registry()
+    path = registry.get(args.name)
+    if path is None:
+        raise CliError(f"no Trunk named {args.name!r}")
+    if args.delete:
+        resolved = path.resolve()
+        if resolved in (Path.home().resolve(), Path("/")):
+            raise CliError(f"refusing to delete {resolved}")
+        if not (path / "log.db").exists():
+            raise CliError(
+                f"{path} does not look like a bonsai store (no log.db); not deleting"
+            )
+    registry.remove(args.name)
+    if registry.current is None and registry.trunks:
+        # Chopping the current Trunk hands off to a surviving one rather than
+        # silently falling back to ~/.bonsai on the next command.
+        registry.current = min(registry.trunks)
+    registry.save()
+    if args.delete:
+        try:
+            shutil.rmtree(path)
+        except OSError as error:
+            raise CliError(f"could not delete {path}: {error}") from None
+        print(f"chopped {args.name!r} and deleted {path}")
+    else:
+        print(f"chopped {args.name!r} (store left at {path})")
+    if registry.current is not None:
+        print(f"now in {registry.current!r}")
     return EXIT_OK
 
 
 def _cmd_arrive(args) -> int:
     author = _author(args)
-    contract, _ = _open(Path(args.root).expanduser())
+    contract, _ = _open(_store_root(args))
     data = _read_bytes(args.file)
     payload: dict = {"sha256": contract.put(data), "size": len(data)}
     mime = args.mime or mimetypes.guess_type(args.file)[0]
@@ -499,7 +684,7 @@ def _cmd_arrive(args) -> int:
 
 def _cmd_believe(args) -> int:
     author = _author(args)
-    contract, _ = _open(Path(args.root).expanduser())
+    contract, _ = _open(_store_root(args))
     digest = contract.put(args.text.encode("utf-8"))
     payload: dict = {"sha256": digest}
     if args.supersedes is not None:
@@ -509,7 +694,7 @@ def _cmd_believe(args) -> int:
 
 def _cmd_link(args) -> int:
     author = _author(args)
-    contract, _ = _open(Path(args.root).expanduser())
+    contract, _ = _open(_store_root(args))
     length = args.length
     if length is None:
         length = _blob_size(contract, args.target) - args.offset
@@ -523,7 +708,7 @@ def _cmd_link(args) -> int:
 
 def _cmd_topic(args) -> int:
     author = _author(args)
-    contract, _ = _open(Path(args.root).expanduser())
+    contract, _ = _open(_store_root(args))
     payload: dict = {"id": args.id}
     if args.name is not None:
         payload["name"] = args.name
@@ -532,7 +717,7 @@ def _cmd_topic(args) -> int:
 
 def _cmd_fact(args) -> int:
     author = _author(args)
-    contract, _ = _open(Path(args.root).expanduser())
+    contract, _ = _open(_store_root(args))
     payload: dict = {
         "claim": args.claim,
         "kind": args.kind,
@@ -546,7 +731,7 @@ def _cmd_fact(args) -> int:
 
 def _cmd_file(args) -> int:
     author = _author(args)
-    contract, _ = _open(Path(args.root).expanduser())
+    contract, _ = _open(_store_root(args))
     folded = contract.fold()
     topic_id = _resolve_topic(folded, args.topic)
     payload = {
@@ -566,7 +751,7 @@ def _cmd_unfile(args) -> int:
     like any other withdrawal.
     """
     author = _author(args)
-    contract, log = _open(Path(args.root).expanduser())
+    contract, log = _open(_store_root(args))
     folded = contract.fold()
     topic_id = _resolve_topic(folded, args.topic)
     cid = claim_id(membership_key(topic_id, args.item))
@@ -605,7 +790,7 @@ def _cmd_unfile(args) -> int:
 def _append_edge(args, first: str, second: str, relation: str) -> int:
     """Resolve two topic references, then append the edge the gate validates."""
     author = _author(args)
-    contract, _ = _open(Path(args.root).expanduser())
+    contract, _ = _open(_store_root(args))
     folded = contract.fold()
     source = _resolve_topic(folded, first)
     target = _resolve_topic(folded, second)
@@ -623,7 +808,7 @@ def _cmd_see_also(args) -> int:
 
 def _cmd_withdraw(args) -> int:
     author = _author(args)
-    contract, log = _open(Path(args.root).expanduser())
+    contract, log = _open(_store_root(args))
     target = _resolve_withdraw_target(contract, log, args.target)
     payload: dict = {"target": target, "reason": args.reason}
     if args.text is not None:
@@ -659,7 +844,7 @@ def _resolve_withdraw_target(contract: Contract, log: Log, spec: str) -> str:
 
 def _cmd_mark(args) -> int:
     author = _author(args)
-    contract, _ = _open(Path(args.root).expanduser())
+    contract, _ = _open(_store_root(args))
     payload: dict = {"target": args.target}
     if args.level is not None:
         payload["level"] = args.level
@@ -722,7 +907,7 @@ def _latest_arrivals(log: Log) -> dict[str, str]:
 
 
 def _cmd_sync(args) -> int:
-    contract, log = _open(Path(args.root).expanduser())
+    contract, log = _open(_store_root(args))
     root = Path(args.directory).expanduser().resolve()
     if not root.is_dir():
         raise CliError(f"not a directory: {root}")
@@ -1493,7 +1678,7 @@ def _fact_text(fact, folded: Fold, log: Log, contract: Contract, *, full: bool) 
 
 
 def _cmd_topics(args) -> int:
-    contract, _ = _open(Path(args.root).expanduser())
+    contract, _ = _open(_store_root(args))
     folded = contract.fold()
     if args.as_json:
         payload = {
@@ -1540,7 +1725,7 @@ def _cmd_topics(args) -> int:
 
 
 def _cmd_edges(args) -> int:
-    contract, log = _open(Path(args.root).expanduser())
+    contract, log = _open(_store_root(args))
     folded = contract.fold()
     topic = _resolve_topic(folded, args.topic) if args.topic is not None else None
 
@@ -1620,7 +1805,7 @@ def _approved_proposals(log: Log) -> set[str]:
 
 
 def _cmd_queue(args) -> int:
-    contract, log = _open(Path(args.root).expanduser())
+    contract, log = _open(_store_root(args))
     folded = contract.fold()
     approved = _approved_proposals(log)
     proposals = [
@@ -1669,7 +1854,7 @@ def _cmd_approve(args) -> int:
     author = _author(args)
     if author == Actor.AGENT.value:
         raise CliError("approve requires --author human or root")
-    contract, log = _open(Path(args.root).expanduser())
+    contract, log = _open(_store_root(args))
     proposal_hash = _resolve_event_hash(log, args.proposal)
     proposal = log.get_by_hash(proposal_hash)
     if proposal is None:
@@ -1710,7 +1895,7 @@ def _cmd_approve(args) -> int:
 
 
 def _cmd_view(args) -> int:
-    contract, log = _open(Path(args.root).expanduser())
+    contract, log = _open(_store_root(args))
     folded = contract.fold()
     kind, obj = _resolve_ref(folded, args.ref, args.type, args.fact_kind)
     if args.as_json:
@@ -1736,7 +1921,7 @@ def _cmd_view(args) -> int:
 
 
 def _cmd_links(args) -> int:
-    contract, _ = _open(Path(args.root).expanduser())
+    contract, _ = _open(_store_root(args))
     folded = contract.fold()
     kind, obj = _resolve_ref(folded, args.ref, args.type, collapse_facts=True)
     if kind == "topic":
@@ -1781,7 +1966,7 @@ def _cmd_links(args) -> int:
 
 
 def _cmd_names(args) -> int:
-    contract, _ = _open(Path(args.root).expanduser())
+    contract, _ = _open(_store_root(args))
     folded = contract.fold()
     if args.name is None:
         if args.as_json:
@@ -1819,7 +2004,7 @@ def _cmd_names(args) -> int:
 
 
 def _cmd_search(args) -> int:
-    contract, _ = _open(Path(args.root).expanduser())
+    contract, _ = _open(_store_root(args))
     folded = contract.fold()
     only = set(args.only) if args.only else None
     hits = search(
@@ -1898,7 +2083,7 @@ def _search_line(hit, full: bool) -> str:
 
 
 def _cmd_fold(args) -> int:
-    contract, _ = _open(Path(args.root).expanduser())
+    contract, _ = _open(_store_root(args))
     if args.as_json:
         print(json.dumps(contract.fold_json(args.seq), indent=2, sort_keys=True))
         return EXIT_OK
@@ -1908,7 +2093,7 @@ def _cmd_fold(args) -> int:
 
 
 def _cmd_log(args) -> int:
-    _, log = _open(Path(args.root).expanduser())
+    _, log = _open(_store_root(args))
     events = list(log.events())
     if args.tail is not None:
         events = events[-args.tail :]
@@ -1921,7 +2106,7 @@ def _cmd_log(args) -> int:
 
 
 def _cmd_history(args) -> int:
-    _, log = _open(Path(args.root).expanduser())
+    _, log = _open(_store_root(args))
     arrivals: list[tuple[str, Event]] = []
     for event in log.events():
         if event.type == EventType.ARTIFACT_ARRIVED:
@@ -2010,7 +2195,7 @@ def _resolve_span(contract: Contract, span: Span) -> bytes:
 def _cmd_show(args) -> int:
     if (args.digest is None) == (args.uri is None):
         raise CliError("give exactly one of a digest/span or --uri")
-    contract, _ = _open(Path(args.root).expanduser())
+    contract, _ = _open(_store_root(args))
     if args.uri is not None:
         artifact = _artifact_by_uri(contract.fold(), args.uri)
         if artifact is None:
@@ -2056,7 +2241,7 @@ def _write_restored(destination: str, data: bytes) -> None:
 
 
 def _cmd_diff(args) -> int:
-    contract, _ = _open(Path(args.root).expanduser())
+    contract, _ = _open(_store_root(args))
     left = _resolve_blob(contract, args.a)
     right = _resolve_blob(contract, args.b)
     try:
@@ -2081,7 +2266,7 @@ def _cmd_diff(args) -> int:
 
 
 def _cmd_verify(args) -> int:
-    contract, _ = _open(Path(args.root).expanduser())
+    contract, _ = _open(_store_root(args))
     if not contract.verify():
         print("CHAIN BROKEN: verify() failed")
         return EXIT_REFUSED
