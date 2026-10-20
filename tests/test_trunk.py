@@ -176,8 +176,28 @@ def test_chop_unregisters_without_deleting(xdg):
 def test_chop_delete_removes_store(xdg):
     assert main(["plant", "work"]) == 0
     path = _registry().get("work")
-    assert main(["chop", "work", "--delete"]) == 0
+    assert main(["chop", "work", "--delete", "--force"]) == 0
     assert not path.exists()
+
+
+def test_chop_delete_requires_force(xdg, capsys):
+    assert main(["plant", "work"]) == 0
+    path = _registry().get("work")
+    capsys.readouterr()
+
+    assert main(["chop", "work", "--delete"]) == 2
+    captured = capsys.readouterr()
+    assert "will permanently delete" in captured.out
+    assert "pass --force" in captured.err
+    # nothing was removed or unregistered
+    assert path.exists()
+    assert _registry().get("work") == path
+
+
+def test_force_requires_delete(xdg, capsys):
+    assert main(["plant", "work"]) == 0
+    assert main(["chop", "work", "--force"]) == 2
+    assert "--force requires --delete" in capsys.readouterr().err
 
 
 def test_chop_current_hands_off(xdg, capsys):
