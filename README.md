@@ -13,9 +13,10 @@ all covered by tests. A small CLI (`bonsai`, or `python -m bonsai`) drives it
 from the shell, including a read-only `topics`/`view`/`links`/`names`
 navigation layer and the `subtopic`/`see-also` verbs that author the topic DAG —
 browsing and shaping a store need no second reader or program. The agent-write
-gate now has its approval queue (`queue`/`approve`). Deferred
+gate now has its approval queue (`queue`/`approve`), and basic deterministic
+search (`search`) makes the store usable on its own. Deferred
 deliberately: packing/compression, tenant namespacing, author attestation,
-reconcile, full-text search, and the taproot integration.
+reconcile, and the taproot integration.
 
 ## The model
 
@@ -87,6 +88,7 @@ reconcile, full-text search, and the taproot integration.
 | `src/bonsai/authority.py` | the authority ladder and default write policy |
 | `src/bonsai/log.py` | the hash-chained log and the write-gate |
 | `src/bonsai/fold.py` | the deterministic projection |
+| `src/bonsai/search.py` | deterministic, model-free text search over the fold |
 | `src/bonsai/contract.py` | the read/write facade (a consumer's only import) |
 | `src/bonsai/checkpoint.py` | verifiable fold snapshots (a cache outside the log) |
 | `src/bonsai/cli.py`, `__main__.py` | the command-line interface |
@@ -127,6 +129,9 @@ uv run bonsai --author human unfile retrieval <digest> --reason false  # remove 
 uv run bonsai queue                                # agent proposals awaiting approval
 uv run bonsai queue --all --json                   # pending + approved history, for machines
 uv run bonsai --author human approve <proposal>    # accept it (re-runs the gate) and link it
+
+uv run bonsai search retrieval                     # find records containing a term
+uv run bonsai search retrieval --in belief --json  # narrow the type, full ids for machines
 
 uv run bonsai --author human sync ~/notes_directory --kind note --exclude "agent_research/*"  # commit note versions
 uv run bonsai history notes_directory/design/x.md                   # a source's version history
@@ -180,6 +185,15 @@ linking the proposal to the accepted event. Approval is not a bypass: a
 proposal whose target was withdrawn in the meantime fails when the gate
 re-runs and stays queued. `queue --all` shows approved proposals too; approvals
 are audit-only and never enter the fold.
+
+`search <query>` finds records whose text contains the query — belief prose,
+artifact prose and source URIs, fact claims and values, topic ids and names —
+and reports each hit with the field that matched and a snippet. It is a
+**filter, not a ranker**: results come back in a fixed order (type, then most
+recent first), and nothing on the read path calls a model. Relevance, ranking,
+and composition belong to taproot (or any reader built on the contract).
+`--in TYPE` narrows the scope, `--limit` caps it, `--case-sensitive` turns off
+the default case-insensitive matching, and `--json` gives full ids.
 
 `sync` walks a directory and records every changed file byte-for-byte as
 artifacts (dotfiles skipped; default glob `*.md`; dedupe comes from the log, so
