@@ -12,20 +12,22 @@ write-gate, the fold, the read/write contract, and verifiable checkpoints —
 all covered by tests. A small CLI (`bonsai`, or `python -m bonsai`) drives it
 from the shell, including a read-only `topics`/`view`/`links`/`names`
 navigation layer and the `subtopic`/`see-also` verbs that author the topic DAG —
-browsing and shaping a store need no second reader or program. Deferred
-deliberately: packing/compression, tenant namespacing, author attestation, the
-approval queue (T1), reconcile, full-text search, and the taproot integration.
+browsing and shaping a store need no second reader or program. The agent-write
+gate now has its approval queue (`queue`/`approve`). Deferred
+deliberately: packing/compression, tenant namespacing, author attestation,
+reconcile, full-text search, and the taproot integration.
 
 ## The model
 
 - **Identity is content.** `sha256(bytes)`, never a path; a pointer is a
   `{hash, offset, length}` span, and the span is the atomic unit. Topic ids are
   the one deliberate exception: opaque, permanent, and not name-derived.
-- **The log is authoritative; the fold is a disposable projection.** Ten event
-  types: `artifact-arrived`, `belief-added`, `fact-added`, `fact-replaced`,
-  `link`, `edge`, `withdraw`, `rejected-claim`, `sensitivity-mark`,
-  `topic-create`. Nothing is edited or deleted; every correction is an append,
-  and every refused write is recorded as a `rejected-claim`, never dropped.
+- **The log is authoritative; the fold is a disposable projection.** Eleven event
+  types: `artifact-arrived`, `approval`, `belief-added`, `fact-added`,
+  `fact-replaced`, `link`, `edge`, `withdraw`, `rejected-claim`,
+  `sensitivity-mark`, `topic-create`. Nothing is edited or deleted; every
+  correction is an append, and every refused write is recorded as a
+  `rejected-claim`, never dropped.
 - **Artifacts carry a provenance kind** — `source` (primary material), `note`
   (human commentary), `decision` (an authored act) — optional, per arrival.
   The kind is what keeps "the paper" and "your notes about it" distinguishable
@@ -81,7 +83,7 @@ approval queue (T1), reconcile, full-text search, and the taproot integration.
 |---|---|
 | `src/bonsai/identity.py` | sha256, canonical JSON, `Span`, claim ids |
 | `src/bonsai/cas.py` | content-addressed blob store (pluggable backend seam) |
-| `src/bonsai/events.py` | the ten-event schema and structural validation |
+| `src/bonsai/events.py` | the eleven-event schema and structural validation |
 | `src/bonsai/authority.py` | the authority ladder and default write policy |
 | `src/bonsai/log.py` | the hash-chained log and the write-gate |
 | `src/bonsai/fold.py` | the deterministic projection |
@@ -121,6 +123,10 @@ uv run bonsai edges memory                        # edges touching one topic
 
 uv run bonsai --author human file retrieval <digest>       # file an item into a topic
 uv run bonsai --author human unfile retrieval <digest> --reason false  # remove that filing
+
+uv run bonsai queue                                # agent proposals awaiting approval
+uv run bonsai queue --all --json                   # pending + approved history, for machines
+uv run bonsai --author human approve <proposal>    # accept it (re-runs the gate) and link it
 
 uv run bonsai --author human sync ~/notes_directory --kind note --exclude "agent_research/*"  # commit note versions
 uv run bonsai history notes_directory/design/x.md                   # a source's version history
@@ -164,6 +170,16 @@ latest-wins. Both commands resolve the topic id-first, then by unique name, and
 treat the item as the handle it was filed with. A filing is independent of the
 topic hierarchy: `file` does not create a subtopic, and `subtopic` does not file
 anything.
+
+An agent write the policy gates — a belief, a link, a `see-also` edge, a
+membership fact — is refused (`approval-required`) and **recorded** as a
+`rejected-claim` proposal carrying the event and its submitter. `queue` lists
+outstanding proposals; `approve <proposal>` re-submits one as the human (or
+root) and, only if the gate accepts it, appends an `approval` audit event
+linking the proposal to the accepted event. Approval is not a bypass: a
+proposal whose target was withdrawn in the meantime fails when the gate
+re-runs and stays queued. `queue --all` shows approved proposals too; approvals
+are audit-only and never enter the fold.
 
 `sync` walks a directory and records every changed file byte-for-byte as
 artifacts (dotfiles skipped; default glob `*.md`; dedupe comes from the log, so

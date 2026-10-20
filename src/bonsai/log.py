@@ -153,6 +153,7 @@ class Log:
         self._value_facts: dict[str, set[str]] = {}
         self._topics: set[str] = set()
         self._edges: set[tuple[str, str]] = set()
+        self._approved_proposals: set[str] = set()
         self._rebuild_state()
 
     def close(self) -> None:
@@ -296,7 +297,11 @@ class Log:
                     RejectReason.WITHDRAW_TARGET_MISSING,
                     f"no such event: {payload['target']}",
                 )
-            if target.type in (EventType.WITHDRAW, EventType.REJECTED_CLAIM):
+            if target.type in (
+                EventType.WITHDRAW,
+                EventType.REJECTED_CLAIM,
+                EventType.APPROVAL,
+            ):
                 return (
                     RejectReason.WITHDRAW_TARGET_INVALID,
                     (
@@ -308,6 +313,44 @@ class Log:
                 return (
                     RejectReason.FORBIDDEN,
                     "withdrawing a sensitivity-mark is root-only",
+                )
+        elif event_type == EventType.APPROVAL:
+            proposal = self.get_by_hash(payload["proposal"])
+            if proposal is None:
+                return (
+                    RejectReason.APPROVAL_PROPOSAL_MISSING,
+                    f"no such approval proposal: {payload['proposal']}",
+                )
+            if proposal.type != EventType.REJECTED_CLAIM or proposal.payload.get(
+                "reason"
+            ) != RejectReason.APPROVAL_REQUIRED.value:
+                return (
+                    RejectReason.APPROVAL_PROPOSAL_INVALID,
+                    f"not a proposal awaiting approval: {payload['proposal']}",
+                )
+            if payload["proposal"] in self._approved_proposals:
+                return (
+                    RejectReason.APPROVAL_PROPOSAL_INVALID,
+                    f"proposal is already approved: {payload['proposal']}",
+                )
+            accepted = self.get_by_hash(payload["event"])
+            if accepted is None:
+                return (
+                    RejectReason.APPROVAL_EVENT_INVALID,
+                    f"no such accepted event: {payload['event']}",
+                )
+            embedded = proposal.payload.get("event")
+            if (
+                not isinstance(embedded, dict)
+                or accepted.seq <= proposal.seq
+                or canonical_json(
+                    {"type": str(accepted.type), "payload": accepted.payload}
+                )
+                != canonical_json(normalize_json(embedded))
+            ):
+                return (
+                    RejectReason.APPROVAL_EVENT_INVALID,
+                    "the accepted event does not match the proposal's embedded event",
                 )
         return None
 
@@ -387,6 +430,7 @@ class Log:
         self._value_facts.clear()
         self._topics.clear()
         self._edges.clear()
+        self._approved_proposals.clear()
         for event in self.events():
             self._apply(event)
 
@@ -408,6 +452,8 @@ class Log:
             self._edges.add((payload["from"], payload["to"]))
         elif event.type == EventType.WITHDRAW:
             self._unapply(payload["target"])
+        elif event.type == EventType.APPROVAL:
+            self._approved_proposals.add(payload["proposal"])
 
     def _unapply(self, target_hash: str) -> None:
         target = self.get_by_hash(target_hash)

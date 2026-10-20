@@ -1,4 +1,4 @@
-"""The ten-event vocabulary and its structural validation.
+"""The eleven-event vocabulary and its structural validation.
 
 Every event is a dict ``{"type": ..., "payload": {...}}``; ``author`` travels
 separately (an argument to ``log.append``, and a log column — not payload
@@ -40,6 +40,7 @@ __all__ = [
 
 class EventType(StrEnum):
     ARTIFACT_ARRIVED = "artifact-arrived"
+    APPROVAL = "approval"
     BELIEF_ADDED = "belief-added"
     FACT_ADDED = "fact-added"
     FACT_REPLACED = "fact-replaced"
@@ -96,6 +97,9 @@ class RejectReason(StrEnum):
     WITHDRAW_TARGET_INVALID = "withdraw-target-invalid"
     WITHDRAW_REASON_REQUIRED = "withdraw-reason-required"
     APPROVAL_REQUIRED = "approval-required"
+    APPROVAL_PROPOSAL_MISSING = "approval-proposal-missing"
+    APPROVAL_PROPOSAL_INVALID = "approval-proposal-invalid"
+    APPROVAL_EVENT_INVALID = "approval-event-invalid"
     FORBIDDEN = "forbidden"
 
 
@@ -294,6 +298,13 @@ def _validate_withdraw(payload: dict) -> list[ValidationError]:
     return errors
 
 
+def _validate_approval(payload: dict) -> list[ValidationError]:
+    errors: list[ValidationError] = []
+    _digest_field(payload, "proposal", errors)
+    _digest_field(payload, "event", errors)
+    return errors
+
+
 def _validate_rejected_claim(payload: dict) -> list[ValidationError]:
     errors: list[ValidationError] = []
     if "event" not in payload:
@@ -330,6 +341,7 @@ def _add_pointer_errors(
 
 _VALIDATORS: dict[EventType, Callable[[dict], list[ValidationError]]] = {
     EventType.ARTIFACT_ARRIVED: _validate_artifact_arrived,
+    EventType.APPROVAL: _validate_approval,
     EventType.BELIEF_ADDED: _validate_belief_added,
     EventType.FACT_ADDED: _validate_fact,
     EventType.FACT_REPLACED: _validate_fact,
