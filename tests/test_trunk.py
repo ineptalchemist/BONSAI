@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from bonsai.cli import main
-from bonsai.trunk import TrunkRegistry, valid_name
+from bonsai.trunk import TrunkError, TrunkRegistry, valid_name
 
 
 @pytest.fixture()
@@ -71,7 +71,44 @@ def test_plant_custom_path(xdg, tmp_path):
     target = tmp_path / "elsewhere"
     assert main(["plant", "work", "--path", str(target)]) == 0
     assert (target / "log.db").exists()
-    assert _registry().get("work") == target
+    assert _registry().get("work") == target.resolve()
+
+
+def test_plant_relative_path_is_stored_absolute(xdg, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert main(["plant", "work", "--path", "rel"]) == 0
+    stored = _registry().get("work")
+    assert stored.is_absolute()
+    assert (stored / "log.db").exists()
+
+
+def test_plant_on_existing_file_is_clean_error(xdg, tmp_path, capsys):
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("")
+    assert main(["plant", "work", "--path", str(blocker)]) == 2
+    assert "cannot create a store" in capsys.readouterr().err
+    assert _registry().get("work") is None
+
+
+def test_chop_non_current_does_not_say_now_in(xdg, capsys):
+    assert main(["plant", "work"]) == 0
+    assert main(["plant", "personal"]) == 0
+    assert main(["climb", "work"]) == 0
+    capsys.readouterr()
+    assert main(["chop", "personal"]) == 0
+    out = capsys.readouterr().out
+    assert "chopped 'personal'" in out
+    assert "now in" not in out
+    assert _registry().current == "work"
+
+
+def test_save_unwritable_parent_raises_trunk_error(tmp_path):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("")
+    reg = TrunkRegistry(blocker / "trunks.json")
+    reg.add("x", Path("/tmp/x"))
+    with pytest.raises(TrunkError):
+        reg.save()
 
 
 def test_climb_switches_current(xdg):

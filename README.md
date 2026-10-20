@@ -208,8 +208,11 @@ notes. `climb` lists Trunks or switches the current one; `chop` unregisters one
 (`--delete` also removes the store, guarded against home, `/`, and
 non-stores). `--trunk <name>` targets a Trunk for one command, and
 `BONSAI_TRUNK` does it ambiently; `--root` still points at a store directly.
-Trunks share nothing: a search in one never sees another, and deleting one
-cannot touch another. Resolution refuses a missing Trunk rather than silently
+`--trunk` overrides both `BONSAI_ROOT` and the current Trunk, but `BONSAI_ROOT`
+(a store *path*) still outranks the registry's current Trunk — an explicit path
+wins over the switch; use `--trunk` to reach a Trunk past an ambient
+`BONSAI_ROOT`. Trunks share nothing: a search in one never sees another, and
+deleting one cannot touch another. Resolution refuses a missing Trunk rather than silently
 creating it. This is deliberately *not* multi-tenancy, and cross-Trunk search is
 out of scope — that is a reader's job.
 
