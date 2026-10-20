@@ -179,7 +179,8 @@ def fold(log: Log, seq: int | None = None) -> Fold:
     live = [
         event
         for event in events
-        if event.type != EventType.REJECTED_CLAIM and event.hash not in dead
+        if event.type not in (EventType.REJECTED_CLAIM, EventType.APPROVAL)
+        and event.hash not in dead
     ]
 
     artifacts: dict[str, Artifact] = {}

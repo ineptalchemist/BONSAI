@@ -4,9 +4,10 @@ Actors are ordered root > human > agent. The policy maps ``(actor, event
 type)`` — plus a discriminator for edges (the relation) and facts (the kind) —
 to ``"allow"`` or ``"require-approval"``. A missing key is forbidden.
 
-v1 has no pending-approval queue (T1 is deferred): an agent write that maps to
-``require-approval`` is rejected and recorded, and the human approves by
-resubmitting with ``author="human"``.
+An agent write that maps to ``require-approval`` is rejected and recorded as a
+``rejected-claim`` proposal (T1). A human or root approves a proposal by
+writing an ``approval`` event that links it to the accepted event; the approval
+is audit-only and never enters the fold.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ DEFAULT_POLICY: Policy = {
     # root-only, but that carve-out needs the *target*, so it is enforced in
     # log.append, not here.
     (Actor.ROOT, EventType.BELIEF_ADDED): "allow",
+    (Actor.ROOT, EventType.APPROVAL): "allow",
     (Actor.ROOT, EventType.EDGE): "allow",
     (Actor.ROOT, EventType.ARTIFACT_ARRIVED): "allow",
     (Actor.ROOT, EventType.FACT_ADDED): "allow",
@@ -45,6 +47,7 @@ DEFAULT_POLICY: Policy = {
     (Actor.ROOT, EventType.WITHDRAW): "allow",
     # human — the full first-party set
     (Actor.HUMAN, EventType.BELIEF_ADDED): "allow",
+    (Actor.HUMAN, EventType.APPROVAL): "allow",
     (Actor.HUMAN, EventType.EDGE): "allow",
     (Actor.HUMAN, EventType.ARTIFACT_ARRIVED): "allow",
     (Actor.HUMAN, EventType.FACT_ADDED): "allow",

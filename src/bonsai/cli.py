@@ -37,7 +37,7 @@ from pathlib import Path
 from .authority import Actor
 from .cas import CAS
 from .contract import Contract
-from .events import ArtifactKind, EventType, FactKind
+from .events import ArtifactKind, EventType, FactKind, RejectReason
 from .fold import Fold, membership_key, parse_membership_key
 from .identity import Span, claim_id, sha256_hex
 from .log import Event, Log, Reject
@@ -258,6 +258,29 @@ def _parser() -> argparse.ArgumentParser:
         "--full", action="store_true", help="show full ids, not truncated ones"
     )
     edges_parser.set_defaults(handler=_cmd_edges)
+
+    queue_parser = sub.add_parser(
+        "queue", help="list agent proposals awaiting approval"
+    )
+    queue_parser.add_argument(
+        "--all",
+        action="store_true",
+        dest="show_all",
+        help="include proposals that were already approved",
+    )
+    queue_parser.add_argument("--json", action="store_true", dest="as_json")
+    queue_parser.add_argument(
+        "--full", action="store_true", help="show full ids, not truncated ones"
+    )
+    queue_parser.set_defaults(handler=_cmd_queue)
+
+    approve_parser = sub.add_parser(
+        "approve", help="approve a recorded agent proposal (human or root)"
+    )
+    approve_parser.add_argument(
+        "proposal", help="the rejected-claim event hash (a unique prefix works)"
+    )
+    approve_parser.set_defaults(handler=_cmd_approve)
 
     view_parser = sub.add_parser(
         "view", help="show one topic, artifact, belief, or fact in detail"
@@ -1542,6 +1565,124 @@ def _cmd_edges(args) -> int:
     return EXIT_OK
 
 
+def _resolve_event_hash(log: Log, spec: str) -> str:
+    """An exact event hash, or a unique hex prefix of one (four characters on)."""
+    if log.get_by_hash(spec) is not None:
+        return spec
+    if not _is_hex_prefix(spec):
+        raise CliError(f"not an event hash or unique prefix: {spec!r}")
+    lowered = spec.lower()
+    matches = sorted(
+        {event.hash for event in log.events() if event.hash.startswith(lowered)}
+    )
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        raise CliError(f"no event hash starts with {spec!r}")
+    lines = [f"{len(matches)} event hashes start with {spec!r}; pass more characters:"]
+    lines.extend(f"  {hash}" for hash in matches)
+    raise CliError("\n".join(lines))
+
+
+def _approved_proposals(log: Log) -> set[str]:
+    """The proposal hashes an approval event has already resolved."""
+    return {
+        event.payload["proposal"]
+        for event in log.events()
+        if event.type == EventType.APPROVAL
+    }
+
+
+def _cmd_queue(args) -> int:
+    contract, log = _open(Path(args.root).expanduser())
+    folded = contract.fold()
+    approved = _approved_proposals(log)
+    proposals = [
+        event
+        for event in log.events()
+        if event.type == EventType.REJECTED_CLAIM
+        and event.payload.get("reason") == RejectReason.APPROVAL_REQUIRED.value
+    ]
+    if not args.show_all:
+        proposals = [event for event in proposals if event.hash not in approved]
+
+    if args.as_json:
+        rows = [
+            {
+                "seq": event.seq,
+                "proposal": event.hash,
+                "proposed": event.payload.get("event", {}).get("type"),
+                "submitter": event.payload.get("author"),
+                "created_at": event.created_at,
+                "status": "approved" if event.hash in approved else "pending",
+            }
+            for event in proposals
+        ]
+        print(json.dumps({"seq": folded.seq, "proposals": rows}, indent=2, sort_keys=True))
+        return EXIT_OK
+
+    if not proposals:
+        print("queue empty: no proposals awaiting approval")
+        return EXIT_OK
+
+    print(f"proposals ({len(proposals)})")
+    for event in proposals:
+        embedded = event.payload.get("event", {})
+        proposed = embedded.get("type", "?")
+        submitter = event.payload.get("author", "?")
+        status = "approved" if event.hash in approved else "pending"
+        summary = _summarize_event(proposed, embedded.get("payload", {}), args.full)
+        print(
+            f"  seq {event.seq:<5} {_short(event.hash, args.full):<12} {status:<8} "
+            f"{submitter:<6} {summary}"
+        )
+    return EXIT_OK
+
+
+def _cmd_approve(args) -> int:
+    author = _author(args)
+    if author == Actor.AGENT.value:
+        raise CliError("approve requires --author human or root")
+    contract, log = _open(Path(args.root).expanduser())
+    proposal_hash = _resolve_event_hash(log, args.proposal)
+    proposal = log.get_by_hash(proposal_hash)
+    if proposal is None:
+        raise CliError(f"no event matches {args.proposal!r}")
+    if (
+        proposal.type != EventType.REJECTED_CLAIM
+        or proposal.payload.get("reason") != RejectReason.APPROVAL_REQUIRED.value
+    ):
+        raise CliError(f"{proposal_hash[:12]} is not a proposal awaiting approval")
+    if proposal_hash in _approved_proposals(log):
+        raise CliError(f"proposal {proposal_hash[:12]} is already approved")
+    embedded = proposal.payload.get("event")
+    if not isinstance(embedded, dict):
+        raise CliError(f"proposal {proposal_hash[:12]} carries no embedded event")
+
+    result = contract.append(embedded, author)
+    if isinstance(result, Reject):
+        detail = f" ({result.detail})" if result.detail else ""
+        print(f"rejected: {result.reason}{detail}", file=sys.stderr)
+        return EXIT_REFUSED
+    accepted = result.event
+    link = contract.append(
+        {
+            "type": "approval",
+            "payload": {"proposal": proposal_hash, "event": accepted.hash},
+        },
+        author,
+    )
+    if isinstance(link, Reject):
+        detail = f" ({link.detail})" if link.detail else ""
+        print(f"rejected: {link.reason}{detail}", file=sys.stderr)
+        return EXIT_REFUSED
+    print(
+        f"approved: seq {accepted.seq}  {accepted.hash[:12]}  "
+        f"(approval seq {link.event.seq})"
+    )
+    return EXIT_OK
+
+
 def _cmd_view(args) -> int:
     contract, log = _open(Path(args.root).expanduser())
     folded = contract.fold()
@@ -1972,34 +2113,42 @@ def _format_fold(folded: Fold, contract: Contract, *, full: bool) -> str:
 
 
 def _summarize(event: Event, full: bool) -> str:
-    payload = event.payload
+    return _summarize_event(event.type, event.payload, full)
+
+
+def _summarize_event(type_, payload: dict, full: bool) -> str:
     summary = json.dumps(payload, ensure_ascii=False)
-    if event.type == EventType.REJECTED_CLAIM:
+    if type_ == EventType.REJECTED_CLAIM:
         refused = payload.get("event", {}).get("type")
         summary = f"{payload['reason']}  (refused {refused})"
-    elif event.type == EventType.FACT_ADDED or event.type == EventType.FACT_REPLACED:
+    elif type_ == EventType.APPROVAL:
+        summary = (
+            f"approves {_short(payload['proposal'], full)}"
+            f" -> {_short(payload['event'], full)}"
+        )
+    elif type_ == EventType.FACT_ADDED or type_ == EventType.FACT_REPLACED:
         summary = f"{payload['kind']}  {payload['claim']} = {payload['value']!r}"
         if payload["kind"] == "membership":
             pair = parse_membership_key(payload["claim"])
             if pair is not None:
                 summary = f"membership  {pair[0]} <- {_short(pair[1], full)}"
-    elif event.type == EventType.ARTIFACT_ARRIVED:
+    elif type_ == EventType.ARTIFACT_ARRIVED:
         uri = f"  {payload['source_uri']}" if payload.get("source_uri") else ""
         summary = _short(payload["sha256"], full) + uri
-    elif event.type == EventType.BELIEF_ADDED:
+    elif type_ == EventType.BELIEF_ADDED:
         summary = _short(payload["sha256"], full)
-    elif event.type == EventType.WITHDRAW:
+    elif type_ == EventType.WITHDRAW:
         summary = f"{_short(payload['target'], full)}  ({payload['reason']})"
-    elif event.type == EventType.EDGE:
+    elif type_ == EventType.EDGE:
         summary = f"{payload['from']} -> {payload['to']}  ({payload['relation']})"
-    elif event.type == EventType.LINK:
+    elif type_ == EventType.LINK:
         target = payload["target"]["hash"]
         summary = (
             f"{_short(payload['claim'], full)} -> {_short(target, full)}  ({payload['relation']})"
         )
-    elif event.type == EventType.TOPIC_CREATE:
+    elif type_ == EventType.TOPIC_CREATE:
         summary = payload["id"] + (f'  "{payload["name"]}"' if payload.get("name") else "")
-    elif event.type == EventType.SENSITIVITY_MARK:
+    elif type_ == EventType.SENSITIVITY_MARK:
         level = f"  ({payload['level']})" if payload.get("level") else ""
         summary = _short(payload["target"], full) + level
     return summary if full else summary[:80]
