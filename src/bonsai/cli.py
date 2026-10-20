@@ -41,6 +41,7 @@ from .events import ArtifactKind, EventType, FactKind, RejectReason
 from .fold import Fold, membership_key, parse_membership_key
 from .identity import Span, claim_id, sha256_hex
 from .log import Event, Log, Reject
+from .search import search
 
 _DEFAULT_ROOT = "~/.bonsai"
 
@@ -336,6 +337,31 @@ def _parser() -> argparse.ArgumentParser:
     )
     names_parser.add_argument("--json", action="store_true", dest="as_json")
     names_parser.set_defaults(handler=_cmd_names)
+
+    search_parser = sub.add_parser(
+        "search", help="find records whose text contains a query (deterministic; not ranked)"
+    )
+    search_parser.add_argument("query")
+    search_parser.add_argument(
+        "--in",
+        dest="only",
+        action="append",
+        choices=["belief", "artifact", "fact", "topic"],
+        default=None,
+        metavar="TYPE",
+        help="restrict to a record type (repeatable; default: all)",
+    )
+    search_parser.add_argument(
+        "--limit", type=int, default=50, help="maximum results (default: %(default)s)"
+    )
+    search_parser.add_argument(
+        "--case-sensitive", action="store_true", help="match case exactly"
+    )
+    search_parser.add_argument("--json", action="store_true", dest="as_json")
+    search_parser.add_argument(
+        "--full", action="store_true", help="show full ids, not truncated ones"
+    )
+    search_parser.set_defaults(handler=_cmd_search)
 
     fold_parser = sub.add_parser("fold", help="print the current picture")
     fold_parser.add_argument("--seq", type=int, default=None, help="fold as of this seq")
@@ -1790,6 +1816,85 @@ def _cmd_names(args) -> int:
     else:
         print(target)
     return EXIT_OK
+
+
+def _cmd_search(args) -> int:
+    contract, _ = _open(Path(args.root).expanduser())
+    folded = contract.fold()
+    only = set(args.only) if args.only else None
+    hits = search(
+        folded,
+        contract.resolve,
+        args.query,
+        only=only,
+        case_sensitive=args.case_sensitive,
+    )
+    hits = hits[: max(0, args.limit)]
+
+    if args.as_json:
+        payload = {
+            "seq": folded.seq,
+            "query": args.query,
+            "results": [_search_hit_json(hit) for hit in hits],
+        }
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return EXIT_OK
+
+    if not hits:
+        print(f'no matches for "{args.query}"')
+        return EXIT_OK
+
+    print(f'search "{args.query}" ({len(hits)})')
+    for hit in hits:
+        print("  " + _search_line(hit, args.full))
+    return EXIT_OK
+
+
+def _search_hit_json(hit) -> dict:
+    return {
+        "type": hit.type,
+        "seq": hit.seq,
+        "matched_field": hit.matched_field,
+        "snippet": hit.snippet,
+        "digest": hit.digest,
+        "claim": hit.claim,
+        "claim_id": hit.claim_id,
+        "topic_id": hit.topic_id,
+        "standing": hit.standing,
+        "value": hit.value,
+        "name": hit.name,
+        "source_uri": hit.source_uri,
+        "kind": hit.kind,
+        "sensitivity": hit.sensitivity,
+    }
+
+
+def _sensitivity_suffix(sensitivity: str | None) -> str:
+    if sensitivity is None:
+        return ""
+    return f"  (marked ({sensitivity}))" if sensitivity else "  (marked)"
+
+
+def _search_line(hit, full: bool) -> str:
+    if hit.type == "belief":
+        return (
+            f"belief    {_short(hit.digest, full):<12} {hit.standing:<15} "
+            f'"{hit.snippet}"{_sensitivity_suffix(hit.sensitivity)}'
+        )
+    if hit.type == "artifact":
+        kind = f"[{hit.kind}]" if hit.kind else "[artifact]"
+        uri = hit.source_uri or ""
+        return (
+            f"artifact  {_short(hit.digest, full):<12} {kind:<12} {uri}"
+            f'  "{hit.snippet}"{_sensitivity_suffix(hit.sensitivity)}'
+        )
+    if hit.type == "fact":
+        return (
+            f"fact      {hit.claim} = {hit.value!r}"
+            f"{_sensitivity_suffix(hit.sensitivity)}"
+        )
+    name = f'"{hit.name}"' if hit.name else ""
+    return f"topic     {_short(hit.topic_id, full):<12} {name}".rstrip()
 
 
 def _cmd_fold(args) -> int:
