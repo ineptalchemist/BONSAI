@@ -3,12 +3,21 @@
 Thin by design. The consumer surface is ``Contract``: ``fold``, ``fold --json``
 (via ``fold_json``), ``resolve`` (``show``/``diff``), ``verify``,
 ``head_hash``/``checkpoint``, and the two write ops go through it, so a command
-can never do anything the write-gate would not allow. Three commands read the
-raw log instead — ``log``, ``history``, ``sync`` — because they are operator
-tooling *over the log itself* (event listing, full version history, arrival
-dedupe), which the fold does not carry. Writes print ``accepted`` or the gate's
-rejection reason; ``fold`` renders the picture for eyes (``--json`` for
-machines).
+can never do anything the write-gate would not allow. ``log``, ``history``, and
+``sync`` read the raw log instead — operator tooling *over the log itself*
+(event listing, full version history, arrival dedupe), which the fold does not
+carry; ``view`` and ``links`` do the same for a fact's replacement history and
+an artifact's version list. Writes print ``accepted`` or the gate's rejection
+reason; ``fold`` renders the picture for eyes (``--json`` for machines).
+
+The navigation reads — ``topics``, ``view``, ``links``, ``names`` — are pure
+views over the same fold (plus a fact's replacement history from the log, the
+``history`` precedent), so browsing the store needs no second program. Each has
+``--json`` for a model driving the shell, and ``view`` accepts a topic id or
+name, a unique digest prefix, a fact claim, or a source URI. The topic DAG is
+authored with ``subtopic`` and ``see-also``; ``edges`` lists live edge events
+with the hashes ``withdraw`` needs. ``file`` and ``unfile`` add and remove a
+topic's membership; both resolve the topic by id or unique name.
 """
 
 from __future__ import annotations
@@ -30,7 +39,7 @@ from .cas import CAS
 from .contract import Contract
 from .events import ArtifactKind, EventType, FactKind
 from .fold import Fold, membership_key, parse_membership_key
-from .identity import sha256_hex
+from .identity import Span, claim_id, sha256_hex
 from .log import Event, Log, Reject
 
 _DEFAULT_ROOT = "~/.bonsai"
@@ -116,6 +125,24 @@ def _parser() -> argparse.ArgumentParser:
     topic_parser.add_argument("--name", default=None)
     topic_parser.set_defaults(handler=_cmd_topic)
 
+    subtopic_parser = sub.add_parser(
+        "subtopic", help="make one topic a subtopic of another (a DAG edge)"
+    )
+    subtopic_parser.add_argument(
+        "parent", help="the parent topic (an id, or a unique name)"
+    )
+    subtopic_parser.add_argument(
+        "child", help="the child topic (an id, or a unique name)"
+    )
+    subtopic_parser.set_defaults(handler=_cmd_subtopic)
+
+    see_also_parser = sub.add_parser(
+        "see-also", help="relate two topics as peers (a symmetric edge)"
+    )
+    see_also_parser.add_argument("a", help="a topic (an id, or a unique name)")
+    see_also_parser.add_argument("b", help="the other topic (an id, or a unique name)")
+    see_also_parser.set_defaults(handler=_cmd_see_also)
+
     fact_parser = sub.add_parser("fact", help="record a value/decision/name fact")
     fact_parser.add_argument("claim", help="the opaque claim key")
     fact_parser.add_argument("kind", choices=["value", "decision", "name"])
@@ -129,9 +156,25 @@ def _parser() -> argparse.ArgumentParser:
     fact_parser.set_defaults(handler=_cmd_fact)
 
     file_parser = sub.add_parser("file", help="file an item into a topic (a membership fact)")
-    file_parser.add_argument("topic")
+    file_parser.add_argument("topic", help="the topic (an id, or a unique name)")
     file_parser.add_argument("item", help="artifact or belief digest, or a fact claim id")
     file_parser.set_defaults(handler=_cmd_file)
+
+    unfile_parser = sub.add_parser(
+        "unfile", help="remove an item's filing from a topic (the item is untouched)"
+    )
+    unfile_parser.add_argument("topic", help="the topic (an id, or a unique name)")
+    unfile_parser.add_argument("item", help="the item exactly as it was filed")
+    unfile_parser.add_argument(
+        "--reason",
+        choices=["replaced", "false"],
+        required=True,
+        help="replaced (filed elsewhere) or false (filed wrongly); mandatory",
+    )
+    unfile_parser.add_argument(
+        "--text", default=None, help="a stated reason (optional)"
+    )
+    unfile_parser.set_defaults(handler=_cmd_unfile)
 
     withdraw_parser = sub.add_parser("withdraw", help="revoke an earlier event")
     withdraw_parser.add_argument(
@@ -194,6 +237,83 @@ def _parser() -> argparse.ArgumentParser:
     )
     sync_parser.set_defaults(handler=_cmd_sync)
 
+    topics_parser = sub.add_parser("topics", help="list topics with names and item counts")
+    topics_parser.add_argument("--json", action="store_true", dest="as_json")
+    topics_parser.add_argument(
+        "--full", action="store_true", help="show full ids, not truncated ones"
+    )
+    topics_parser.set_defaults(handler=_cmd_topics)
+
+    edges_parser = sub.add_parser(
+        "edges", help="list live edges with their event hashes (for withdraw)"
+    )
+    edges_parser.add_argument(
+        "topic",
+        nargs="?",
+        default=None,
+        help="only edges touching this topic (an id, or a unique name)",
+    )
+    edges_parser.add_argument("--json", action="store_true", dest="as_json")
+    edges_parser.add_argument(
+        "--full", action="store_true", help="show full ids, not truncated ones"
+    )
+    edges_parser.set_defaults(handler=_cmd_edges)
+
+    view_parser = sub.add_parser(
+        "view", help="show one topic, artifact, belief, or fact in detail"
+    )
+    view_parser.add_argument(
+        "ref",
+        help=(
+            "a topic id or name, a digest (a unique prefix works), a fact claim, "
+            "or a recorded source URI"
+        ),
+    )
+    view_parser.add_argument(
+        "--type",
+        choices=["topic", "artifact", "belief", "fact"],
+        default=None,
+        help="pin the record type when a reference is ambiguous",
+    )
+    view_parser.add_argument(
+        "--fact-kind",
+        choices=["value", "decision", "membership", "name"],
+        default=None,
+        help="pin a fact's kind when one claim key is used by more than one kind",
+    )
+    view_parser.add_argument("--json", action="store_true", dest="as_json")
+    view_parser.add_argument(
+        "--full", action="store_true", help="show full ids, not truncated ones"
+    )
+    view_parser.set_defaults(handler=_cmd_view)
+
+    links_parser = sub.add_parser(
+        "links", help="list the live links into and out of a belief, artifact, or fact"
+    )
+    links_parser.add_argument(
+        "ref", help="a digest (a unique prefix works) or a value-fact claim"
+    )
+    links_parser.add_argument(
+        "--type",
+        choices=["artifact", "belief", "fact"],
+        default=None,
+        help="pin the record type when a reference is ambiguous",
+    )
+    links_parser.add_argument("--json", action="store_true", dest="as_json")
+    links_parser.add_argument(
+        "--full", action="store_true", help="show full ids, not truncated ones"
+    )
+    links_parser.set_defaults(handler=_cmd_links)
+
+    names_parser = sub.add_parser(
+        "names", help="list the name registry, or resolve one name to its id"
+    )
+    names_parser.add_argument(
+        "name", nargs="?", default=None, help="a name to resolve (a topic's display name works too)"
+    )
+    names_parser.add_argument("--json", action="store_true", dest="as_json")
+    names_parser.set_defaults(handler=_cmd_names)
+
     fold_parser = sub.add_parser("fold", help="print the current picture")
     fold_parser.add_argument("--seq", type=int, default=None, help="fold as of this seq")
     fold_parser.add_argument("--json", action="store_true", dest="as_json")
@@ -214,8 +334,18 @@ def _parser() -> argparse.ArgumentParser:
     history_parser.add_argument("--full", action="store_true", help="show full digests")
     history_parser.set_defaults(handler=_cmd_history)
 
-    show_parser = sub.add_parser("show", help="write a stored blob's bytes to stdout")
-    show_parser.add_argument("digest")
+    show_parser = sub.add_parser(
+        "show", help="write a stored blob's bytes to stdout (or a span of one)"
+    )
+    show_parser.add_argument(
+        "digest",
+        nargs="?",
+        default=None,
+        help="blob digest, or HASH:OFFSET[:LENGTH] for a span (a unique prefix works)",
+    )
+    show_parser.add_argument(
+        "--uri", default=None, help="resolve a recorded source URI to its latest live blob"
+    )
     show_parser.add_argument("--out", default=None, help="write to a file instead of stdout")
     show_parser.set_defaults(handler=_cmd_show)
 
@@ -368,12 +498,78 @@ def _cmd_fact(args) -> int:
 def _cmd_file(args) -> int:
     author = _author(args)
     contract, _ = _open(Path(args.root).expanduser())
+    folded = contract.fold()
+    topic_id = _resolve_topic(folded, args.topic)
     payload = {
-        "claim": membership_key(args.topic, args.item),
+        "claim": membership_key(topic_id, args.item),
         "kind": "membership",
         "value": args.item,
     }
     return _write(contract, {"type": "fact-added", "payload": payload}, author)
+
+
+def _cmd_unfile(args) -> int:
+    """Withdraw every live membership event for a (topic, item) pair.
+
+    Facts are latest-wins in the fold: withdrawing only the newest event would
+    let an older duplicate become current and resurrect the filing, so every
+    live match is revoked. Each withdrawal records the user's stated reason,
+    like any other withdrawal.
+    """
+    author = _author(args)
+    contract, log = _open(Path(args.root).expanduser())
+    folded = contract.fold()
+    topic_id = _resolve_topic(folded, args.topic)
+    cid = claim_id(membership_key(topic_id, args.item))
+
+    events = list(log.events())
+    withdrawn = {
+        event.payload["target"]
+        for event in events
+        if event.type == EventType.WITHDRAW
+    }
+    targets = [
+        event
+        for event in events
+        if event.type in (EventType.FACT_ADDED, EventType.FACT_REPLACED)
+        and event.payload.get("kind") == FactKind.MEMBERSHIP.value
+        and claim_id(event.payload["claim"]) == cid
+        and event.hash not in withdrawn
+    ]
+    if not targets:
+        raise CliError(f"no filing of {args.item!r} in topic {topic_id!r}")
+
+    for event in targets:
+        payload = {"target": event.hash, "reason": args.reason}
+        if args.text is not None:
+            payload["reasonText"] = args.text
+        code = _write(contract, {"type": "withdraw", "payload": payload}, author)
+        if code != EXIT_OK:
+            return code
+    print(
+        f"unfiled {args.item!r} from {topic_id!r} "
+        f"({len(targets)} event(s) withdrawn)"
+    )
+    return EXIT_OK
+
+
+def _append_edge(args, first: str, second: str, relation: str) -> int:
+    """Resolve two topic references, then append the edge the gate validates."""
+    author = _author(args)
+    contract, _ = _open(Path(args.root).expanduser())
+    folded = contract.fold()
+    source = _resolve_topic(folded, first)
+    target = _resolve_topic(folded, second)
+    payload = {"from": source, "to": target, "relation": relation}
+    return _write(contract, {"type": "edge", "payload": payload}, author)
+
+
+def _cmd_subtopic(args) -> int:
+    return _append_edge(args, args.parent, args.child, "subtopic")
+
+
+def _cmd_see_also(args) -> int:
+    return _append_edge(args, args.a, args.b, "see-also")
 
 
 def _cmd_withdraw(args) -> int:
@@ -574,6 +770,887 @@ def _parse_cite(contract: Contract, spec: str) -> dict:
     return {"hash": parts[0], "offset": offset, "length": length}
 
 
+_PREFIX_MIN = 4  # shortest digest prefix `view`/`show` will resolve
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+
+
+def _is_hex_prefix(value: str) -> bool:
+    return len(value) >= _PREFIX_MIN and all(character in _HEX_DIGITS for character in value)
+
+
+def _matches_id(ref: str, ident: str) -> bool:
+    """Whether ``ref`` is ``ident``, or a unique-enough hex prefix of it.
+
+    A prefix is only considered from four hex characters on, so a stray one-or
+    two-letter reference can never fan out across the whole store.
+    """
+    return ref == ident or (_is_hex_prefix(ref) and ident.startswith(ref.lower()))
+
+
+def _topic_parents(folded: Fold, topic_id: str) -> list[str]:
+    """The topics whose ``subtopics`` contain ``topic_id`` (direct parents only)."""
+    return sorted(
+        parent for parent, topic in folded.topics.items() if topic_id in topic.subtopics
+    )
+
+
+def _topic_matches(folded: Fold, ref: str) -> list[str]:
+    """Topic ids matching a reference exactly, then case-insensitively.
+
+    A topic has three human handles: its id, the name it was created with (the
+    fold's display name), and any live ``name`` fact. All three are consulted;
+    the case-insensitive pass only runs when nothing matched exactly.
+    """
+    exact = {
+        topic_id
+        for topic_id, topic in folded.topics.items()
+        if ref in (topic_id, topic.name)
+    }
+    exact.update(
+        topic_id
+        for name, topic_id in folded.names.items()
+        if name == ref and topic_id in folded.topics
+    )
+    if exact:
+        return sorted(exact)
+    lowered = ref.casefold()
+    loose = {
+        topic_id
+        for topic_id, topic in folded.topics.items()
+        if topic.name is not None and topic.name.casefold() == lowered
+    }
+    loose.update(
+        topic_id
+        for name, topic_id in folded.names.items()
+        if name.casefold() == lowered and topic_id in folded.topics
+    )
+    return sorted(loose)
+
+
+def _resolve_topic(folded: Fold, ref: str) -> str:
+    """A topic id from an id or a unique name. An exact id always wins.
+
+    The id-first guard keeps ids perfectly stable even if another topic adopts
+    that id as a display name; names are the best-effort convenience, and an
+    ambiguous or unknown name is refused rather than guessed.
+    """
+    if ref in folded.topics:
+        return ref
+    matches = _topic_matches(folded, ref)
+    if not matches:
+        raise CliError(f"no topic matches {ref!r}")
+    if len(matches) > 1:
+        raise CliError(f"ambiguous topic {ref!r}; candidates: " + ", ".join(matches))
+    return matches[0]
+
+
+def _artifact_by_uri(folded: Fold, ref: str):
+    """The latest live artifact for a source URI: exact, else a unique suffix.
+
+    Several live arrivals can share one URI (a changed file's versions); the
+    latest is the current one. A bare filename resolves when it is a unique
+    ``/``-boundary suffix, mirroring ``history``.
+    """
+    by_uri: dict[str, list] = {}
+    for artifact in folded.artifacts.values():
+        if artifact.source_uri:
+            by_uri.setdefault(artifact.source_uri, []).append(artifact)
+    uri = ref
+    if uri not in by_uri:
+        suffix = sorted(candidate for candidate in by_uri if candidate.endswith("/" + ref))
+        if len(suffix) > 1:
+            lines = [f"{len(suffix)} source uris match {ref!r}:"]
+            lines.extend(f"  {candidate}" for candidate in suffix)
+            lines.append("pass the full uri")
+            raise CliError("\n".join(lines))
+        if not suffix:
+            return None
+        uri = suffix[0]
+    return max(by_uri[uri], key=lambda artifact: artifact.seq)
+
+
+def _match_label(kind: str, obj) -> str:
+    """One line naming an ambiguous match, for the ``view`` error."""
+    if kind == "topic":
+        label = f"topic {obj.id}"
+        return label + (f' "{obj.name}"' if obj.name else "")
+    if kind == "artifact":
+        label = f"artifact {_short(obj.digest, False)}"
+        return label + (f"  {obj.source_uri}" if obj.source_uri else "")
+    if kind == "belief":
+        return f"belief {_short(obj.digest, False)}"
+    return f"fact {obj.kind} {obj.claim!r} = {obj.value!r}"
+
+
+def _resolve_ref(
+    folded: Fold,
+    ref: str,
+    kind_hint: str | None = None,
+    fact_kind: str | None = None,
+    *,
+    collapse_facts: bool = False,
+):
+    """Resolve a navigation reference to ``(kind, object)`` from the fold.
+
+    Resolution order is independent per type, then ambiguity is reported:
+    a 64-hex string can be a belief digest, an artifact digest *and* a fact
+    claim id (all three are sha256), so the caller may pin ``--type``. Digest
+    prefixes are accepted from four hex characters; source URIs are the last
+    resort, so a claim string that looks like a path still resolves as a fact.
+
+    ``collapse_facts`` is for callers whose subject is the *claim id* alone
+    (``links``): two facts that share a claim id with different kinds still
+    name one link subject, so they are not an ambiguity there.
+    """
+    matches: list[tuple[str, object]] = []
+
+    if fact_kind is not None:
+        if kind_hint not in (None, "fact"):
+            raise CliError("--fact-kind applies to facts; use --type fact or drop --type")
+        kind_hint = "fact"
+
+    def add(kind: str, obj) -> None:
+        if not any(kind == seen_kind and obj is seen for seen_kind, seen in matches):
+            matches.append((kind, obj))
+
+    if kind_hint in (None, "topic"):
+        for topic_id in _topic_matches(folded, ref):
+            add("topic", folded.topics[topic_id])
+    if kind_hint in (None, "belief"):
+        for digest, belief in folded.beliefs.items():
+            if _matches_id(ref, digest):
+                add("belief", belief)
+    if kind_hint in (None, "artifact"):
+        for digest, artifact in folded.artifacts.items():
+            if _matches_id(ref, digest):
+                add("artifact", artifact)
+    if kind_hint in (None, "fact"):
+        for (fkind, _cid), fact in folded.facts.items():
+            # Name facts are organizational records; a name resolves to its
+            # topic (or through `names`), never to the registry fact itself.
+            # `--type fact` can still reach one deliberately.
+            if kind_hint is None and fkind == FactKind.NAME:
+                continue
+            if fact_kind is not None and fkind != FactKind(fact_kind):
+                continue
+            if fact.claim == ref or _matches_id(ref, fact.claim_id):
+                add("fact", fact)
+    if collapse_facts and matches and all(kind == "fact" for kind, _ in matches):
+        matches[:] = matches[:1]
+    if not matches and kind_hint in (None, "artifact"):
+        artifact = _artifact_by_uri(folded, ref)
+        if artifact is not None:
+            add("artifact", artifact)
+
+    if len(matches) > 1:
+        lines = [f"ambiguous reference {ref!r}; it matches:"]
+        lines.extend(f"  {_match_label(kind, obj)}" for kind, obj in matches)
+        hint = "--type topic|artifact|belief|fact"
+        if any(kind == "fact" for kind, _ in matches):
+            hint += " --fact-kind value|decision|membership|name"
+        lines.append(f"narrow it with {hint}")
+        raise CliError("\n".join(lines))
+    if not matches:
+        wanted = f"no {kind_hint} matches" if kind_hint else "no record matches"
+        raise CliError(f"{wanted} {ref!r}")
+    return matches[0]
+
+
+def _topic_ref(folded: Fold, topic_id: str) -> str:
+    """A topic id, marked when the topic no longer exists (an orphaned edge)."""
+    return topic_id if topic_id in folded.topics else f"{topic_id} (orphaned)"
+
+
+def _filed_in(folded: Fold, item_id: str) -> list[str]:
+    """The topics an item is filed in (reverse membership)."""
+    return sorted(
+        topic_id for topic_id, items in folded.membership.items() if item_id in items
+    )
+
+
+def _sensitivity_json(folded: Fold, digest: str) -> dict | None:
+    if digest not in folded.sensitivity:
+        return None
+    return {"level": folded.sensitivity[digest]}
+
+
+def _sensitivity_label(folded: Fold, digest: str) -> str | None:
+    if digest not in folded.sensitivity:
+        return None
+    level = folded.sensitivity[digest]
+    return f"marked ({level})" if level else "marked"
+
+
+def _clip(text: str, limit: int) -> str:
+    return text[:limit] + "..." if len(text) > limit else text
+
+
+def _span_text(contract: Contract, span: Span, limit: int = 120) -> str:
+    """The cited bytes as one clipped line; a bad pointer never breaks a view."""
+    try:
+        data = contract.resolve(span)
+    except KeyError:
+        return "(blob missing from the CAS)"
+    except ValueError as error:
+        return f"(span unreadable: {error})"
+    return _clip(" ".join(data.decode("utf-8", errors="replace").split()), limit)
+
+
+def _link_target_label(folded: Fold, link) -> str:
+    """A link target's kind when it is an artifact, else its live type."""
+    if link.target_kind:
+        return str(link.target_kind)
+    if link.target.hash in folded.beliefs:
+        return "belief"
+    if link.target.hash in folded.artifacts:
+        return "artifact"
+    return "unresolved"
+
+
+def _belief_links(folded: Fold, digest: str) -> list:
+    return [link for link in folded.links if link.claim == digest]
+
+
+def _superseding(folded: Fold, digest: str) -> list[str]:
+    return sorted(
+        belief.digest
+        for belief in folded.beliefs.values()
+        if belief.supersedes == digest
+    )
+
+
+def _belief_prose(contract: Contract, digest: str) -> str:
+    try:
+        return contract.resolve(digest).decode("utf-8", errors="replace")
+    except KeyError:
+        return "(prose missing from the CAS)"
+
+
+def _artifact_versions(log: Log, folded: Fold, uri: str) -> list[dict]:
+    """Every recorded arrival for one source URI, newest first."""
+    versions = []
+    for event in log.events():
+        if event.type != EventType.ARTIFACT_ARRIVED:
+            continue
+        if event.payload.get("source_uri") != uri:
+            continue
+        digest = event.payload["sha256"]
+        versions.append(
+            {
+                "seq": event.seq,
+                "digest": digest,
+                "size": event.payload.get("size"),
+                "created_at": event.created_at,
+                "live": digest in folded.artifacts,
+            }
+        )
+    versions.sort(key=lambda row: row["seq"], reverse=True)
+    return versions
+
+
+def _fact_history(log: Log, fact) -> list[dict]:
+    """Every add/replace event behind one fact (the fold keeps only the latest)."""
+    events = list(log.events())
+    withdrawn = {
+        event.payload["target"]
+        for event in events
+        if event.type == EventType.WITHDRAW
+    }
+    history = []
+    for event in events:
+        if event.type not in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
+            continue
+        payload = event.payload
+        if FactKind(payload["kind"]) != fact.kind:
+            continue
+        if claim_id(payload["claim"]) != fact.claim_id:
+            continue
+        history.append(
+            {
+                "seq": event.seq,
+                "type": str(event.type),
+                "value": payload["value"],
+                "author": event.author,
+                "created_at": event.created_at,
+                "live": event.hash not in withdrawn,
+            }
+        )
+    return history
+
+
+def _topic_items(folded: Fold, topic_id: str) -> tuple[list, list, list, list]:
+    """Split a topic's filed items into (artifacts, beliefs, facts, unresolved).
+
+    Membership facts are not validated for item resolvability at the gate, so
+    a stale filing is possible; it is reported rather than dropped.
+    """
+    artifacts, beliefs, facts, unresolved = [], [], [], []
+    for item in sorted(folded.membership.get(topic_id, ())):
+        if item in folded.artifacts:
+            artifacts.append(folded.artifacts[item])
+        elif item in folded.beliefs:
+            beliefs.append(folded.beliefs[item])
+        else:
+            matched = [fact for fact in folded.facts.values() if fact.claim_id == item]
+            if matched:
+                facts.extend(matched)
+            else:
+                unresolved.append(item)
+    return artifacts, beliefs, facts, unresolved
+
+
+def _link_json(link, folded: Fold, contract: Contract) -> dict:
+    return {
+        "claim": link.claim,
+        "relation": str(link.relation),
+        "target": link.target.to_pointer(),
+        "target_kind": str(link.target_kind) if link.target_kind else None,
+        "target_type": (
+            "artifact"
+            if link.target.hash in folded.artifacts
+            else "belief"
+            if link.target.hash in folded.beliefs
+            else None
+        ),
+        "excerpt": _span_text(contract, link.target),
+        "author": link.author,
+        "event_seq": link.seq,
+    }
+
+
+def _topic_json(topic, folded: Fold, contract: Contract) -> dict:
+    artifacts, beliefs, facts, unresolved = _topic_items(folded, topic.id)
+    return {
+        "seq": folded.seq,
+        "type": "topic",
+        "id": topic.id,
+        "name": topic.name,
+        "parents": _topic_parents(folded, topic.id),
+        "ancestors": sorted(topic.ancestors(folded.topics)),
+        "subtopics": sorted(topic.subtopics),
+        "see_also": sorted(topic.see_also),
+        "orphaned": sorted(
+            topic_id
+            for topic_id in topic.subtopics | topic.see_also
+            if topic_id not in folded.topics
+        ),
+        "artifacts": [
+            {
+                "digest": artifact.digest,
+                "kind": str(artifact.kind) if artifact.kind else None,
+                "mime": artifact.mime,
+                "size": artifact.size,
+                "source_uri": artifact.source_uri,
+            }
+            for artifact in artifacts
+        ],
+        "beliefs": [
+            {
+                "digest": belief.digest,
+                "standing": belief.standing,
+                "current": belief.current,
+                "excerpt": _excerpt(contract, belief.digest),
+            }
+            for belief in beliefs
+        ],
+        "facts": [
+            {
+                "claim_id": fact.claim_id,
+                "claim": fact.claim,
+                "kind": str(fact.kind),
+                "value": fact.value,
+            }
+            for fact in facts
+        ],
+        "unresolved": unresolved,
+    }
+
+
+def _belief_json(belief, folded: Fold, contract: Contract) -> dict:
+    return {
+        "seq": folded.seq,
+        "type": "belief",
+        "digest": belief.digest,
+        "author": belief.author,
+        "event_seq": belief.seq,
+        "standing": belief.standing,
+        "current": belief.current,
+        "supersedes": belief.supersedes,
+        "superseded_by": _superseding(folded, belief.digest),
+        "sensitivity": _sensitivity_json(folded, belief.digest),
+        "prose": _belief_prose(contract, belief.digest),
+        "filed_in": _filed_in(folded, belief.digest),
+        "links": [
+            _link_json(link, folded, contract)
+            for link in _belief_links(folded, belief.digest)
+        ],
+        "links_in": [
+            _link_json(link, folded, contract)
+            for link in folded.links
+            if link.target.hash == belief.digest
+        ],
+    }
+
+
+def _artifact_json(artifact, folded: Fold, log: Log, contract: Contract) -> dict:
+    incoming = [link for link in folded.links if link.target.hash == artifact.digest]
+    return {
+        "seq": folded.seq,
+        "type": "artifact",
+        "digest": artifact.digest,
+        "author": artifact.author,
+        "event_seq": artifact.seq,
+        "kind": str(artifact.kind) if artifact.kind else None,
+        "mime": artifact.mime,
+        "size": artifact.size,
+        "source_uri": artifact.source_uri,
+        "sensitivity": _sensitivity_json(folded, artifact.digest),
+        "filed_in": _filed_in(folded, artifact.digest),
+        "links_in": [
+            _link_json(link, folded, contract) for link in incoming
+        ],
+        "versions": (
+            _artifact_versions(log, folded, artifact.source_uri)
+            if artifact.source_uri
+            else []
+        ),
+    }
+
+
+def _fact_json(fact, folded: Fold, log: Log, contract: Contract) -> dict:
+    pair = (
+        parse_membership_key(fact.claim)
+        if fact.kind == FactKind.MEMBERSHIP
+        else None
+    )
+    return {
+        "seq": folded.seq,
+        "type": "fact",
+        "claim_id": fact.claim_id,
+        "claim": fact.claim,
+        "kind": str(fact.kind),
+        "value": fact.value,
+        "membership": {"topic": pair[0], "item": pair[1]} if pair else None,
+        "author": fact.author,
+        "event_seq": fact.seq,
+        "sensitivity": _sensitivity_json(folded, fact.claim_id),
+        "filed_in": _filed_in(folded, fact.claim_id),
+        "cites": [
+            {**span.to_pointer(), "text": _span_text(contract, span)}
+            for span in fact.cites or []
+        ],
+        "links": [
+            _link_json(link, folded, contract)
+            for link in folded.links
+            if link.claim == fact.claim_id
+        ],
+        "history": _fact_history(log, fact),
+    }
+
+
+def _topic_text(topic, folded: Fold, contract: Contract, *, full: bool) -> str:
+    lines = [f"topic {topic.id}" + (f'  "{topic.name}"' if topic.name else "")]
+    parents = _topic_parents(folded, topic.id)
+    if parents:
+        lines.append("  parents: " + ", ".join(parents))
+    if topic.subtopics:
+        lines.append(
+            "  subtopics: "
+            + ", ".join(_topic_ref(folded, child) for child in sorted(topic.subtopics))
+        )
+    if topic.see_also:
+        lines.append(
+            "  see-also: "
+            + ", ".join(_topic_ref(folded, peer) for peer in sorted(topic.see_also))
+        )
+    artifacts, beliefs, facts, unresolved = _topic_items(folded, topic.id)
+    if not (artifacts or beliefs or facts or unresolved):
+        lines.append("  (no filed items)")
+    if artifacts:
+        lines.append(f"  artifacts ({len(artifacts)})")
+        for artifact in artifacts:
+            bits = [f"[{artifact.kind}]" if artifact.kind else "[artifact]"]
+            if artifact.size is not None:
+                bits.append(f"{artifact.size} B")
+            if artifact.mime:
+                bits.append(artifact.mime)
+            if artifact.source_uri:
+                bits.append(artifact.source_uri)
+            lines.append(f"    {_short(artifact.digest, full)}  " + "  ".join(bits))
+    if beliefs:
+        lines.append(f"  beliefs ({len(beliefs)})")
+        for belief in beliefs:
+            mark = "[current]" if belief.current else "[superseded]"
+            lines.append(
+                f'    {belief.standing:<15} {_short(belief.digest, full)}  {mark}  '
+                f'"{_excerpt(contract, belief.digest)}"'
+            )
+    if facts:
+        lines.append(f"  facts ({len(facts)})")
+        for fact in facts:
+            pair = (
+                parse_membership_key(fact.claim)
+                if fact.kind == FactKind.MEMBERSHIP
+                else None
+            )
+            if pair is not None:
+                lines.append(f"    membership  {pair[0]} <- {_short(pair[1], full)}")
+            else:
+                lines.append(f"    {fact.kind!s:<10} {fact.claim} = {fact.value!r}")
+    if unresolved:
+        lines.append(f"  unresolved ({len(unresolved)})")
+        for item in unresolved:
+            lines.append(f"    {_short(item, full)}")
+    return "\n".join(lines)
+
+
+def _belief_text(belief, folded: Fold, contract: Contract, *, full: bool) -> str:
+    lines = [f"belief {_short(belief.digest, full)}  (event seq {belief.seq})"]
+    lines.append(f"  author: {belief.author}")
+    lines.append(f"  standing: {belief.standing}")
+    if belief.current:
+        lines.append("  current: yes")
+    else:
+        successors = _superseding(folded, belief.digest)
+        lines.append(
+            "  current: no — superseded by "
+            + ", ".join(_short(digest, full) for digest in successors)
+        )
+    if belief.supersedes is not None:
+        lines.append(f"  supersedes: {_short(belief.supersedes, full)}")
+    mark = _sensitivity_label(folded, belief.digest)
+    if mark:
+        lines.append(f"  sensitivity: {mark}")
+    filed = _filed_in(folded, belief.digest)
+    if filed:
+        lines.append("  filed in: " + ", ".join(filed))
+    lines.append("  prose:")
+    lines.extend("    " + line for line in _belief_prose(contract, belief.digest).splitlines())
+    links = _belief_links(folded, belief.digest)
+    lines.append(f"  links out ({len(links)})")
+    for link in links:
+        span = f"[{link.target.offset}..{link.target.offset + link.target.length})"
+        lines.append(
+            f"    {link.relation!s:<12} -> {_short(link.target.hash, full)}"
+            f"  [{_link_target_label(folded, link)}]  {span}"
+            f'  "{_span_text(contract, link.target)}"'
+        )
+    incoming = [link for link in folded.links if link.target.hash == belief.digest]
+    lines.append(f"  links in ({len(incoming)})")
+    for link in incoming:
+        span = f"[{link.target.offset}..{link.target.offset + link.target.length})"
+        lines.append(
+            f"    {link.relation!s:<12} <- {_short(link.claim, full)}"
+            f"  {span}  \"{_span_text(contract, link.target)}\""
+        )
+    return "\n".join(lines)
+
+
+def _artifact_text(artifact, folded: Fold, log: Log, contract: Contract, *, full: bool) -> str:
+    lines = [f"artifact {_short(artifact.digest, full)}  (event seq {artifact.seq})"]
+    head = []
+    if artifact.kind:
+        head.append(f"kind: {artifact.kind}")
+    if artifact.mime:
+        head.append(f"mime: {artifact.mime}")
+    if artifact.size is not None:
+        head.append(f"size: {artifact.size} B")
+    if head:
+        lines.append("  " + "  ".join(head))
+    if artifact.source_uri:
+        lines.append(f"  uri: {artifact.source_uri}")
+    lines.append(f"  author: {artifact.author}")
+    mark = _sensitivity_label(folded, artifact.digest)
+    if mark:
+        lines.append(f"  sensitivity: {mark}")
+    filed = _filed_in(folded, artifact.digest)
+    if filed:
+        lines.append("  filed in: " + ", ".join(filed))
+    incoming = [link for link in folded.links if link.target.hash == artifact.digest]
+    lines.append(f"  links in ({len(incoming)})")
+    for link in incoming:
+        span = f"[{link.target.offset}..{link.target.offset + link.target.length})"
+        lines.append(
+            f"    {link.relation!s:<12} {_short(link.claim, full)} -> {span}"
+            f'  "{_span_text(contract, link.target)}"'
+        )
+    versions = (
+        _artifact_versions(log, folded, artifact.source_uri)
+        if artifact.source_uri
+        else []
+    )
+    if len(versions) > 1:
+        lines.append(f"  versions ({len(versions)})")
+        for row in versions:
+            size = f'{row["size"]} B' if row["size"] is not None else "-"
+            status = "live" if row["live"] else "withdrawn"
+            lines.append(
+                f'    seq {row["seq"]:<5} {_short(row["digest"], full)}  '
+                f'{size:>9}  {status}'
+            )
+    return "\n".join(lines)
+
+
+def _fact_text(fact, folded: Fold, log: Log, contract: Contract, *, full: bool) -> str:
+    pair = (
+        parse_membership_key(fact.claim)
+        if fact.kind == FactKind.MEMBERSHIP
+        else None
+    )
+    if pair is not None:
+        title = f"fact membership  {pair[0]} <- {_short(pair[1], full)}"
+    elif fact.kind == FactKind.NAME:
+        title = f"fact name  {fact.claim!r} -> {fact.value}"
+    else:
+        title = f"fact {fact.kind}  {fact.claim}"
+    lines = [f"{title}  (event seq {fact.seq})"]
+    lines.append(f"  value: {fact.value!r}")
+    lines.append(f"  author: {fact.author}")
+    mark = _sensitivity_label(folded, fact.claim_id)
+    if mark:
+        lines.append(f"  sensitivity: {mark}")
+    filed = _filed_in(folded, fact.claim_id)
+    if filed:
+        lines.append("  filed in: " + ", ".join(filed))
+    cites = fact.cites or []
+    if cites:
+        lines.append(f"  cites ({len(cites)})")
+        for span in cites:
+            lines.append(
+                f"    {_short(span.hash, full)}"
+                f" [{span.offset}..{span.offset + span.length})"
+                f'  "{_span_text(contract, span)}"'
+            )
+    links = [link for link in folded.links if link.claim == fact.claim_id]
+    if links:
+        lines.append(f"  links out ({len(links)})")
+        for link in links:
+            span = f"[{link.target.offset}..{link.target.offset + link.target.length})"
+            lines.append(
+                f"    {link.relation!s:<12} -> {_short(link.target.hash, full)}"
+                f"  [{_link_target_label(folded, link)}]  {span}"
+                f'  "{_span_text(contract, link.target)}"'
+            )
+    history = _fact_history(log, fact)
+    if len(history) > 1:
+        lines.append(f"  history ({len(history)})")
+        for row in history:
+            status = "" if row["live"] else "  (withdrawn)"
+            lines.append(
+                f'    seq {row["seq"]:<5} {row["type"]:<14} '
+                f'{row["value"]!r}  {row["author"]}{status}'
+            )
+    return "\n".join(lines)
+
+
+def _cmd_topics(args) -> int:
+    contract, _ = _open(Path(args.root).expanduser())
+    folded = contract.fold()
+    if args.as_json:
+        payload = {
+            "seq": folded.seq,
+            "topics": [
+                {
+                    "id": topic_id,
+                    "name": folded.topics[topic_id].name,
+                    "items": len(folded.membership.get(topic_id, ())),
+                    "subtopics": sorted(folded.topics[topic_id].subtopics),
+                    "see_also": sorted(folded.topics[topic_id].see_also),
+                    "parents": _topic_parents(folded, topic_id),
+                }
+                for topic_id in sorted(folded.topics)
+            ],
+            "misc": folded.misc,
+        }
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return EXIT_OK
+
+    if not folded.topics:
+        print("no topics")
+        return EXIT_OK
+    print(f"topics ({len(folded.topics)})")
+    ordered = sorted(
+        folded.topics,
+        key=lambda topic_id: (folded.topics[topic_id].name or topic_id, topic_id),
+    )
+    for topic_id in ordered:
+        topic = folded.topics[topic_id]
+        bits = [f"{len(folded.membership.get(topic_id, ()))} items"]
+        if topic.subtopics:
+            bits.append(f"{len(topic.subtopics)} subtopics")
+        if topic.see_also:
+            bits.append(f"{len(topic.see_also)} see-also")
+        parents = _topic_parents(folded, topic_id)
+        if parents:
+            bits.append("parents: " + ", ".join(parents))
+        label = f' "{topic.name}"' if topic.name else ""
+        print(f"  {topic_id}{label}  ({', '.join(bits)})")
+    if folded.misc:
+        print(f"\nmisc: {len(folded.misc)} unfiled items (see `bonsai fold`)")
+    return EXIT_OK
+
+
+def _cmd_edges(args) -> int:
+    contract, log = _open(Path(args.root).expanduser())
+    folded = contract.fold()
+    topic = _resolve_topic(folded, args.topic) if args.topic is not None else None
+
+    events = list(log.events())
+    withdrawn = {
+        event.payload["target"]
+        for event in events
+        if event.type == EventType.WITHDRAW
+    }
+    rows = []
+    for event in events:
+        if event.type != EventType.EDGE or event.hash in withdrawn:
+            continue
+        payload = event.payload
+        source, target = payload["from"], payload["to"]
+        if topic is not None and topic not in (source, target):
+            continue
+        rows.append(
+            {
+                "hash": event.hash,
+                "seq": event.seq,
+                "relation": str(payload["relation"]),
+                "from": source,
+                "to": target,
+                "author": event.author,
+                "orphaned": (
+                    source not in folded.topics or target not in folded.topics
+                ),
+            }
+        )
+
+    if args.as_json:
+        payload = {"seq": folded.seq, "topic": topic, "edges": rows}
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return EXIT_OK
+
+    header = (
+        f"edges ({len(rows)})" if topic is None else f"edges for {topic} ({len(rows)})"
+    )
+    print(header)
+    for row in rows:
+        orphan = "  (orphaned)" if row["orphaned"] else ""
+        print(
+            f"  seq {row['seq']:<5} {_short(row['hash'], args.full):<12} "
+            f"{row['relation']:<9} {row['from']} -> {row['to']}  "
+            f"{row['author']}{orphan}"
+        )
+    return EXIT_OK
+
+
+def _cmd_view(args) -> int:
+    contract, log = _open(Path(args.root).expanduser())
+    folded = contract.fold()
+    kind, obj = _resolve_ref(folded, args.ref, args.type, args.fact_kind)
+    if args.as_json:
+        if kind == "topic":
+            payload = _topic_json(obj, folded, contract)
+        elif kind == "belief":
+            payload = _belief_json(obj, folded, contract)
+        elif kind == "artifact":
+            payload = _artifact_json(obj, folded, log, contract)
+        else:
+            payload = _fact_json(obj, folded, log, contract)
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return EXIT_OK
+    if kind == "topic":
+        print(_topic_text(obj, folded, contract, full=args.full))
+    elif kind == "belief":
+        print(_belief_text(obj, folded, contract, full=args.full))
+    elif kind == "artifact":
+        print(_artifact_text(obj, folded, log, contract, full=args.full))
+    else:
+        print(_fact_text(obj, folded, log, contract, full=args.full))
+    return EXIT_OK
+
+
+def _cmd_links(args) -> int:
+    contract, _ = _open(Path(args.root).expanduser())
+    folded = contract.fold()
+    kind, obj = _resolve_ref(folded, args.ref, args.type, collapse_facts=True)
+    if kind == "topic":
+        raise CliError(
+            "links works for a belief, artifact, or fact; use `view` for a topic"
+        )
+    if kind in ("artifact", "belief"):
+        anchor = obj.digest
+    else:
+        anchor = obj.claim_id
+    outgoing = [link for link in folded.links if link.claim == anchor]
+    incoming = [link for link in folded.links if link.target.hash == anchor]
+
+    if args.as_json:
+        payload = {
+            "seq": folded.seq,
+            "ref": anchor,
+            "type": kind,
+            "outgoing": [_link_json(link, folded, contract) for link in outgoing],
+            "incoming": [_link_json(link, folded, contract) for link in incoming],
+        }
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return EXIT_OK
+
+    label = str(obj.kind) if kind == "fact" else kind
+    lines = [f"links for {_short(anchor, args.full)}  ({label})"]
+    lines.append(f"  outgoing ({len(outgoing)})")
+    for link in outgoing:
+        lines.append(
+            f"    {link.relation!s:<12} -> {_short(link.target.hash, args.full)}"
+            f"  [{_link_target_label(folded, link)}]  seq {link.seq}"
+            f'  "{_span_text(contract, link.target)}"'
+        )
+    lines.append(f"  incoming ({len(incoming)})")
+    for link in incoming:
+        lines.append(
+            f"    {link.relation!s:<12} <- {_short(link.claim, args.full)}"
+            f"  seq {link.seq}  \"{_span_text(contract, link.target)}\""
+        )
+    print("\n".join(lines))
+    return EXIT_OK
+
+
+def _cmd_names(args) -> int:
+    contract, _ = _open(Path(args.root).expanduser())
+    folded = contract.fold()
+    if args.name is None:
+        if args.as_json:
+            payload = {
+                "seq": folded.seq,
+                "names": dict(sorted(folded.names.items())),
+            }
+            print(json.dumps(payload, indent=2, sort_keys=True))
+            return EXIT_OK
+        if not folded.names:
+            print("name registry is empty")
+            return EXIT_OK
+        print(f"names ({len(folded.names)})")
+        for name in sorted(folded.names):
+            print(f"  {name!r} -> {folded.names[name]}")
+        return EXIT_OK
+
+    target = folded.names.get(args.name)
+    if target is None:
+        topic_matches = _topic_matches(folded, args.name)
+        if len(topic_matches) > 1:
+            raise CliError(
+                f"ambiguous name {args.name!r}; matches topics: "
+                + ", ".join(topic_matches)
+            )
+        if topic_matches:
+            target = topic_matches[0]
+    if target is None:
+        raise CliError(f"no name or topic matches {args.name!r}")
+    if args.as_json:
+        print(json.dumps({"name": args.name, "id": target}, indent=2, sort_keys=True))
+    else:
+        print(target)
+    return EXIT_OK
+
+
 def _cmd_fold(args) -> int:
     contract, _ = _open(Path(args.root).expanduser())
     if args.as_json:
@@ -633,9 +1710,74 @@ def _cmd_history(args) -> int:
     return EXIT_OK
 
 
+def _resolve_blob_digest(folded: Fold, spec: str) -> str:
+    """A full digest, or a unique prefix of a live artifact/belief digest.
+
+    A full digest passes through untouched so ``show`` keeps serving any blob
+    in the CAS (including unreferenced ``put`` bytes); a prefix resolves only
+    against the fold's live content.
+    """
+    if len(spec) == 64 and _is_hex_prefix(spec):
+        return spec
+    if not _is_hex_prefix(spec):
+        raise CliError(f"not a digest or unique digest prefix: {spec!r}")
+    candidates = sorted(set(folded.artifacts) | set(folded.beliefs))
+    matches = [digest for digest in candidates if digest.startswith(spec.lower())]
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        raise CliError(f"no live artifact or belief digest starts with {spec!r}")
+    lines = [f"{len(matches)} live digests start with {spec!r}; pass more characters:"]
+    lines.extend(f"  {digest}" for digest in matches)
+    raise CliError("\n".join(lines))
+
+
+def _span_from_spec(contract: Contract, folded: Fold, spec: str) -> Span:
+    """Parse ``HASH[:OFFSET[:LENGTH]]`` into a Span; length defaults to the end."""
+    parts = spec.split(":")
+    if len(parts) > 3:
+        raise CliError(f"bad span {spec!r} (expected HASH[:OFFSET[:LENGTH]])")
+    digest = _resolve_blob_digest(folded, parts[0])
+    try:
+        offset = int(parts[1]) if len(parts) > 1 and parts[1] else 0
+        length = int(parts[2]) if len(parts) > 2 and parts[2] else None
+    except ValueError:
+        raise CliError(f"bad span {spec!r} (offsets must be integers)") from None
+    if offset < 0 or (length is not None and length < 0):
+        raise CliError("span offset and length must be non-negative")
+    if length is None:
+        length = _blob_size(contract, digest) - offset
+        if length < 0:
+            raise CliError(f"offset {offset} is past the end of the blob")
+    return Span(digest, offset, length)
+
+
+def _resolve_span(contract: Contract, span: Span) -> bytes:
+    try:
+        return contract.resolve(span)
+    except KeyError:
+        raise CliError(f"no blob {span.hash[:12]} in the CAS") from None
+    except ValueError as error:
+        raise CliError(str(error)) from None
+
+
 def _cmd_show(args) -> int:
+    if (args.digest is None) == (args.uri is None):
+        raise CliError("give exactly one of a digest/span or --uri")
     contract, _ = _open(Path(args.root).expanduser())
-    data = _resolve_blob(contract, args.digest)
+    if args.uri is not None:
+        artifact = _artifact_by_uri(contract.fold(), args.uri)
+        if artifact is None:
+            raise CliError(f"no live artifact source matches {args.uri!r}")
+        data = _resolve_blob(contract, artifact.digest)
+    elif ":" in args.digest:
+        folded = contract.fold()
+        data = _resolve_span(contract, _span_from_spec(contract, folded, args.digest))
+    elif len(args.digest) == 64 and _is_hex_prefix(args.digest):
+        # A full digest names a blob directly; no fold needed to restore it.
+        data = _resolve_blob(contract, args.digest)
+    else:
+        data = _resolve_blob(contract, _resolve_blob_digest(contract.fold(), args.digest))
     if args.out:
         _write_restored(args.out, data)
         print(f"wrote {len(data)} bytes to {args.out}")
