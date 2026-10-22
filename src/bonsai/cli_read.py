@@ -314,11 +314,17 @@ def _cmd_search(args) -> int:
     contract, _ = _open(_store_root(args))
     folded = contract.fold()
     only = set(args.only) if args.only else None
+    kinds = set(args.kinds) if args.kinds else None
+    if kinds is not None:
+        if only is not None and only != {"artifact"}:
+            raise CliError("--kind is artifact-only; use --in artifact or omit --in")
+        only = {"artifact"}
     hits = search(
         folded,
         contract.resolve,
         args.query,
         only=only,
+        kinds=kinds,
         case_sensitive=args.case_sensitive,
     )
     hits = hits[: max(0, args.limit)]

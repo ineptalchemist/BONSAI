@@ -437,6 +437,15 @@ def _parser() -> argparse.ArgumentParser:
         help="restrict to a record type (repeatable; default: all)",
     )
     search_parser.add_argument(
+        "--kind",
+        dest="kinds",
+        action="append",
+        choices=[member.value for member in ArtifactKind],
+        default=None,
+        metavar="KIND",
+        help="restrict to an artifact provenance kind (repeatable; implies artifacts only)",
+    )
+    search_parser.add_argument(
         "--limit", type=int, default=50, help="maximum results (default: %(default)s)"
     )
     search_parser.add_argument(

@@ -159,6 +159,7 @@ uv run bonsai --author human approve <proposal>    # accept it (re-runs the gate
 
 uv run bonsai search retrieval                     # find records containing a term
 uv run bonsai search retrieval --in belief --json  # narrow the type, full ids for machines
+uv run bonsai search retrieval --kind schema       # only schema artifacts
 
 uv run bonsai --author human sync ~/notes_directory --kind note --exclude "agent_research/*"  # commit note versions
 uv run bonsai history notes_directory/design/x.md                   # a source's version history
@@ -247,8 +248,10 @@ and reports each hit with the field that matched and a snippet. It is a
 **filter, not a ranker**: results come back in a fixed order (type, then most
 recent first), and nothing on the read path calls a model. Relevance, ranking,
 and composition belong to taproot (or any reader built on the contract).
-`--in TYPE` narrows the scope, `--limit` caps it, `--case-sensitive` turns off
-the default case-insensitive matching, and `--json` gives full ids.
+`--in TYPE` narrows the scope, `--kind KIND` narrows artifacts by provenance
+kind (repeatable, and artifact-only by implication), `--limit` caps it,
+`--case-sensitive` turns off the default case-insensitive matching, and
+`--json` gives full ids.
 
 `plant <name>` creates and registers a **Trunk** — a fully independent store
 with its own CAS and log, the way an Obsidian vault is a separate container of

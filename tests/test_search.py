@@ -131,6 +131,28 @@ def test_only_narrows_the_type(log, cas, contract):
     assert [hit.type for hit in search(folded, contract.resolve, "alpha", only={"artifact"})] == ["artifact"]
 
 
+def test_kind_narrows_artifacts_and_implies_artifact_only(log, cas, contract):
+    schema = arrive(log, cas, b"shared guide", "guide.md", "schema")
+    note = arrive(log, cas, b"shared note", "note.md", "note")
+    unkinded = arrive(log, cas, b"shared raw", "raw.md")
+    believe(log, cas, "shared belief")
+    topic(log, "shared")
+
+    folded = fold(log)
+    hits = search(folded, contract.resolve, "shared", kinds={"schema"})
+    assert [hit.digest for hit in hits] == [schema]
+    assert hits[0].type == "artifact"
+    assert hits[0].kind == "schema"
+
+    # non-artifacts never match a kind filter; an unkinded artifact never does
+    assert {hit.type for hit in hits} == {"artifact"}
+    assert {hit.digest for hit in search(folded, contract.resolve, "shared", kinds={"note"})} == {note}
+    assert unkinded not in {
+        hit.digest
+        for hit in search(folded, contract.resolve, "shared", kinds={"schema", "note"})
+    }
+
+
 def test_empty_and_unmatched_queries(log, cas, contract):
     believe(log, cas, "something")
     folded = fold(log)
@@ -213,6 +235,41 @@ def test_cli_search_flags(tmp_path, capsys):
 
     assert main(["--root", root, "search", "ALPHA", "--case-sensitive"]) == 0
     assert "no matches" in capsys.readouterr().out
+
+
+def test_cli_search_kind_filter(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    guide = tmp_path / "guide.md"
+    guide.write_text("retrieval guide")
+    note = tmp_path / "note.md"
+    note.write_text("retrieval note")
+    assert main(["--root", root, "--author", "human", "arrive", str(guide), "--kind", "schema"]) == 0
+    assert main(["--root", root, "--author", "human", "arrive", str(note), "--kind", "note"]) == 0
+    capsys.readouterr()
+
+    assert main(["--root", root, "search", "retrieval", "--kind", "schema", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert [row["kind"] for row in payload["results"]] == ["schema"]
+
+    assert main([
+        "--root", root, "search", "retrieval",
+        "--kind", "schema", "--kind", "note", "--json",
+    ]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert {row["kind"] for row in payload["results"]} == {"schema", "note"}
+
+    assert main([
+        "--root", root, "search", "retrieval",
+        "--kind", "schema", "--in", "artifact", "--json",
+    ]) == 0
+    assert json.loads(capsys.readouterr().out)["results"]
+
+    assert main([
+        "--root", root, "search", "retrieval",
+        "--kind", "schema", "--in", "belief",
+    ]) == 2
+    assert "--kind is artifact-only" in capsys.readouterr().err
 
 
 def test_cli_search_sensitivity_suffix(tmp_path, capsys):
