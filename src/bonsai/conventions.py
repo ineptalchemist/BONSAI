@@ -6,8 +6,9 @@ gate-enforced — the write already landed, and this says whether it reads as
 intended. Scope is membership and ``_root`` is a naming convention (D9/D64),
 so nothing here privileges an id.
 
-The rules are structural only. Whether a schema is *useful* or *accurate* is a
-reader's judgment; no check reads blob content.
+The rules are structural only — schema conventions plus declared-lineage
+integrity. Whether a schema is *useful* or *accurate* is a reader's judgment;
+no check reads blob content.
 """
 
 from __future__ import annotations
@@ -41,16 +42,12 @@ class Violation:
 def _filed_under_live_topic(folded: Fold, digest: str) -> bool:
     """Whether a version in ``digest``'s lineage is filed under a live topic.
 
-    Membership facts can outlive their topic. A filing under a withdrawn topic
-    keeps the schema out of ``misc`` (``misc`` counts every membership) while no
-    topic displays it, so the check walks the lineage component against the ids
-    of topics that still exist.
+    ``fold.membership`` holds only live-topic filings, but a schema may have
+    been filed at an older version in its lineage, so coverage is the lineage
+    component rather than the digest itself.
     """
     component = lineage_component(digest, folded.superseded_by)
-    return any(
-        component & folded.membership.get(topic_id, set())
-        for topic_id in folded.topics
-    )
+    return any(component & members for members in folded.membership.values())
 
 
 def _unfiled_schemas(folded: Fold) -> list[Violation]:
@@ -150,14 +147,49 @@ def _store_schema_missing(
     return [Violation("store-schema-missing", "_root", message, _WARNING)]
 
 
+def _lineage_dangling(folded: Fold) -> list[Violation]:
+    """A declared ``supersedes`` naming a digest not live in its own pool.
+
+    Lineage is deliberately not resolvability-gated (D34/D62), so the pointer
+    can dangle: the predecessor was never arrived (a typo, or a digest from
+    another store) or was withdrawn. Both are reported; an artifact's dangling
+    pointer also leaves a dead key in ``superseded_by``.
+    """
+    violations: list[Violation] = []
+    for artifact in folded.artifacts.values():
+        target = artifact.supersedes
+        if target is not None and target not in folded.artifacts:
+            violations.append(
+                Violation(
+                    "lineage-dangling",
+                    artifact.digest,
+                    f"supersedes names an artifact that is not live: {target[:12]}",
+                    _WARNING,
+                )
+            )
+    for belief in folded.beliefs.values():
+        target = belief.supersedes
+        if target is not None and target not in folded.beliefs:
+            violations.append(
+                Violation(
+                    "lineage-dangling",
+                    belief.digest,
+                    f"supersedes names a belief that is not live: {target[:12]}",
+                    _WARNING,
+                )
+            )
+    return violations
+
+
 def check(folded: Fold) -> list[Violation]:
-    """Every schema-convention finding, in deterministic order."""
+    """Every schema-convention and lineage finding, in deterministic order."""
     filings = schema_filings(folded)
     violations = (
         _unfiled_schemas(folded)
         + _ambiguous_topics(filings)
         + _kind_drift(folded)
         + _store_schema_missing(folded, filings)
+        + _lineage_dangling(folded)
     )
     violations.sort(key=Violation.sort_key)
     return violations

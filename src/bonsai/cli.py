@@ -516,7 +516,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("verify", help="check chain integrity").set_defaults(handler=_cmd_verify)
 
     check_parser = sub.add_parser(
-        "check", help="report schema-convention findings (read-only)"
+        "check", help="report schema-convention and lineage findings (read-only)"
     )
     check_parser.add_argument(
         "--strict", action="store_true", help="treat warnings as failures"

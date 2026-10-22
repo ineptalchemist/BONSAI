@@ -519,11 +519,11 @@ def _cmd_check(args) -> int:
         return EXIT_REFUSED if failing else EXIT_OK
 
     if not violations:
-        print(f"schema check ok ({len(folded.topics)} topics)")
+        print(f"conventions check ok ({len(folded.topics)} topics)")
         return EXIT_OK
     count = len(violations)
     print(
-        f"schema check ({len(folded.topics)} topics, "
+        f"conventions check ({len(folded.topics)} topics, "
         f"{count} finding{'s' if count != 1 else ''})"
     )
     for violation in violations:

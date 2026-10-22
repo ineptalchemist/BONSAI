@@ -352,13 +352,16 @@ def fold(log: Log, seq: int | None = None) -> Fold:
         latest = latest_name.get(topic_id)
         topic.name = latest[1] if latest is not None else create_names.get(topic_id)
 
-    # Membership: live membership facts file item ids under topic ids.
+    # Membership: live membership facts file item ids under *live* topic ids.
+    # A filing under a withdrawn (or never-created) topic is not a live
+    # membership: it would otherwise keep an item out of `misc` while no topic
+    # displays it. The raw fact stays in `facts`, so the record is inspectable.
     membership: dict[str, set[str]] = {}
     for (kind, _cid), (payload, _author, _seq) in fact_events.items():
         if kind != FactKind.MEMBERSHIP:
             continue
         pair = parse_membership_key(payload["claim"])
-        if pair is not None:
+        if pair is not None and pair[0] in topics:
             membership.setdefault(pair[0], set()).add(pair[1])
 
     # Artifact lineage (D62): a live arrival may name the artifact it replaces.

@@ -117,3 +117,54 @@ def test_missing_root_schema_is_a_warning(log):
     violations = check(fold(log))
     assert _codes(violations) == ["store-schema-missing"]
     assert violations[0].severity == "warning"
+
+
+def test_dangling_artifact_supersedes_is_a_warning(log, cas):
+    _topic(log, "_root")
+    guide, _ = _arrive(log, cas, b"store guide", kind="schema")
+    _file(log, "_root", guide)
+    _arrive(log, cas, b"version two", supersedes="0" * 64)
+    found = [violation for violation in check(fold(log)) if violation.code == "lineage-dangling"]
+    assert len(found) == 1
+    assert found[0].severity == "warning"
+    assert "artifact" in found[0].message
+
+
+def test_dangling_belief_supersedes_is_a_warning(log, cas):
+    _topic(log, "_root")
+    guide, _ = _arrive(log, cas, b"store guide", kind="schema")
+    _file(log, "_root", guide)
+    prose = cas.put(b"a bare claim")
+    assert isinstance(
+        log.append(
+            {
+                "type": "belief-added",
+                "payload": {"sha256": prose, "supersedes": "0" * 64},
+            },
+            "human",
+        ),
+        Accept,
+    )
+    found = [violation for violation in check(fold(log)) if violation.code == "lineage-dangling"]
+    assert len(found) == 1
+    assert "belief" in found[0].message
+
+
+def test_filing_under_a_withdrawn_topic_lands_in_misc(log, cas):
+    _topic(log, "_root")
+    guide, _ = _arrive(log, cas, b"store guide", kind="schema")
+    _file(log, "_root", guide)
+    topic_event = _topic(log, "t1")
+    roadmap, _ = _arrive(log, cas, b"map", kind="schema")
+    _file(log, "t1", roadmap)
+    _withdraw(log, topic_event.hash)
+
+    folded = fold(log)
+    # The filing is no longer a live membership...
+    assert "t1" not in folded.membership
+    # ...so the item is visible again via misc...
+    assert roadmap in folded.misc
+    # ...while the raw fact remains in the registry, inspectable.
+    assert any(
+        fact.claim == membership_key("t1", roadmap) for fact in folded.facts.values()
+    )

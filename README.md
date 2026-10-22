@@ -255,13 +255,14 @@ kind (repeatable, and artifact-only by implication), `--limit` caps it,
 `--case-sensitive` turns off the default case-insensitive matching, and
 `--json` gives full ids.
 
-`check` audits the schema conventions over the fold — read-only and model-free,
-like `search`. It reports a schema filed in no live topic, a topic carrying two
-schema documents, a head whose kind drifted away from `schema`, and a store with
-no root-topic (`_root`) schema. Findings are sorted (errors, then warnings, then
-code, then subject); an error (or any finding under `--strict`) exits `1`. It
-never reads blob content, so whether a schema is *accurate* stays a reader's
-judgment.
+`check` audits schema conventions and declared-lineage integrity over the fold —
+read-only and model-free, like `search`. It reports a schema filed in no live
+topic, a topic carrying two schema documents, a head whose kind drifted away
+from `schema`, a store with no root-topic (`_root`) schema, and a `supersedes`
+that names a digest which is not live (never arrived or withdrawn). Findings are
+sorted (errors, then warnings, then code, then subject); an error (or any
+finding under `--strict`) exits `1`. It never reads blob content, so whether a
+schema is *accurate* stays a reader's judgment.
 
 `plant <name>` creates and registers a **Trunk** — a fully independent store
 with its own CAS and log, the way an Obsidian vault is a separate container of
