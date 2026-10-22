@@ -89,6 +89,7 @@ reconcile, and the taproot integration.
 | `src/bonsai/authority.py` | the authority ladder and default write policy |
 | `src/bonsai/log.py` | the hash-chained log and the write-gate |
 | `src/bonsai/fold.py` | the deterministic projection |
+| `src/bonsai/graph.py` | the topic DAG rendered as Mermaid or Graphviz DOT |
 | `src/bonsai/search.py` | deterministic, model-free text search over the fold |
 | `src/bonsai/contract.py` | the read/write facade (a consumer's only import) |
 | `src/bonsai/checkpoint.py` | verifiable fold snapshots (a cache outside the log) |
@@ -111,6 +112,9 @@ uv run bonsai --author human withdraw <digest> --reason false --text "misread th
 uv run bonsai --author human mark <digest> --level high
 uv run bonsai --author human topic retrieval --name "Retrieval"
 uv run bonsai fold                            # the picture for eyes; --json for machines
+uv run bonsai graph                           # the topic DAG as Mermaid (Obsidian renders it)
+uv run bonsai graph --format dot              # Graphviz DOT, for `dot -Tsvg`
+uv run bonsai graph --format tree             # plain-text tree, no renderer needed
 uv run bonsai log --tail 20
 uv run bonsai verify
 
@@ -166,6 +170,22 @@ two facts sharing one claim key. Every navigation command has `--json` for a
 machine reader (JSON always carries full ids; `--full` only widens the
 human-readable text). `show` takes `HASH:OFFSET[:LENGTH]` — the same grammar as
 `--cite` — or `--uri`, so the exact text behind a link is one command away.
+
+`graph` renders the topic DAG — the `subtopic` hierarchy and `see-also` peers —
+as Mermaid (default), Graphviz DOT, or a plain-text tree. It is a picture of the
+fold, not a new store: read-only, deterministic, and regenerable. Node labels
+are topic names (a truncated id when a topic has none; `--full` shows the whole
+id); `see-also` is one undirected dotted edge per pair; a withdrawn child or
+peer shows up as a `(missing)` stub rather than a silent gap — though an edge
+whose subtopic parent was itself withdrawn is absent from the fold, so `edges`
+is the event-level truth. Mermaid output is raw — no markdown fence — so paste
+it into a fenced `mermaid` block in Obsidian, or pipe it:
+`bonsai graph | mmdc -i - -o graph.svg`. For Graphviz's layout,
+`bonsai graph --format dot | dot -Tsvg > graph.svg`. `--format tree` needs no
+renderer at all: an indented tree with repeated nodes marked `(shared)`, a
+historical cycle marked `(cycle)`, and the `see-also` pairs listed under
+`peers:` — the quick terminal glance, while Mermaid/DOT remain the full
+picture.
 
 `subtopic <parent> <child>` and `see-also <a> <b>` author the topic DAG; both
 arguments resolve id-first, then by unique name. `edges [<topic>]` lists live
