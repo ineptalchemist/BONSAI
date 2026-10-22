@@ -1,4 +1,4 @@
-"""Tests for bonsai.events — the eleven-event schema and structural validation."""
+"""Tests for bonsai.events — the eleven-event model and structural validation."""
 
 from bonsai.events import EventType, validate_event
 from bonsai.identity import sha256_hex
@@ -40,7 +40,7 @@ def test_valid_event_validation():
         assert validate_event(type_, payload) == []
 
 
-def test_schema_covers_all_eleven_types():
+def test_model_covers_all_eleven_types():
     assert set(VALID) == {member.value for member in EventType}
 
 

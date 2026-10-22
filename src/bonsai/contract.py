@@ -46,7 +46,7 @@ class Contract:
     def head_hash(self) -> str | None:
         """The head event's hash, or None on an empty log.
 
-        A string, not an ``Event``: the event schema stays substrate-internal
+        A string, not an ``Event``: the event model stays substrate-internal
         (D23), and this is what a checkpoint binds to.
         """
         head = self._log.head()

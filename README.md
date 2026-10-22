@@ -92,7 +92,7 @@ reconcile, and the taproot integration.
 |---|---|
 | `src/bonsai/identity.py` | sha256, canonical JSON, `Span`, claim ids |
 | `src/bonsai/cas.py` | content-addressed blob store (pluggable backend seam) |
-| `src/bonsai/events.py` | the eleven-event schema and structural validation |
+| `src/bonsai/events.py` | the eleven-event model and structural validation |
 | `src/bonsai/authority.py` | the authority ladder and default write policy |
 | `src/bonsai/log.py` | the hash-chained log and the write-gate |
 | `src/bonsai/fold.py` | the deterministic projection |

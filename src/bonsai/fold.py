@@ -5,7 +5,7 @@ topics, membership, live pools, derived belief standing, the fact registry,
 names, sensitivity inheritance, and ``misc`` — with no model, no network, and
 no mutation. Same log in, same picture out; the chain stays the only truth.
 
-Two v1 conventions this module pins (the schema leaves them to the caller):
+Two v1 conventions this module pins (the event model leaves them to the caller):
 
 - **Membership** facts carry the ``(topic, item)`` pair in the claim key —
   ``membership_key()`` — so latest-wins grouping never collapses a second
