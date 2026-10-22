@@ -297,6 +297,9 @@ def test_cli_exit_codes_are_distinct(tmp_path, capsys, monkeypatch):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(cli, "_cmd_verify", _boom)
+    # dispatch resolves handlers from cli's namespace; pin that assumption so
+    # patching cli_read's real function cannot silently hollow this test out
+    assert cli._parser().parse_args(["verify"]).handler is _boom
     assert cli.main(["--root", root, "verify"]) == 70
     err = capsys.readouterr().err
     assert "internal error" in err

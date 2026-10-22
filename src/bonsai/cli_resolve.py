@@ -1,0 +1,298 @@
+"""Resolve human references to fold and log objects.
+
+Ids, unique names, digest prefixes, spans, source URIs, and event hashes all
+arrive here before a command acts. Resolution is deterministic and refuses
+ambiguity rather than guessing; the rules are shared so every command agrees.
+"""
+
+from __future__ import annotations
+
+from .cli_common import CliError, _blob_size, _short
+from .contract import Contract
+from .events import EventType, FactKind
+from .fold import Fold
+from .identity import Span
+from .log import Log
+
+_PREFIX_MIN = 4  # shortest digest prefix `view`/`show` will resolve
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+
+
+def _is_hex_prefix(value: str) -> bool:
+    return len(value) >= _PREFIX_MIN and all(character in _HEX_DIGITS for character in value)
+
+
+def _matches_id(ref: str, ident: str) -> bool:
+    """Whether ``ref`` is ``ident``, or a unique-enough hex prefix of it.
+
+    A prefix is only considered from four hex characters on, so a stray one-or
+    two-letter reference can never fan out across the whole store.
+    """
+    return ref == ident or (_is_hex_prefix(ref) and ident.startswith(ref.lower()))
+
+
+def _topic_matches(folded: Fold, ref: str) -> list[str]:
+    """Topic ids matching a reference exactly, then case-insensitively.
+
+    A topic has three human handles: its id, the name it was created with (the
+    fold's display name), and any live ``name`` fact. All three are consulted;
+    the case-insensitive pass only runs when nothing matched exactly.
+    """
+    exact = {
+        topic_id
+        for topic_id, topic in folded.topics.items()
+        if ref in (topic_id, topic.name)
+    }
+    exact.update(
+        topic_id
+        for name, topic_id in folded.names.items()
+        if name == ref and topic_id in folded.topics
+    )
+    if exact:
+        return sorted(exact)
+    lowered = ref.casefold()
+    loose = {
+        topic_id
+        for topic_id, topic in folded.topics.items()
+        if topic.name is not None and topic.name.casefold() == lowered
+    }
+    loose.update(
+        topic_id
+        for name, topic_id in folded.names.items()
+        if name.casefold() == lowered and topic_id in folded.topics
+    )
+    return sorted(loose)
+
+
+def _resolve_topic(folded: Fold, ref: str) -> str:
+    """A topic id from an id or a unique name. An exact id always wins.
+
+    The id-first guard keeps ids perfectly stable even if another topic adopts
+    that id as a display name; names are the best-effort convenience, and an
+    ambiguous or unknown name is refused rather than guessed.
+    """
+    if ref in folded.topics:
+        return ref
+    matches = _topic_matches(folded, ref)
+    if not matches:
+        raise CliError(f"no topic matches {ref!r}")
+    if len(matches) > 1:
+        raise CliError(f"ambiguous topic {ref!r}; candidates: " + ", ".join(matches))
+    return matches[0]
+
+
+def _artifact_by_uri(folded: Fold, ref: str):
+    """The latest live artifact for a source URI: exact, else a unique suffix.
+
+    Several live arrivals can share one URI (a changed file's versions); the
+    latest is the current one. A bare filename resolves when it is a unique
+    ``/``-boundary suffix, mirroring ``history``.
+    """
+    by_uri: dict[str, list] = {}
+    for artifact in folded.artifacts.values():
+        if artifact.source_uri:
+            by_uri.setdefault(artifact.source_uri, []).append(artifact)
+    uri = ref
+    if uri not in by_uri:
+        suffix = sorted(candidate for candidate in by_uri if candidate.endswith("/" + ref))
+        if len(suffix) > 1:
+            lines = [f"{len(suffix)} source uris match {ref!r}:"]
+            lines.extend(f"  {candidate}" for candidate in suffix)
+            lines.append("pass the full uri")
+            raise CliError("\n".join(lines))
+        if not suffix:
+            return None
+        uri = suffix[0]
+    return max(by_uri[uri], key=lambda artifact: artifact.seq)
+
+
+def _match_label(kind: str, obj) -> str:
+    """One line naming an ambiguous match, for the ``view`` error."""
+    if kind == "topic":
+        label = f"topic {obj.id}"
+        return label + (f' "{obj.name}"' if obj.name else "")
+    if kind == "artifact":
+        label = f"artifact {_short(obj.digest, False)}"
+        return label + (f"  {obj.source_uri}" if obj.source_uri else "")
+    if kind == "belief":
+        return f"belief {_short(obj.digest, False)}"
+    return f"fact {obj.kind} {obj.claim!r} = {obj.value!r}"
+
+
+def _resolve_ref(
+    folded: Fold,
+    ref: str,
+    kind_hint: str | None = None,
+    fact_kind: str | None = None,
+    *,
+    collapse_facts: bool = False,
+):
+    """Resolve a navigation reference to ``(kind, object)`` from the fold.
+
+    Resolution order is independent per type, then ambiguity is reported:
+    a 64-hex string can be a belief digest, an artifact digest *and* a fact
+    claim id (all three are sha256), so the caller may pin ``--type``. Digest
+    prefixes are accepted from four hex characters; source URIs are the last
+    resort, so a claim string that looks like a path still resolves as a fact.
+
+    ``collapse_facts`` is for callers whose subject is the *claim id* alone
+    (``links``): two facts that share a claim id with different kinds still
+    name one link subject, so they are not an ambiguity there.
+    """
+    matches: list[tuple[str, object]] = []
+
+    if fact_kind is not None:
+        if kind_hint not in (None, "fact"):
+            raise CliError("--fact-kind applies to facts; use --type fact or drop --type")
+        kind_hint = "fact"
+
+    def add(kind: str, obj) -> None:
+        if not any(kind == seen_kind and obj is seen for seen_kind, seen in matches):
+            matches.append((kind, obj))
+
+    if kind_hint in (None, "topic"):
+        for topic_id in _topic_matches(folded, ref):
+            add("topic", folded.topics[topic_id])
+    if kind_hint in (None, "belief"):
+        for digest, belief in folded.beliefs.items():
+            if _matches_id(ref, digest):
+                add("belief", belief)
+    if kind_hint in (None, "artifact"):
+        for digest, artifact in folded.artifacts.items():
+            if _matches_id(ref, digest):
+                add("artifact", artifact)
+    if kind_hint in (None, "fact"):
+        for (fkind, _cid), fact in folded.facts.items():
+            # Name facts are organizational records; a name resolves to its
+            # topic (or through `names`), never to the registry fact itself.
+            # `--type fact` can still reach one deliberately.
+            if kind_hint is None and fkind == FactKind.NAME:
+                continue
+            if fact_kind is not None and fkind != FactKind(fact_kind):
+                continue
+            if fact.claim == ref or _matches_id(ref, fact.claim_id):
+                add("fact", fact)
+    if collapse_facts and matches and all(kind == "fact" for kind, _ in matches):
+        matches[:] = matches[:1]
+    if not matches and kind_hint in (None, "artifact"):
+        artifact = _artifact_by_uri(folded, ref)
+        if artifact is not None:
+            add("artifact", artifact)
+
+    if len(matches) > 1:
+        lines = [f"ambiguous reference {ref!r}; it matches:"]
+        lines.extend(f"  {_match_label(kind, obj)}" for kind, obj in matches)
+        hint = "--type topic|artifact|belief|fact"
+        if any(kind == "fact" for kind, _ in matches):
+            hint += " --fact-kind value|decision|membership|name"
+        lines.append(f"narrow it with {hint}")
+        raise CliError("\n".join(lines))
+    if not matches:
+        wanted = f"no {kind_hint} matches" if kind_hint else "no record matches"
+        raise CliError(f"{wanted} {ref!r}")
+    return matches[0]
+
+
+def _resolve_event_hash(log: Log, spec: str) -> str:
+    """An exact event hash, or a unique hex prefix of one (four characters on)."""
+    if log.get_by_hash(spec) is not None:
+        return spec
+    if not _is_hex_prefix(spec):
+        raise CliError(f"not an event hash or unique prefix: {spec!r}")
+    lowered = spec.lower()
+    matches = sorted(
+        {event.hash for event in log.events() if event.hash.startswith(lowered)}
+    )
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        raise CliError(f"no event hash starts with {spec!r}")
+    lines = [f"{len(matches)} event hashes start with {spec!r}; pass more characters:"]
+    lines.extend(f"  {hash}" for hash in matches)
+    raise CliError("\n".join(lines))
+
+
+def _resolve_blob_digest(folded: Fold, spec: str) -> str:
+    """A full digest, or a unique prefix of a live artifact/belief digest.
+
+    A full digest passes through untouched so ``show`` keeps serving any blob
+    in the CAS (including unreferenced ``put`` bytes); a prefix resolves only
+    against the fold's live content.
+    """
+    if len(spec) == 64 and _is_hex_prefix(spec):
+        return spec
+    if not _is_hex_prefix(spec):
+        raise CliError(f"not a digest or unique digest prefix: {spec!r}")
+    candidates = sorted(set(folded.artifacts) | set(folded.beliefs))
+    matches = [digest for digest in candidates if digest.startswith(spec.lower())]
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        raise CliError(f"no live artifact or belief digest starts with {spec!r}")
+    lines = [f"{len(matches)} live digests start with {spec!r}; pass more characters:"]
+    lines.extend(f"  {digest}" for digest in matches)
+    raise CliError("\n".join(lines))
+
+
+def _span_from_spec(contract: Contract, folded: Fold, spec: str) -> Span:
+    """Parse ``HASH[:OFFSET[:LENGTH]]`` into a Span; length defaults to the end."""
+    parts = spec.split(":")
+    if len(parts) > 3:
+        raise CliError(f"bad span {spec!r} (expected HASH[:OFFSET[:LENGTH]])")
+    digest = _resolve_blob_digest(folded, parts[0])
+    try:
+        offset = int(parts[1]) if len(parts) > 1 and parts[1] else 0
+        length = int(parts[2]) if len(parts) > 2 and parts[2] else None
+    except ValueError:
+        raise CliError(f"bad span {spec!r} (offsets must be integers)") from None
+    if offset < 0 or (length is not None and length < 0):
+        raise CliError("span offset and length must be non-negative")
+    if length is None:
+        length = _blob_size(contract, digest) - offset
+        if length < 0:
+            raise CliError(f"offset {offset} is past the end of the blob")
+    return Span(digest, offset, length)
+
+
+def _resolve_span(contract: Contract, span: Span) -> bytes:
+    try:
+        return contract.resolve(span)
+    except KeyError:
+        raise CliError(f"no blob {span.hash[:12]} in the CAS") from None
+    except ValueError as error:
+        raise CliError(str(error)) from None
+
+
+def _resolve_withdraw_target(contract: Contract, log: Log, spec: str) -> str:
+    """The event hash to withdraw: the given hash, or the live event behind a digest.
+
+    A `withdraw` targets an *event*, not a piece of content, so a digest is
+    resolved to the event the fold currently holds for it (an artifact or belief
+    is withdrawn by revoking its arrival). Facts, links, edges, and marks have no
+    content digest — pass their event hash, which `bonsai log --full` shows.
+    """
+    if log.get_by_hash(spec) is not None:
+        return spec
+    folded = contract.fold()
+    if spec in folded.artifacts:
+        seq = folded.artifacts[spec].seq
+    elif spec in folded.beliefs:
+        seq = folded.beliefs[spec].seq
+    else:
+        raise CliError(
+            f"no event or live artifact/belief matches {spec!r} "
+            "(pass an event hash from `bonsai log --full`)"
+        )
+    event = log.event_at(seq)
+    if event is None:
+        raise CliError(f"the live event for {spec!r} is missing from the log")
+    return event.hash
+
+
+def _approved_proposals(log: Log) -> set[str]:
+    """The proposal hashes an approval event has already resolved."""
+    return {
+        event.payload["proposal"]
+        for event in log.events()
+        if event.type == EventType.APPROVAL
+    }

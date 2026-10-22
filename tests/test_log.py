@@ -151,6 +151,30 @@ def test_reject_withdraw_unknown_target(log):
     assert isinstance(result, Reject) and result.reason == RejectReason.WITHDRAW_TARGET_MISSING
 
 
+def test_withdrawn_lists_every_withdraw_target(log, cas):
+    _, first = arrive(log, cas, b"first")
+    assert log.withdrawn() == set()
+
+    assert isinstance(
+        log.append(
+            {"type": "withdraw", "payload": {"target": first.hash, "reason": "replaced"}},
+            "human",
+        ),
+        Accept,
+    )
+    assert log.withdrawn() == {first.hash}
+
+    _, second = arrive(log, cas, b"second")
+    assert isinstance(
+        log.append(
+            {"type": "withdraw", "payload": {"target": second.hash, "reason": "false"}},
+            "human",
+        ),
+        Accept,
+    )
+    assert log.withdrawn() == {first.hash, second.hash}
+
+
 def test_reject_non_finite_fact_value(tmp_path, cas):
     log = Log(tmp_path / "log.db", cas)
     result = fact(log, "k", "decision", float("nan"))
