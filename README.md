@@ -36,6 +36,11 @@ reconcile, and the taproot integration.
   without splitting tiers. A kind can be changed without touching identity:
   `rekind` appends a kind-carrying arrival and the fold takes the latest one
   (D60), leaving the bytes, digest, links, and memberships in place.
+- **Artifact versions form a declared lineage.** An arrival may name the
+  version it replaces (`supersedes`); the fold derives the **current** head and
+  the successor map, so withdrawing a successor restores its predecessor with
+  no write. `arrive` and `sync` declare it automatically when a source URI's
+  bytes change (`--no-supersede` opts out).
 - **Links and claim strings surface in the fold.** Every live link carries its
   relation, its span target, and the target artifact's kind, so a reader can
   prefer source-grounded chains without touching the log; facts carry their
@@ -211,6 +216,12 @@ The evidence relation is the separate `cite` verb: `cite <claim> <artifact>
 grounding a belief or value-fact claim in a span of an artifact. The vocabulary
 is deliberate — an item is *linked into* a topic (a membership fact), while a
 claim *cites* a span (a `link` event).
+
+A filing follows the **document**, not the snapshot: the topic lists an
+artifact at its current lineage head (annotated `(filed as <digest>)` when the
+raw fact names an older version), and `misc` covers a whole lineage once any
+version is filed. A citation stays bound to the version it cites — the fold
+reports `stale supports` when that version is no longer current.
 
 An agent write the policy gates — a belief, a link, a `see-also` edge, a
 membership fact — is refused (`approval-required`) and **recorded** as a

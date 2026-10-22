@@ -86,6 +86,8 @@ class Artifact:
     kind: ArtifactKind | None  # source | note | decision
     author: str
     seq: int  # the seq of its artifact-arrived (provenance)
+    supersedes: str | None = None  # the artifact digest this arrival replaces (D62)
+    current: bool = True  # derived: no live artifact supersedes it (D62)
 
 
 @dataclass
@@ -131,6 +133,7 @@ class Fold:
     names: dict[str, str]  # name-string -> id (latest live name-fact)
     sensitivity: dict[str, str | None]  # hash -> level (inherited closure)
     misc: list[str]  # item ids with zero live membership (rendering)
+    superseded_by: dict[str, list[str]] = field(default_factory=dict)  # digest -> live successors (D62)
 
 
 def membership_key(topic_id: str, item_id: str) -> str:
@@ -160,6 +163,69 @@ def parse_membership_key(claim: str) -> tuple[str, str] | None:
     ):
         return pair[0], pair[1]
     return None
+
+
+def _lineage_component(digest: str, superseded_by: dict[str, list[str]]) -> set[str]:
+    """A digest's whole lineage, followed in both directions (D63).
+
+    A version belongs to its document, so coverage for ``misc`` is the connected
+    component: filing the head covers its predecessors, and filing an old
+    version covers the head. Malformed or forked chains are still components;
+    nothing here assumes a single path.
+    """
+    predecessors: dict[str, list[str]] = {}
+    for source, targets in superseded_by.items():
+        for target in targets:
+            predecessors.setdefault(target, []).append(source)
+    reachable = {digest}
+    frontier = [digest]
+    while frontier:
+        node = frontier.pop()
+        for neighbour in list(superseded_by.get(node, ())) + list(
+            predecessors.get(node, ())
+        ):
+            if neighbour not in reachable:
+                reachable.add(neighbour)
+                frontier.append(neighbour)
+    return reachable
+
+
+def artifact_heads(folded: Fold, digest: str) -> list[str]:
+    """The live current head(s) reachable from ``digest`` along supersedes edges.
+
+    Lineage is author-declared and not resolvability-gated (D34-style), so a
+    malformed or forked chain can exist. Reachability is walked once; nodes
+    with no live successor are the heads, and a closed cycle falls back to the
+    reachable set rather than looping.
+    """
+    reachable = {digest}
+    frontier = [digest]
+    while frontier:
+        node = frontier.pop()
+        for successor in folded.superseded_by.get(node, ()):
+            if successor not in reachable:
+                reachable.add(successor)
+                frontier.append(successor)
+    heads = sorted(node for node in reachable if not folded.superseded_by.get(node))
+    return heads or sorted(reachable)
+
+
+def resolved_items(folded: Fold, topic_id: str) -> dict[str, set[str]]:
+    """A topic's filings resolved to their current heads (D63).
+
+    Artifacts follow live ``supersedes`` edges; beliefs, facts, and unresolvable
+    strings resolve to themselves. The value is the set of digests that were
+    *filed*, so a head reached through a superseded version keeps that
+    provenance for display. Raw ``membership`` is never rewritten.
+    """
+    resolved: dict[str, set[str]] = {}
+    for item in folded.membership.get(topic_id, ()):
+        if item in folded.artifacts:
+            for head in artifact_heads(folded, item):
+                resolved.setdefault(head, set()).add(item)
+        else:
+            resolved.setdefault(item, set()).add(item)
+    return resolved
 
 
 def fold(log: Log, seq: int | None = None) -> Fold:
@@ -206,13 +272,17 @@ def fold(log: Log, seq: int | None = None) -> Fold:
                     kind=ArtifactKind(payload["kind"]) if "kind" in payload else None,
                     author=event.author,
                     seq=event.seq,
+                    supersedes=payload.get("supersedes"),
                 )
-            elif "kind" in payload:
-                # D60: the latest arrival that carries a kind sets it. Identity
-                # (digest), provenance (seq/author), and the first arrival's
-                # size/mime/source_uri do not move; an arrival without a kind
-                # never clears one.
-                artifacts[digest].kind = ArtifactKind(payload["kind"])
+            else:
+                # D60: the latest arrival that carries a kind sets it. D62:
+                # lineage follows the same rule — a later arrival may declare
+                # what this digest replaces, and an arrival without the field
+                # never clears it. Identity and provenance never move.
+                if "kind" in payload:
+                    artifacts[digest].kind = ArtifactKind(payload["kind"])
+                if "supersedes" in payload:
+                    artifacts[digest].supersedes = payload["supersedes"]
         elif event.type == EventType.BELIEF_ADDED:
             digest = payload["sha256"]
             if digest not in beliefs:
@@ -290,6 +360,18 @@ def fold(log: Log, seq: int | None = None) -> Fold:
         if pair is not None:
             membership.setdefault(pair[0], set()).add(pair[1])
 
+    # Artifact lineage (D62): a live arrival may name the artifact it replaces.
+    # Currency and the successor map are derived from liveness, so withdrawing
+    # a superseder restores its predecessor with no write to either artifact.
+    superseded_by: dict[str, list[str]] = {}
+    for digest, artifact in artifacts.items():
+        if artifact.supersedes is not None:
+            superseded_by.setdefault(artifact.supersedes, []).append(digest)
+    for successors in superseded_by.values():
+        successors.sort()
+    for digest, artifact in artifacts.items():
+        artifact.current = digest not in superseded_by
+
     # Topic edges render onto existing endpoints; see-also is symmetric.
     for parent, child in subtopic_edges:
         if parent in topics:
@@ -351,10 +433,17 @@ def fold(log: Log, seq: int | None = None) -> Fold:
     # misc: the fold's rendering of live content items with zero membership — a
     # default, not a topic (D9). Organizational facts (membership, name) are
     # not content: nothing links them, so listing them would put every link's
-    # own claim-id in a reader-facing pool.
+    # own claim-id in a reader-facing pool. With artifact lineage (D63) the
+    # unit is the *document*: filing any version covers its whole lineage, so
+    # a living document's head is not reported as unlinked just because the
+    # fact names an older digest.
     linked: set[str] = set()
     for members in membership.values():
-        linked |= members
+        for item in members:
+            if item in artifacts:
+                linked |= _lineage_component(item, superseded_by)
+            else:
+                linked.add(item)
     content = {cid for kind, cid in facts if kind not in (FactKind.MEMBERSHIP, FactKind.NAME)}
     items = set(artifacts) | set(beliefs) | content
     misc = sorted(items - linked)
@@ -387,4 +476,5 @@ def fold(log: Log, seq: int | None = None) -> Fold:
         names=names,
         sensitivity=sensitivity,
         misc=misc,
+        superseded_by=superseded_by,
     )

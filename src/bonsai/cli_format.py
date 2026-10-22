@@ -11,8 +11,8 @@ import json
 
 from .cli_common import _short
 from .contract import Contract
-from .events import EventType, FactKind
-from .fold import Fold, parse_membership_key
+from .events import EventType, FactKind, LinkRelation
+from .fold import Fold, parse_membership_key, resolved_items
 from .identity import Span, claim_id
 from .log import Event, Log
 
@@ -159,13 +159,16 @@ def _fact_history(log: Log, fact) -> list[dict]:
 def _topic_items(folded: Fold, topic_id: str) -> tuple[list, list, list, list]:
     """Split a topic's linked items into (artifacts, beliefs, facts, unresolved).
 
-    Membership facts are not validated for item resolvability at the gate, so
-    a stale link is possible; it is reported rather than dropped.
+    Artifacts are resolved to their current head(s) along live ``supersedes``
+    edges (D63); each entry carries its artifact and the digest(s) that were
+    actually filed. Beliefs, facts, and unresolvable strings resolve to
+    themselves. Membership facts are not validated for item resolvability at
+    the gate, so a stale link is possible; it is reported rather than dropped.
     """
     artifacts, beliefs, facts, unresolved = [], [], [], []
-    for item in sorted(folded.membership.get(topic_id, ())):
+    for item, filed in sorted(resolved_items(folded, topic_id).items()):
         if item in folded.artifacts:
-            artifacts.append(folded.artifacts[item])
+            artifacts.append((folded.artifacts[item], sorted(filed)))
         elif item in folded.beliefs:
             beliefs.append(folded.beliefs[item])
         else:
@@ -220,8 +223,9 @@ def _topic_json(topic, folded: Fold, contract: Contract) -> dict:
                 "mime": artifact.mime,
                 "size": artifact.size,
                 "source_uri": artifact.source_uri,
+                "filed_as": filed,
             }
-            for artifact in artifacts
+            for artifact, filed in artifacts
         ],
         "beliefs": [
             {
@@ -245,6 +249,18 @@ def _topic_json(topic, folded: Fold, contract: Contract) -> dict:
     }
 
 
+def _stale_supports(folded: Fold, claim: str) -> list:
+    """Supports whose target artifact is live but no longer current (D62)."""
+    return [
+        link
+        for link in folded.links
+        if link.claim == claim
+        and link.relation is LinkRelation.SUPPORTS
+        and link.target.hash in folded.artifacts
+        and not folded.artifacts[link.target.hash].current
+    ]
+
+
 def _belief_json(belief, folded: Fold, contract: Contract) -> dict:
     return {
         "seq": folded.seq,
@@ -256,6 +272,13 @@ def _belief_json(belief, folded: Fold, contract: Contract) -> dict:
         "current": belief.current,
         "supersedes": belief.supersedes,
         "superseded_by": _superseding(folded, belief.digest),
+        "stale_supports": [
+            {
+                "target": link.target.hash,
+                "superseded_by": folded.superseded_by.get(link.target.hash, []),
+            }
+            for link in _stale_supports(folded, belief.digest)
+        ],
         "sensitivity": _sensitivity_json(folded, belief.digest),
         "prose": _belief_prose(contract, belief.digest),
         "linked_in": _linked_in(folded, belief.digest),
@@ -283,6 +306,9 @@ def _artifact_json(artifact, folded: Fold, log: Log, contract: Contract) -> dict
         "mime": artifact.mime,
         "size": artifact.size,
         "source_uri": artifact.source_uri,
+        "supersedes": artifact.supersedes,
+        "current": artifact.current,
+        "superseded_by": folded.superseded_by.get(artifact.digest, []),
         "sensitivity": _sensitivity_json(folded, artifact.digest),
         "linked_in": _linked_in(folded, artifact.digest),
         "links_in": [
@@ -348,7 +374,7 @@ def _topic_text(topic, folded: Fold, contract: Contract, *, full: bool) -> str:
         lines.append("  (no linked items)")
     if artifacts:
         lines.append(f"  artifacts ({len(artifacts)})")
-        for artifact in artifacts:
+        for artifact, filed in artifacts:
             bits = [f"[{artifact.kind}]" if artifact.kind else "[artifact]"]
             if artifact.size is not None:
                 bits.append(f"{artifact.size} B")
@@ -356,7 +382,13 @@ def _topic_text(topic, folded: Fold, contract: Contract, *, full: bool) -> str:
                 bits.append(artifact.mime)
             if artifact.source_uri:
                 bits.append(artifact.source_uri)
-            lines.append(f"    {_short(artifact.digest, full)}  " + "  ".join(bits))
+            line = f"    {_short(artifact.digest, full)}  " + "  ".join(bits)
+            if filed != [artifact.digest]:
+                via = ", ".join(
+                    _short(digest, full) for digest in filed if digest != artifact.digest
+                )
+                line += f"  (filed as {via})"
+            lines.append(line)
     if beliefs:
         lines.append(f"  beliefs ({len(beliefs)})")
         for belief in beliefs:
@@ -398,6 +430,11 @@ def _belief_text(belief, folded: Fold, contract: Contract, *, full: bool) -> str
         )
     if belief.supersedes is not None:
         lines.append(f"  supersedes: {_short(belief.supersedes, full)}")
+    stale = _stale_supports(folded, belief.digest)
+    if stale:
+        lines.append(
+            f"  stale supports: {len(stale)} (citing superseded artifact versions)"
+        )
     mark = _sensitivity_label(folded, belief.digest)
     if mark:
         lines.append(f"  sensitivity: {mark}")
@@ -439,6 +476,16 @@ def _artifact_text(artifact, folded: Fold, log: Log, contract: Contract, *, full
         lines.append("  " + "  ".join(head))
     if artifact.source_uri:
         lines.append(f"  uri: {artifact.source_uri}")
+    if artifact.supersedes is not None:
+        lines.append(f"  supersedes: {_short(artifact.supersedes, full)}")
+    successors = folded.superseded_by.get(artifact.digest, [])
+    if successors:
+        lines.append(
+            "  current: no — superseded by "
+            + ", ".join(_short(digest, full) for digest in successors)
+        )
+    else:
+        lines.append("  current: yes")
     lines.append(f"  author: {artifact.author}")
     mark = _sensitivity_label(folded, artifact.digest)
     if mark:

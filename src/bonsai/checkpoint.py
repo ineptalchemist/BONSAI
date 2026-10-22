@@ -43,6 +43,8 @@ def fold_to_json(fold_obj: Fold) -> dict:
                 "kind": artifact.kind.value if artifact.kind is not None else None,
                 "author": artifact.author,
                 "seq": artifact.seq,
+                "supersedes": artifact.supersedes,
+                "current": artifact.current,
             }
             for digest, artifact in fold_obj.artifacts.items()
         },
@@ -111,6 +113,28 @@ def _fold_from_json(payload: dict) -> Fold:
         )
         for record in payload["facts"]
     }
+    artifacts = {
+        digest: Artifact(
+            digest=digest,
+            size=spec["size"],
+            mime=spec["mime"],
+            source_uri=spec["source_uri"],
+            kind=ArtifactKind(spec["kind"]) if spec["kind"] is not None else None,
+            author=spec["author"],
+            seq=spec["seq"],
+            supersedes=spec.get("supersedes"),
+            current=spec.get("current", True),
+        )
+        for digest, spec in payload["artifacts"].items()
+    }
+    superseded_by: dict[str, list[str]] = {}
+    for digest, artifact in artifacts.items():
+        if artifact.supersedes is not None:
+            superseded_by.setdefault(artifact.supersedes, []).append(digest)
+    for successors in superseded_by.values():
+        successors.sort()
+    for digest, artifact in artifacts.items():
+        artifact.current = digest not in superseded_by
     return Fold(
         seq=payload["seq"],
         topics=topics,
@@ -118,18 +142,7 @@ def _fold_from_json(payload: dict) -> Fold:
             topic_id: set(members)
             for topic_id, members in payload["membership"].items()
         },
-        artifacts={
-            digest: Artifact(
-                digest=digest,
-                size=spec["size"],
-                mime=spec["mime"],
-                source_uri=spec["source_uri"],
-                kind=ArtifactKind(spec["kind"]) if spec["kind"] is not None else None,
-                author=spec["author"],
-                seq=spec["seq"],
-            )
-            for digest, spec in payload["artifacts"].items()
-        },
+        artifacts=artifacts,
         beliefs={
             digest: Belief(
                 digest=digest,
@@ -160,6 +173,7 @@ def _fold_from_json(payload: dict) -> Fold:
         names=dict(payload["names"]),
         sensitivity=dict(payload["sensitivity"]),
         misc=list(payload["misc"]),
+        superseded_by=superseded_by,
     )
 
 

@@ -198,6 +198,34 @@ def _cmd_chop(args) -> int:
 
 
 # --- content writes -----------------------------------------------------------
+def _resolve_artifact_ref(folded, spec: str) -> str:
+    """A full digest passes through; a prefix must resolve to one live artifact."""
+    if len(spec) == 64 and all(character in "0123456789abcdefABCDEF" for character in spec):
+        return spec
+    matches = sorted(digest for digest in folded.artifacts if digest.startswith(spec.lower()))
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        raise CliError(f"no live artifact digest matches {spec!r}")
+    lines = [f"{len(matches)} live artifacts match {spec!r}; pass more characters:"]
+    lines.extend(f"  {digest}" for digest in matches)
+    raise CliError("\n".join(lines))
+
+
+def _auto_supersedes(folded, uri: str | None, digest: str) -> str | None:
+    """The latest live artifact for ``uri``, when its digest differs (D62)."""
+    if not uri:
+        return None
+    candidates = [
+        artifact
+        for artifact in folded.artifacts.values()
+        if artifact.source_uri == uri and artifact.digest != digest
+    ]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda artifact: artifact.seq).digest
+
+
 def _cmd_arrive(args) -> int:
     author = _author(args)
     contract, _ = _open(_store_root(args))
@@ -208,7 +236,15 @@ def _cmd_arrive(args) -> int:
         payload["mime"] = mime
     if args.kind:
         payload["kind"] = args.kind
-    payload["source_uri"] = args.uri or args.file
+    uri = args.uri or args.file
+    payload["source_uri"] = uri
+    folded = contract.fold()
+    if args.supersedes is not None:
+        payload["supersedes"] = _resolve_artifact_ref(folded, args.supersedes)
+    elif not args.no_supersede:
+        previous = _auto_supersedes(folded, uri, payload["sha256"])
+        if previous is not None:
+            payload["supersedes"] = previous
     return _write(contract, {"type": "artifact-arrived", "payload": payload}, author)
 
 
@@ -435,7 +471,7 @@ def _cmd_sync(args) -> int:
     latest = _latest_arrivals(log)
     files = _scan(root, include, exclude)
 
-    entries: list[tuple[str, str, str, int, str | None]] = []
+    entries: list[tuple[str, str, str, int, str | None, str | None]] = []
     for path in files:
         try:
             data = path.read_bytes()
@@ -448,7 +484,10 @@ def _cmd_sync(args) -> int:
         if previous == digest:
             continue
         mime = mimetypes.guess_type(path.name)[0]
-        entries.append(("changed" if previous else "new", uri, digest, len(data), mime))
+        supersedes = previous if previous and not args.no_supersede else None
+        entries.append(
+            ("changed" if previous else "new", uri, digest, len(data), mime, supersedes)
+        )
 
     print(f"scanning {root}  ({len(files)} files match)")
     for status, uri, *_ in entries[:40]:
@@ -459,12 +498,14 @@ def _cmd_sync(args) -> int:
     seqs: list[int] = []
     if not args.dry_run:
         author = _author(args)
-        for _status, uri, digest, size, mime in entries:
+        for _status, uri, digest, size, mime, supersedes in entries:
             payload: dict = {"sha256": digest, "size": size}
             if mime:
                 payload["mime"] = mime
             if args.kind:
                 payload["kind"] = args.kind
+            if supersedes is not None:
+                payload["supersedes"] = supersedes
             payload["source_uri"] = uri
             result = contract.append(
                 {"type": "artifact-arrived", "payload": payload}, author
