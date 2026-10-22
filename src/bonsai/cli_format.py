@@ -89,8 +89,8 @@ def _belief_prose(contract: Contract, digest: str) -> str:
         return "(prose missing from the CAS)"
 
 
-def _filed_in(folded: Fold, item_id: str) -> list[str]:
-    """The topics an item is filed in (reverse membership)."""
+def _linked_in(folded: Fold, item_id: str) -> list[str]:
+    """The topics an item is linked into (reverse membership)."""
     return sorted(
         topic_id for topic_id, items in folded.membership.items() if item_id in items
     )
@@ -157,10 +157,10 @@ def _fact_history(log: Log, fact) -> list[dict]:
 
 
 def _topic_items(folded: Fold, topic_id: str) -> tuple[list, list, list, list]:
-    """Split a topic's filed items into (artifacts, beliefs, facts, unresolved).
+    """Split a topic's linked items into (artifacts, beliefs, facts, unresolved).
 
     Membership facts are not validated for item resolvability at the gate, so
-    a stale filing is possible; it is reported rather than dropped.
+    a stale link is possible; it is reported rather than dropped.
     """
     artifacts, beliefs, facts, unresolved = [], [], [], []
     for item in sorted(folded.membership.get(topic_id, ())):
@@ -258,7 +258,7 @@ def _belief_json(belief, folded: Fold, contract: Contract) -> dict:
         "superseded_by": _superseding(folded, belief.digest),
         "sensitivity": _sensitivity_json(folded, belief.digest),
         "prose": _belief_prose(contract, belief.digest),
-        "filed_in": _filed_in(folded, belief.digest),
+        "linked_in": _linked_in(folded, belief.digest),
         "links": [
             _link_json(link, folded, contract)
             for link in _belief_links(folded, belief.digest)
@@ -284,7 +284,7 @@ def _artifact_json(artifact, folded: Fold, log: Log, contract: Contract) -> dict
         "size": artifact.size,
         "source_uri": artifact.source_uri,
         "sensitivity": _sensitivity_json(folded, artifact.digest),
-        "filed_in": _filed_in(folded, artifact.digest),
+        "linked_in": _linked_in(folded, artifact.digest),
         "links_in": [
             _link_json(link, folded, contract) for link in incoming
         ],
@@ -313,7 +313,7 @@ def _fact_json(fact, folded: Fold, log: Log, contract: Contract) -> dict:
         "author": fact.author,
         "event_seq": fact.seq,
         "sensitivity": _sensitivity_json(folded, fact.claim_id),
-        "filed_in": _filed_in(folded, fact.claim_id),
+        "linked_in": _linked_in(folded, fact.claim_id),
         "cites": [
             {**span.to_pointer(), "text": _span_text(contract, span)}
             for span in fact.cites or []
@@ -345,7 +345,7 @@ def _topic_text(topic, folded: Fold, contract: Contract, *, full: bool) -> str:
         )
     artifacts, beliefs, facts, unresolved = _topic_items(folded, topic.id)
     if not (artifacts or beliefs or facts or unresolved):
-        lines.append("  (no filed items)")
+        lines.append("  (no linked items)")
     if artifacts:
         lines.append(f"  artifacts ({len(artifacts)})")
         for artifact in artifacts:
@@ -401,9 +401,9 @@ def _belief_text(belief, folded: Fold, contract: Contract, *, full: bool) -> str
     mark = _sensitivity_label(folded, belief.digest)
     if mark:
         lines.append(f"  sensitivity: {mark}")
-    filed = _filed_in(folded, belief.digest)
-    if filed:
-        lines.append("  filed in: " + ", ".join(filed))
+    linked = _linked_in(folded, belief.digest)
+    if linked:
+        lines.append("  linked in: " + ", ".join(linked))
     lines.append("  prose:")
     lines.extend("    " + line for line in _belief_prose(contract, belief.digest).splitlines())
     links = _belief_links(folded, belief.digest)
@@ -443,9 +443,9 @@ def _artifact_text(artifact, folded: Fold, log: Log, contract: Contract, *, full
     mark = _sensitivity_label(folded, artifact.digest)
     if mark:
         lines.append(f"  sensitivity: {mark}")
-    filed = _filed_in(folded, artifact.digest)
-    if filed:
-        lines.append("  filed in: " + ", ".join(filed))
+    linked = _linked_in(folded, artifact.digest)
+    if linked:
+        lines.append("  linked in: " + ", ".join(linked))
     incoming = [link for link in folded.links if link.target.hash == artifact.digest]
     lines.append(f"  links in ({len(incoming)})")
     for link in incoming:
@@ -489,9 +489,9 @@ def _fact_text(fact, folded: Fold, log: Log, contract: Contract, *, full: bool) 
     mark = _sensitivity_label(folded, fact.claim_id)
     if mark:
         lines.append(f"  sensitivity: {mark}")
-    filed = _filed_in(folded, fact.claim_id)
-    if filed:
-        lines.append("  filed in: " + ", ".join(filed))
+    linked = _linked_in(folded, fact.claim_id)
+    if linked:
+        lines.append("  linked in: " + ", ".join(linked))
     cites = fact.cites or []
     if cites:
         lines.append(f"  cites ({len(cites)})")

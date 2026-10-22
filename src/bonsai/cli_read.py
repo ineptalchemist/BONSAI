@@ -102,7 +102,7 @@ def _cmd_topics(args) -> int:
         label = f' "{topic.name}"' if topic.name else ""
         print(f"  {topic_id}{label}  ({', '.join(bits)})")
     if folded.misc:
-        print(f"\nmisc: {len(folded.misc)} unfiled items (see `bonsai fold`)")
+        print(f"\nmisc: {len(folded.misc)} unlinked items (see `bonsai fold`)")
     return EXIT_OK
 
 

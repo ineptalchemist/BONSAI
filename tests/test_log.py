@@ -326,7 +326,7 @@ def test_authority_agent_edge_subtopic_forbidden(log):
     assert isinstance(gated, Reject) and gated.reason == RejectReason.APPROVAL_REQUIRED
 
 
-def test_authority_agent_membership_filing(log):
+def test_authority_agent_membership_link(log):
     topic(log, "t1")
     event = {
         "type": "fact-added",

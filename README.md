@@ -107,7 +107,7 @@ uv run bonsai climb work                      # switch to a Trunk
 uv run bonsai --trunk work search ...         # target one Trunk without switching
 uv run bonsai --author human arrive paper.pdf --uri work/paper.pdf
 uv run bonsai --author human believe "mixing tasks hurts retrieval"
-uv run bonsai --author human link <belief-digest> <artifact-digest> --offset 0 --length 120
+uv run bonsai --author human cite <belief-digest> <artifact-digest> --offset 0 --length 120
 uv run bonsai --author human withdraw <digest> --reason false --text "misread the source"
 uv run bonsai --author human mark <digest> --level high
 uv run bonsai --author human topic retrieval --name "Retrieval"
@@ -119,7 +119,7 @@ uv run bonsai log --tail 20
 uv run bonsai verify
 
 uv run bonsai topics                              # topic list: names, counts, parents
-uv run bonsai view Retrieval                      # one topic: parents, subtopics, filed items
+uv run bonsai view Retrieval                      # one topic: parents, subtopics, linked items
 uv run bonsai view 1caf14331fd8                   # one belief/artifact by digest prefix
 uv run bonsai view paper.count --fact-kind value  # one fact: value, cites, replacement history
 uv run bonsai view papers/clm.txt                 # one artifact by recorded source URI
@@ -129,13 +129,13 @@ uv run bonsai show --uri papers/clm.txt           # the latest live version of a
 uv run bonsai names                               # the name registry
 uv run bonsai names Retrieval                     # resolve a name to its id
 
-uv run bonsai --author human subtopic memory agent-memory  # file one topic under another
+uv run bonsai --author human subtopic memory agent-memory  # make one topic a subtopic of another
 uv run bonsai --author human see-also retrieval memory     # relate two topics as peers
 uv run bonsai edges                               # live edges + their event hashes
 uv run bonsai edges memory                        # edges touching one topic
 
-uv run bonsai --author human file retrieval <digest>       # file an item into a topic
-uv run bonsai --author human unfile retrieval <digest> --reason false  # remove that filing
+uv run bonsai --author human link retrieval <digest>       # link an item into a topic
+uv run bonsai --author human unlink retrieval <digest> --reason false  # remove that link
 
 uv run bonsai queue                                # agent proposals awaiting approval
 uv run bonsai queue --all --json                   # pending + approved history, for machines
@@ -194,14 +194,20 @@ edge events with their event hashes — removal is
 An edge whose topic was withdrawn is marked `(orphaned)`. Re-adding an edge is
 allowed: the fold shows one relationship, `edges` shows every event.
 
-`file <topic> <item>` records membership — the item is an artifact or belief
-digest, or a fact claim id. `unfile <topic> <item> --reason replaced|false`
+`link <topic> <item>` records membership — the item is an artifact or belief
+digest, or a fact claim id. `unlink <topic> <item> --reason replaced|false`
 withdraws **every** live membership event for the pair; withdrawing only the
-newest would let an older duplicate resurrect the filing, since facts are
+newest would let an older duplicate resurrect the link, since facts are
 latest-wins. Both commands resolve the topic id-first, then by unique name, and
-treat the item as the handle it was filed with. A filing is independent of the
-topic hierarchy: `file` does not create a subtopic, and `subtopic` does not file
-anything.
+treat the item as the handle it was linked with. A membership link is
+independent of the topic hierarchy: `link` does not create a subtopic, and
+`subtopic` does not link an item.
+
+The evidence relation is the separate `cite` verb: `cite <claim> <artifact>
+--offset N --length M [--relation supports|contradicts]` appends a `link` event
+grounding a belief or value-fact claim in a span of an artifact. The vocabulary
+is deliberate — an item is *linked into* a topic (a membership fact), while a
+claim *cites* a span (a `link` event).
 
 An agent write the policy gates — a belief, a link, a `see-also` edge, a
 membership fact — is refused (`approval-required`) and **recorded** as a
