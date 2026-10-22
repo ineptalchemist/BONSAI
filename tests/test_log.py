@@ -123,6 +123,31 @@ def test_reject_missing_author(log):
     assert log.verify()
 
 
+def test_reject_artifact_superseding_itself(log, cas):
+    """A self-reference is a contradiction, not a dangle (D62 hardening)."""
+    digest = cas.put(b"a version")
+    result = log.append(
+        {
+            "type": "artifact-arrived",
+            "payload": {"sha256": digest, "supersedes": digest},
+        },
+        "human",
+    )
+    assert isinstance(result, Reject) and result.reason == RejectReason.SUPERSEDES_SELF
+    # A refused write is recorded, never dropped.
+    assert log.head().type == EventType.REJECTED_CLAIM
+    assert log.verify()
+
+
+def test_reject_belief_superseding_itself(log, cas):
+    digest = cas.put(b"a claim")
+    result = log.append(
+        {"type": "belief-added", "payload": {"sha256": digest, "supersedes": digest}},
+        "human",
+    )
+    assert isinstance(result, Reject) and result.reason == RejectReason.SUPERSEDES_SELF
+
+
 def test_reject_value_fact_without_cites(log):
     result = fact(log, "k", "value", 1)
     assert isinstance(result, Reject) and result.reason == RejectReason.FACT_VALUE_REQUIRES_CITES

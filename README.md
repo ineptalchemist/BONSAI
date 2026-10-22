@@ -40,7 +40,8 @@ reconcile, and the taproot integration.
   version it replaces (`supersedes`); the fold derives the **current** head and
   the successor map, so withdrawing a successor restores its predecessor with
   no write. `arrive` and `sync` declare it automatically when a source URI's
-  bytes change (`--no-supersede` opts out).
+  bytes change (`--no-supersede` opts out). A self-reference is refused
+  (`supersedes-self`).
 - **Links and claim strings surface in the fold.** Every live link carries its
   relation, its span target, and the target artifact's kind, so a reader can
   prefer source-grounded chains without touching the log; facts carry their

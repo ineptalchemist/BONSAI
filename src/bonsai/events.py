@@ -87,6 +87,7 @@ class RejectReason(StrEnum):
     MISSING_AUTHOR = "missing-author"
     INVALID_PAYLOAD = "invalid-payload"
     CONTENT_MISSING = "content-missing"
+    SUPERSEDES_SELF = "supersedes-self"
     FACT_VALUE_REQUIRES_CITES = "fact-value-requires-cites"
     CITES_UNRESOLVABLE = "cites-unresolvable"
     CLAIM_UNRESOLVABLE = "claim-unresolvable"

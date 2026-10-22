@@ -243,6 +243,15 @@ class Log:
                     RejectReason.CONTENT_MISSING,
                     f"{event_type} digest is not in the CAS: {digest}",
                 )
+            # Lineage is not resolvability-gated (D34/D62), but a self-reference
+            # is not a dangle: it is a contradiction that would make the item
+            # permanently non-current. Refuse it at the gate; the fold's cycle
+            # backstop still covers malformed historical logs.
+            if payload.get("supersedes") == digest:
+                return (
+                    RejectReason.SUPERSEDES_SELF,
+                    f"a {event_type} cannot supersede itself: {digest}",
+                )
         elif event_type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
             if FactKind(payload["kind"]) == FactKind.VALUE:
                 for pointer in payload["cites"]:

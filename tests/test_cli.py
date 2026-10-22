@@ -1558,3 +1558,28 @@ def test_cli_belief_flags_stale_supports(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "standing: substantiated" in out
     assert "stale supports: 1" in out
+
+
+def test_cli_arrive_refuses_a_self_supersede(tmp_path, capsys):
+    """A write naming its own digest as supersedes is refused (supersedes-self)."""
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    doc = tmp_path / "doc.md"
+    doc.write_text("only version")
+    assert (
+        main(["--root", root, "--author", "human", "arrive", str(doc), "--uri", "docs/doc.md"])
+        == 0
+    )
+    capsys.readouterr()
+    digest = next(iter(_fold(root, capsys)["artifacts"]))
+
+    code = main([
+        "--root", root, "--author", "human", "arrive", str(doc),
+        "--uri", "docs/doc.md", "--supersedes", digest,
+    ])
+    assert code == 1
+    assert "supersedes-self" in capsys.readouterr().err
+
+    artifact = _fold(root, capsys)["artifacts"][digest]
+    assert artifact["current"] is True
+    assert artifact["supersedes"] is None
