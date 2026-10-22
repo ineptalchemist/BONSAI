@@ -1602,3 +1602,59 @@ def test_cli_arrive_refuses_a_self_supersede(tmp_path, capsys):
     artifact = _fold(root, capsys)["artifacts"][digest]
     assert artifact["current"] is True
     assert artifact["supersedes"] is None
+
+
+def test_cli_check_reports_findings_and_exit_codes(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    capsys.readouterr()
+
+    # An empty store has only the root-schema warning, which does not fail...
+    assert main(["--root", root, "check"]) == 0
+    assert "store-schema-missing" in capsys.readouterr().out
+    # ...unless --strict promotes it.
+    assert main(["--root", root, "check", "--strict"]) == 1
+    capsys.readouterr()
+
+    # An unfiled schema is a hard finding.
+    guide = tmp_path / "guide.md"
+    guide.write_bytes(b"# guide")
+    assert (
+        main(["--root", root, "--author", "human", "arrive", str(guide), "--kind", "schema"])
+        == 0
+    )
+    capsys.readouterr()
+    assert main(["--root", root, "check"]) == 1
+    assert "schema-unfiled" in capsys.readouterr().out
+
+    assert main(["--root", root, "check", "--json"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert "schema-unfiled" in {violation["code"] for violation in payload["violations"]}
+
+
+def test_cli_agent_artifact_is_queued_then_approved(tmp_path, capsys):
+    """An agent may propose an artifact of any kind; a human approves it."""
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    guide = tmp_path / "guide.md"
+    guide.write_bytes(b"# guide")
+    capsys.readouterr()
+
+    code = main(
+        ["--root", root, "--author", "agent", "arrive", str(guide), "--kind", "schema"]
+    )
+    assert code == 1
+    assert "approval-required" in capsys.readouterr().err
+
+    assert main(["--root", root, "queue", "--json"]) == 0
+    proposals = json.loads(capsys.readouterr().out)["proposals"]
+    assert len(proposals) == 1
+    assert proposals[0]["proposed"] == "artifact-arrived"
+
+    assert (
+        main(["--root", root, "--author", "human", "approve", proposals[0]["proposal"]])
+        == 0
+    )
+    capsys.readouterr()
+    artifacts = _fold(root, capsys)["artifacts"]
+    assert any(spec["kind"] == "schema" for spec in artifacts.values())

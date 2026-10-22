@@ -15,6 +15,7 @@ from .events import EventType, FactKind, LinkRelation
 from .fold import Fold, parse_membership_key, resolved_items
 from .identity import Span, claim_id
 from .log import Event, Log
+from .schema import schema_filings
 
 
 def _excerpt(contract: Contract, digest: str) -> str:
@@ -216,6 +217,9 @@ def _topic_json(topic, folded: Fold, contract: Contract) -> dict:
             for topic_id in topic.subtopics | topic.see_also
             if topic_id not in folded.topics
         ),
+        "schemas": [
+            filing.head for filing in schema_filings(folded).get(topic.id, [])
+        ],
         "artifacts": [
             {
                 "digest": artifact.digest,
@@ -368,6 +372,16 @@ def _topic_text(topic, folded: Fold, contract: Contract, *, full: bool) -> str:
         lines.append(
             "  see-also: "
             + ", ".join(_topic_ref(folded, peer) for peer in sorted(topic.see_also))
+        )
+    schema_heads = [
+        filing.head for filing in schema_filings(folded).get(topic.id, [])
+    ]
+    if len(schema_heads) == 1:
+        lines.append(f"  schema: {_short(schema_heads[0], full)}")
+    elif schema_heads:
+        lines.append(
+            f"  schema: ambiguous ({len(schema_heads)}): "
+            + ", ".join(_short(head, full) for head in schema_heads)
         )
     artifacts, beliefs, facts, unresolved = _topic_items(folded, topic.id)
     if not (artifacts or beliefs or facts or unresolved):

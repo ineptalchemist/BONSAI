@@ -1,0 +1,119 @@
+"""Tests for bonsai.conventions — the schema-convention checks."""
+
+from bonsai.conventions import check
+from bonsai.fold import fold, membership_key
+from bonsai.log import Accept
+
+
+def _arrive(log, cas, data, kind=None, supersedes=None):
+    digest = cas.put(data)
+    payload = {"sha256": digest}
+    if kind is not None:
+        payload["kind"] = kind
+    if supersedes is not None:
+        payload["supersedes"] = supersedes
+    result = log.append({"type": "artifact-arrived", "payload": payload}, "human")
+    assert isinstance(result, Accept)
+    return digest, result.event
+
+
+def _topic(log, topic_id):
+    result = log.append({"type": "topic-create", "payload": {"id": topic_id}}, "human")
+    assert isinstance(result, Accept)
+    return result.event
+
+
+def _file(log, topic_id, item):
+    result = log.append(
+        {
+            "type": "fact-added",
+            "payload": {
+                "claim": membership_key(topic_id, item),
+                "kind": "membership",
+                "value": item,
+            },
+        },
+        "human",
+    )
+    assert isinstance(result, Accept)
+    return result.event
+
+
+def _withdraw(log, target, reason="replaced"):
+    result = log.append(
+        {"type": "withdraw", "payload": {"target": target, "reason": reason}},
+        "human",
+    )
+    assert isinstance(result, Accept)
+    return result.event
+
+
+def _codes(violations):
+    return [violation.code for violation in violations]
+
+
+def test_clean_store_has_no_findings(log, cas):
+    _topic(log, "_root")
+    guide, _ = _arrive(log, cas, b"store guide", kind="schema")
+    _file(log, "_root", guide)
+    assert check(fold(log)) == []
+
+
+def test_unfiled_schema_is_an_error(log, cas):
+    _topic(log, "_root")
+    guide, _ = _arrive(log, cas, b"store guide", kind="schema")
+    _file(log, "_root", guide)
+    _arrive(log, cas, b"stray map", kind="schema")
+    violations = check(fold(log))
+    assert "schema-unfiled" in _codes(violations)
+    assert next(v for v in violations if v.code == "schema-unfiled").severity == "error"
+
+
+def test_two_schemas_in_one_topic_is_ambiguous(log, cas):
+    _topic(log, "_root")
+    guide, _ = _arrive(log, cas, b"store guide", kind="schema")
+    _file(log, "_root", guide)
+    _topic(log, "retrieval")
+    first, _ = _arrive(log, cas, b"map A", kind="schema")
+    second, _ = _arrive(log, cas, b"map B", kind="schema")
+    _file(log, "retrieval", first)
+    _file(log, "retrieval", second)
+    ambiguous = [
+        violation for violation in check(fold(log)) if violation.code == "schema-ambiguous"
+    ]
+    assert len(ambiguous) == 1
+    assert "unrelated" in ambiguous[0].message
+
+
+def test_rekinded_schema_head_is_a_soft_warning(log, cas):
+    _topic(log, "_root")
+    guide, _ = _arrive(log, cas, b"store guide", kind="schema")
+    _file(log, "_root", guide)
+    _topic(log, "t1")
+    first, _ = _arrive(log, cas, b"map v1", kind="schema")
+    _file(log, "t1", first)
+    _arrive(log, cas, b"map v2", kind="note", supersedes=first)
+    drift = [
+        violation
+        for violation in check(fold(log))
+        if violation.code == "schema-kind-drift"
+    ]
+    assert len(drift) == 1
+    assert drift[0].severity == "warning"
+
+
+def test_filed_under_a_withdrawn_topic_is_unfiled(log, cas):
+    _topic(log, "_root")
+    guide, _ = _arrive(log, cas, b"store guide", kind="schema")
+    _file(log, "_root", guide)
+    topic_event = _topic(log, "t1")
+    roadmap, _ = _arrive(log, cas, b"map", kind="schema")
+    _file(log, "t1", roadmap)
+    _withdraw(log, topic_event.hash)
+    assert "schema-unfiled" in _codes(check(fold(log)))
+
+
+def test_missing_root_schema_is_a_warning(log):
+    violations = check(fold(log))
+    assert _codes(violations) == ["store-schema-missing"]
+    assert violations[0].severity == "warning"

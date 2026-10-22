@@ -27,6 +27,7 @@ import traceback
 from .authority import Actor
 from .cli_common import EXIT_INTERNAL, EXIT_USAGE, CliError
 from .cli_read import (
+    _cmd_check,
     _cmd_diff,
     _cmd_edges,
     _cmd_fold,
@@ -513,6 +514,18 @@ def _parser() -> argparse.ArgumentParser:
     diff_parser.set_defaults(handler=_cmd_diff)
 
     sub.add_parser("verify", help="check chain integrity").set_defaults(handler=_cmd_verify)
+
+    check_parser = sub.add_parser(
+        "check", help="report schema-convention findings (read-only)"
+    )
+    check_parser.add_argument(
+        "--strict", action="store_true", help="treat warnings as failures"
+    )
+    check_parser.add_argument("--json", action="store_true", dest="as_json")
+    check_parser.add_argument(
+        "--full", action="store_true", help="show full ids, not truncated ones"
+    )
+    check_parser.set_defaults(handler=_cmd_check)
 
     return parser
 

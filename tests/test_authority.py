@@ -26,6 +26,7 @@ def test_root_covers_human():
 
 
 def test_agent_gated_events():
+    assert policy_decision("agent", "artifact-arrived") == "require-approval"
     assert policy_decision("agent", "belief-added") == "require-approval"
     assert policy_decision("agent", "link") == "require-approval"
     assert policy_decision("agent", "edge", "see-also") == "require-approval"
@@ -37,7 +38,6 @@ def test_agent_forbidden_events():
     assert policy_decision("agent", "edge", "subtopic") is None
     assert policy_decision("agent", "fact-added", "value") is None
     assert policy_decision("agent", "fact-added", "decision") is None
-    assert policy_decision("agent", "artifact-arrived") is None
     assert policy_decision("agent", "topic-create") is None
     assert policy_decision("agent", "withdraw") is None
     assert policy_decision("agent", "sensitivity-mark") is None

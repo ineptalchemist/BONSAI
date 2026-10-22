@@ -57,8 +57,11 @@ DEFAULT_POLICY: Policy = {
     (Actor.HUMAN, EventType.TOPIC_CREATE): "allow",
     (Actor.HUMAN, EventType.WITHDRAW): "allow",
     # agent — suggestions only, and every one is gated in v1 (reject and
-    # record). Subtopic edges and all other agent writes fall through to
-    # forbidden. rejected-claim is written only by the gate itself.
+    # record). An agent may propose an artifact of any kind and have it
+    # reviewed like any other suggestion. Subtopic edges and all other agent
+    # writes fall through to forbidden. rejected-claim is written only by the
+    # gate itself.
+    (Actor.AGENT, EventType.ARTIFACT_ARRIVED): "require-approval",
     (Actor.AGENT, EventType.BELIEF_ADDED): "require-approval",
     (Actor.AGENT, EventType.LINK): "require-approval",
     (Actor.AGENT, EventType.EDGE, EdgeRelation.SEE_ALSO.value): "require-approval",

@@ -133,6 +133,7 @@ uv run bonsai graph --format dot              # Graphviz DOT, for `dot -Tsvg`
 uv run bonsai graph --format tree             # plain-text tree, no renderer needed
 uv run bonsai log --tail 20
 uv run bonsai verify
+uv run bonsai check                            # audit schema conventions
 
 uv run bonsai topics                              # topic list: names, counts, parents
 uv run bonsai view Retrieval                      # one topic: parents, subtopics, linked items
@@ -232,8 +233,9 @@ raw fact names an older version), and `misc` covers a whole lineage once any
 version is filed. A citation stays bound to the version it cites — the fold
 reports `stale supports` when that version is no longer current.
 
-An agent write the policy gates — a belief, a link, a `see-also` edge, a
-membership fact — is refused (`approval-required`) and **recorded** as a
+An agent write the policy gates — an artifact arrival (of any kind), a belief,
+a link, a `see-also` edge, a membership fact — is refused (`approval-required`)
+and **recorded** as a
 `rejected-claim` proposal carrying the event and its submitter. `queue` lists
 outstanding proposals; `approve <proposal>` re-submits one as the human (or
 root) and, only if the gate accepts it, appends an `approval` audit event
@@ -252,6 +254,14 @@ and composition belong to taproot (or any reader built on the contract).
 kind (repeatable, and artifact-only by implication), `--limit` caps it,
 `--case-sensitive` turns off the default case-insensitive matching, and
 `--json` gives full ids.
+
+`check` audits the schema conventions over the fold — read-only and model-free,
+like `search`. It reports a schema filed in no live topic, a topic carrying two
+schema documents, a head whose kind drifted away from `schema`, and a store with
+no root-topic (`_root`) schema. Findings are sorted (errors, then warnings, then
+code, then subject); an error (or any finding under `--strict`) exits `1`. It
+never reads blob content, so whether a schema is *accurate* stays a reader's
+judgment.
 
 `plant <name>` creates and registers a **Trunk** — a fully independent store
 with its own CAS and log, the way an Obsidian vault is a separate container of

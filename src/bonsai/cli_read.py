@@ -53,16 +53,19 @@ from .cli_resolve import (
     _span_from_spec,
     _topic_matches,
 )
+from .conventions import check
 from .events import EventType, RejectReason
 from .fold import resolved_items
 from .graph import to_dot, to_mermaid, to_tree, topic_graph
 from .log import Event
+from .schema import schema_filings
 from .search import search
 
 
 def _cmd_topics(args) -> int:
     contract, _ = _open(_store_root(args))
     folded = contract.fold()
+    schemas = schema_filings(folded)
     if args.as_json:
         payload = {
             "seq": folded.seq,
@@ -71,6 +74,9 @@ def _cmd_topics(args) -> int:
                     "id": topic_id,
                     "name": folded.topics[topic_id].name,
                     "items": len(resolved_items(folded, topic_id)),
+                    "schemas": [
+                        filing.head for filing in schemas.get(topic_id, [])
+                    ],
                     "subtopics": sorted(folded.topics[topic_id].subtopics),
                     "see_also": sorted(folded.topics[topic_id].see_also),
                     "parents": _topic_parents(folded, topic_id),
@@ -93,6 +99,9 @@ def _cmd_topics(args) -> int:
     for topic_id in ordered:
         topic = folded.topics[topic_id]
         bits = [f"{len(resolved_items(folded, topic_id))} items"]
+        if schemas.get(topic_id):
+            count = len(schemas[topic_id])
+            bits.append("schema" if count == 1 else f"schemas x{count}")
         if topic.subtopics:
             bits.append(f"{len(topic.subtopics)} subtopics")
         if topic.see_also:
@@ -482,3 +491,45 @@ def _cmd_verify(args) -> int:
     print(f"chain ok: {folded.seq} events{suffix}")
     print("content ok: every artifact and belief blob hashes to its digest")
     return EXIT_OK
+
+
+def _cmd_check(args) -> int:
+    """Report schema-convention findings; a hard finding fails the check."""
+    contract, _ = _open(_store_root(args))
+    folded = contract.fold()
+    violations = check(folded)
+    failing = any(
+        violation.severity == "error" for violation in violations
+    ) or (args.strict and bool(violations))
+
+    if args.as_json:
+        payload = {
+            "seq": folded.seq,
+            "violations": [
+                {
+                    "code": violation.code,
+                    "subject": violation.subject,
+                    "message": violation.message,
+                    "severity": violation.severity,
+                }
+                for violation in violations
+            ],
+        }
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return EXIT_REFUSED if failing else EXIT_OK
+
+    if not violations:
+        print(f"schema check ok ({len(folded.topics)} topics)")
+        return EXIT_OK
+    count = len(violations)
+    print(
+        f"schema check ({len(folded.topics)} topics, "
+        f"{count} finding{'s' if count != 1 else ''})"
+    )
+    for violation in violations:
+        subject = _short(violation.subject, args.full)
+        print(
+            f"  {violation.severity:<7} {violation.code:<20} "
+            f"{subject:<14} {violation.message}"
+        )
+    return EXIT_REFUSED if failing else EXIT_OK

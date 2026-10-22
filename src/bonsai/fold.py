@@ -41,6 +41,7 @@ __all__ = [
     "Link",
     "Topic",
     "fold",
+    "lineage_component",
     "membership_key",
     "parse_membership_key",
 ]
@@ -165,7 +166,7 @@ def parse_membership_key(claim: str) -> tuple[str, str] | None:
     return None
 
 
-def _lineage_component(digest: str, superseded_by: dict[str, list[str]]) -> set[str]:
+def lineage_component(digest: str, superseded_by: dict[str, list[str]]) -> set[str]:
     """A digest's whole lineage, followed in both directions (D63).
 
     A version belongs to its document, so coverage for ``misc`` is the connected
@@ -441,7 +442,7 @@ def fold(log: Log, seq: int | None = None) -> Fold:
     for members in membership.values():
         for item in members:
             if item in artifacts:
-                linked |= _lineage_component(item, superseded_by)
+                linked |= lineage_component(item, superseded_by)
             else:
                 linked.add(item)
     content = {cid for kind, cid in facts if kind not in (FactKind.MEMBERSHIP, FactKind.NAME)}
