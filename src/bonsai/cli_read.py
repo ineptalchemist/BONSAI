@@ -1,0 +1,505 @@
+"""Read-only commands: navigation, search, projections, and the log.
+
+These commands never require ``--author`` and never append an event. They read
+the fold (``topics``/``view``/``links``/``names``/``search``/``fold``/``graph``)
+or the raw log where the fold does not carry the answer (``log``, ``history``,
+``show``, ``diff``, ``verify``).
+"""
+
+from __future__ import annotations
+
+import difflib
+import errno
+import json
+import os
+import sys
+
+from .cli_common import (
+    EXIT_OK,
+    EXIT_REFUSED,
+    EXIT_USAGE,
+    CliError,
+    _open,
+    _resolve_blob,
+    _short,
+    _store_root,
+)
+from .cli_format import (
+    _artifact_json,
+    _artifact_text,
+    _belief_json,
+    _belief_text,
+    _fact_json,
+    _fact_text,
+    _format_fold,
+    _link_json,
+    _link_target_label,
+    _search_hit_json,
+    _search_line,
+    _span_text,
+    _summarize,
+    _summarize_event,
+    _topic_json,
+    _topic_text,
+)
+from .cli_resolve import (
+    _approved_proposals,
+    _artifact_by_uri,
+    _is_hex_prefix,
+    _resolve_blob_digest,
+    _resolve_ref,
+    _resolve_span,
+    _resolve_topic,
+    _span_from_spec,
+    _topic_matches,
+    _topic_parents,
+)
+from .events import EventType, RejectReason
+from .graph import to_dot, to_mermaid, to_tree, topic_graph
+from .log import Event
+from .search import search
+
+
+def _cmd_topics(args) -> int:
+    contract, _ = _open(_store_root(args))
+    folded = contract.fold()
+    if args.as_json:
+        payload = {
+            "seq": folded.seq,
+            "topics": [
+                {
+                    "id": topic_id,
+                    "name": folded.topics[topic_id].name,
+                    "items": len(folded.membership.get(topic_id, ())),
+                    "subtopics": sorted(folded.topics[topic_id].subtopics),
+                    "see_also": sorted(folded.topics[topic_id].see_also),
+                    "parents": _topic_parents(folded, topic_id),
+                }
+                for topic_id in sorted(folded.topics)
+            ],
+            "misc": folded.misc,
+        }
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return EXIT_OK
+
+    if not folded.topics:
+        print("no topics")
+        return EXIT_OK
+    print(f"topics ({len(folded.topics)})")
+    ordered = sorted(
+        folded.topics,
+        key=lambda topic_id: (folded.topics[topic_id].name or topic_id, topic_id),
+    )
+    for topic_id in ordered:
+        topic = folded.topics[topic_id]
+        bits = [f"{len(folded.membership.get(topic_id, ()))} items"]
+        if topic.subtopics:
+            bits.append(f"{len(topic.subtopics)} subtopics")
+        if topic.see_also:
+            bits.append(f"{len(topic.see_also)} see-also")
+        parents = _topic_parents(folded, topic_id)
+        if parents:
+            bits.append("parents: " + ", ".join(parents))
+        label = f' "{topic.name}"' if topic.name else ""
+        print(f"  {topic_id}{label}  ({', '.join(bits)})")
+    if folded.misc:
+        print(f"\nmisc: {len(folded.misc)} unfiled items (see `bonsai fold`)")
+    return EXIT_OK
+
+
+def _cmd_edges(args) -> int:
+    contract, log = _open(_store_root(args))
+    folded = contract.fold()
+    topic = _resolve_topic(folded, args.topic) if args.topic is not None else None
+
+    events = list(log.events())
+    withdrawn = {
+        event.payload["target"]
+        for event in events
+        if event.type == EventType.WITHDRAW
+    }
+    rows = []
+    for event in events:
+        if event.type != EventType.EDGE or event.hash in withdrawn:
+            continue
+        payload = event.payload
+        source, target = payload["from"], payload["to"]
+        if topic is not None and topic not in (source, target):
+            continue
+        rows.append(
+            {
+                "hash": event.hash,
+                "seq": event.seq,
+                "relation": str(payload["relation"]),
+                "from": source,
+                "to": target,
+                "author": event.author,
+                "orphaned": (
+                    source not in folded.topics or target not in folded.topics
+                ),
+            }
+        )
+
+    if args.as_json:
+        payload = {"seq": folded.seq, "topic": topic, "edges": rows}
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return EXIT_OK
+
+    header = (
+        f"edges ({len(rows)})" if topic is None else f"edges for {topic} ({len(rows)})"
+    )
+    print(header)
+    for row in rows:
+        orphan = "  (orphaned)" if row["orphaned"] else ""
+        print(
+            f"  seq {row['seq']:<5} {_short(row['hash'], args.full):<12} "
+            f"{row['relation']:<9} {row['from']} -> {row['to']}  "
+            f"{row['author']}{orphan}"
+        )
+    return EXIT_OK
+
+
+def _cmd_queue(args) -> int:
+    contract, log = _open(_store_root(args))
+    folded = contract.fold()
+    approved = _approved_proposals(log)
+    proposals = [
+        event
+        for event in log.events()
+        if event.type == EventType.REJECTED_CLAIM
+        and event.payload.get("reason") == RejectReason.APPROVAL_REQUIRED.value
+    ]
+    if not args.show_all:
+        proposals = [event for event in proposals if event.hash not in approved]
+
+    if args.as_json:
+        rows = [
+            {
+                "seq": event.seq,
+                "proposal": event.hash,
+                "proposed": event.payload.get("event", {}).get("type"),
+                "submitter": event.payload.get("author"),
+                "created_at": event.created_at,
+                "status": "approved" if event.hash in approved else "pending",
+            }
+            for event in proposals
+        ]
+        print(json.dumps({"seq": folded.seq, "proposals": rows}, indent=2, sort_keys=True))
+        return EXIT_OK
+
+    if not proposals:
+        print("queue empty: no proposals awaiting approval")
+        return EXIT_OK
+
+    print(f"proposals ({len(proposals)})")
+    for event in proposals:
+        embedded = event.payload.get("event", {})
+        proposed = embedded.get("type", "?")
+        submitter = event.payload.get("author", "?")
+        status = "approved" if event.hash in approved else "pending"
+        summary = _summarize_event(proposed, embedded.get("payload", {}), args.full)
+        print(
+            f"  seq {event.seq:<5} {_short(event.hash, args.full):<12} {status:<8} "
+            f"{submitter:<6} {summary}"
+        )
+    return EXIT_OK
+
+
+def _cmd_view(args) -> int:
+    contract, log = _open(_store_root(args))
+    folded = contract.fold()
+    kind, obj = _resolve_ref(folded, args.ref, args.type, args.fact_kind)
+    if args.as_json:
+        if kind == "topic":
+            payload = _topic_json(obj, folded, contract)
+        elif kind == "belief":
+            payload = _belief_json(obj, folded, contract)
+        elif kind == "artifact":
+            payload = _artifact_json(obj, folded, log, contract)
+        else:
+            payload = _fact_json(obj, folded, log, contract)
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return EXIT_OK
+    if kind == "topic":
+        print(_topic_text(obj, folded, contract, full=args.full))
+    elif kind == "belief":
+        print(_belief_text(obj, folded, contract, full=args.full))
+    elif kind == "artifact":
+        print(_artifact_text(obj, folded, log, contract, full=args.full))
+    else:
+        print(_fact_text(obj, folded, log, contract, full=args.full))
+    return EXIT_OK
+
+
+def _cmd_links(args) -> int:
+    contract, _ = _open(_store_root(args))
+    folded = contract.fold()
+    kind, obj = _resolve_ref(folded, args.ref, args.type, collapse_facts=True)
+    if kind == "topic":
+        raise CliError(
+            "links works for a belief, artifact, or fact; use `view` for a topic"
+        )
+    if kind in ("artifact", "belief"):
+        anchor = obj.digest
+    else:
+        anchor = obj.claim_id
+    outgoing = [link for link in folded.links if link.claim == anchor]
+    incoming = [link for link in folded.links if link.target.hash == anchor]
+
+    if args.as_json:
+        payload = {
+            "seq": folded.seq,
+            "ref": anchor,
+            "type": kind,
+            "outgoing": [_link_json(link, folded, contract) for link in outgoing],
+            "incoming": [_link_json(link, folded, contract) for link in incoming],
+        }
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return EXIT_OK
+
+    label = str(obj.kind) if kind == "fact" else kind
+    lines = [f"links for {_short(anchor, args.full)}  ({label})"]
+    lines.append(f"  outgoing ({len(outgoing)})")
+    for link in outgoing:
+        lines.append(
+            f"    {link.relation!s:<12} -> {_short(link.target.hash, args.full)}"
+            f"  [{_link_target_label(folded, link)}]  seq {link.seq}"
+            f'  "{_span_text(contract, link.target)}"'
+        )
+    lines.append(f"  incoming ({len(incoming)})")
+    for link in incoming:
+        lines.append(
+            f"    {link.relation!s:<12} <- {_short(link.claim, args.full)}"
+            f"  seq {link.seq}  \"{_span_text(contract, link.target)}\""
+        )
+    print("\n".join(lines))
+    return EXIT_OK
+
+
+def _cmd_names(args) -> int:
+    contract, _ = _open(_store_root(args))
+    folded = contract.fold()
+    if args.name is None:
+        if args.as_json:
+            payload = {
+                "seq": folded.seq,
+                "names": dict(sorted(folded.names.items())),
+            }
+            print(json.dumps(payload, indent=2, sort_keys=True))
+            return EXIT_OK
+        if not folded.names:
+            print("name registry is empty")
+            return EXIT_OK
+        print(f"names ({len(folded.names)})")
+        for name in sorted(folded.names):
+            print(f"  {name!r} -> {folded.names[name]}")
+        return EXIT_OK
+
+    target = folded.names.get(args.name)
+    if target is None:
+        topic_matches = _topic_matches(folded, args.name)
+        if len(topic_matches) > 1:
+            raise CliError(
+                f"ambiguous name {args.name!r}; matches topics: "
+                + ", ".join(topic_matches)
+            )
+        if topic_matches:
+            target = topic_matches[0]
+    if target is None:
+        raise CliError(f"no name or topic matches {args.name!r}")
+    if args.as_json:
+        print(json.dumps({"name": args.name, "id": target}, indent=2, sort_keys=True))
+    else:
+        print(target)
+    return EXIT_OK
+
+
+def _cmd_search(args) -> int:
+    contract, _ = _open(_store_root(args))
+    folded = contract.fold()
+    only = set(args.only) if args.only else None
+    hits = search(
+        folded,
+        contract.resolve,
+        args.query,
+        only=only,
+        case_sensitive=args.case_sensitive,
+    )
+    hits = hits[: max(0, args.limit)]
+
+    if args.as_json:
+        payload = {
+            "seq": folded.seq,
+            "query": args.query,
+            "results": [_search_hit_json(hit) for hit in hits],
+        }
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return EXIT_OK
+
+    if not hits:
+        print(f'no matches for "{args.query}"')
+        return EXIT_OK
+
+    print(f'search "{args.query}" ({len(hits)})')
+    for hit in hits:
+        print("  " + _search_line(hit, args.full))
+    return EXIT_OK
+
+
+# --- projections and the log --------------------------------------------------
+def _cmd_fold(args) -> int:
+    contract, _ = _open(_store_root(args))
+    if args.as_json:
+        print(json.dumps(contract.fold_json(args.seq), indent=2, sort_keys=True))
+        return EXIT_OK
+    folded = contract.fold(args.seq)
+    print(_format_fold(folded, contract, full=args.full))
+    return EXIT_OK
+
+
+def _cmd_graph(args) -> int:
+    contract, _ = _open(_store_root(args))
+    folded = contract.fold(args.seq)
+    graph = topic_graph(folded, full=args.full)
+    render = {"mermaid": to_mermaid, "dot": to_dot, "tree": to_tree}[args.format]
+    print(render(graph, seq=folded.seq))
+    return EXIT_OK
+
+
+def _cmd_log(args) -> int:
+    _, log = _open(_store_root(args))
+    events = list(log.events())
+    if args.tail is not None:
+        events = events[-args.tail :]
+    for event in events:
+        print(
+            f"{event.seq:>4}  {event.type!s:<16} {event.author:<6}"
+            f" {_short(event.hash, args.full)}  {_summarize(event, args.full)}"
+        )
+    return EXIT_OK
+
+
+def _cmd_history(args) -> int:
+    _, log = _open(_store_root(args))
+    arrivals: list[tuple[str, Event]] = []
+    for event in log.events():
+        if event.type == EventType.ARTIFACT_ARRIVED:
+            uri = event.payload.get("source_uri")
+            if uri:
+                arrivals.append((uri, event))
+
+    candidates = sorted({uri for uri, _event in arrivals})
+    target = args.uri
+    if target not in candidates:
+        suffix_matches = [uri for uri in candidates if uri.endswith("/" + target)]
+        if len(suffix_matches) == 1:
+            target = suffix_matches[0]
+        elif len(suffix_matches) > 1:
+            print(f"{len(suffix_matches)} sources match {args.uri!r}:", file=sys.stderr)
+            for uri in suffix_matches:
+                print(f"  {uri}", file=sys.stderr)
+            return EXIT_USAGE
+        else:
+            raise CliError(f"no recorded source matches {args.uri!r}")
+
+    versions = [
+        (event.seq, event.created_at, event.payload["sha256"], event.payload.get("size"))
+        for uri, event in arrivals
+        if uri == target
+    ]
+    versions.sort(reverse=True)
+    print(f"{target}  ({len(versions)} versions)")
+    for seq, created_at, digest, size in versions:
+        size_text = f"{size} B" if size is not None else "-"
+        print(f"  seq {seq:<5} {created_at}  {size_text:>9}  {_short(digest, args.full)}")
+    return EXIT_OK
+
+
+def _cmd_show(args) -> int:
+    if (args.digest is None) == (args.uri is None):
+        raise CliError("give exactly one of a digest/span or --uri")
+    contract, _ = _open(_store_root(args))
+    if args.uri is not None:
+        artifact = _artifact_by_uri(contract.fold(), args.uri)
+        if artifact is None:
+            raise CliError(f"no live artifact source matches {args.uri!r}")
+        data = _resolve_blob(contract, artifact.digest)
+    elif ":" in args.digest:
+        folded = contract.fold()
+        data = _resolve_span(contract, _span_from_spec(contract, folded, args.digest))
+    elif len(args.digest) == 64 and _is_hex_prefix(args.digest):
+        # A full digest names a blob directly; no fold needed to restore it.
+        data = _resolve_blob(contract, args.digest)
+    else:
+        data = _resolve_blob(contract, _resolve_blob_digest(contract.fold(), args.digest))
+    if args.out:
+        _write_restored(args.out, data)
+        print(f"wrote {len(data)} bytes to {args.out}")
+    else:
+        sys.stdout.buffer.write(data)
+    return EXIT_OK
+
+
+def _write_restored(destination: str, data: bytes) -> None:
+    """Write restored bytes owner-only (0600), refusing a symlinked destination.
+
+    A restored blob is store content and may be sensitive; the default
+    ``write_bytes`` would make it world-readable. ``O_NOFOLLOW`` refuses to
+    write *through* a symlink, so ``--out`` cannot be aimed at something else.
+    The chmod also tightens a pre-existing destination whose mode was wider.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(destination, flags, 0o600)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise CliError(f"refusing to write through a symlink: {destination}") from None
+        raise CliError(str(error)) from None
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.chmod(destination, 0o600)
+    except OSError as error:
+        raise CliError(str(error)) from None
+
+
+def _cmd_diff(args) -> int:
+    contract, _ = _open(_store_root(args))
+    left = _resolve_blob(contract, args.a)
+    right = _resolve_blob(contract, args.b)
+    try:
+        left_text = left.decode("utf-8")
+        right_text = right.decode("utf-8")
+    except UnicodeDecodeError:
+        raise CliError("one or both blobs are not UTF-8 text; diff not available") from None
+    lines = difflib.unified_diff(
+        left_text.splitlines(),
+        right_text.splitlines(),
+        fromfile=_short(args.a, False),
+        tofile=_short(args.b, False),
+        lineterm="",
+    )
+    printed = False
+    for line in lines:
+        print(line)
+        printed = True
+    if not printed:
+        print("no differences")
+    return EXIT_OK
+
+
+def _cmd_verify(args) -> int:
+    contract, _ = _open(_store_root(args))
+    if not contract.verify():
+        print("CHAIN BROKEN: verify() failed")
+        return EXIT_REFUSED
+    folded = contract.fold()
+    head = contract.head_hash()
+    suffix = f", head {head[:12]}" if head else ""
+    if not contract.verify(blobs=True):
+        print(f"chain ok: {folded.seq} events{suffix}")
+        print("CONTENT BROKEN: a stored blob does not hash to its digest")
+        return EXIT_REFUSED
+    print(f"chain ok: {folded.seq} events{suffix}")
+    print("content ok: every artifact and belief blob hashes to its digest")
+    return EXIT_OK

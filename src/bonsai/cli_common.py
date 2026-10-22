@@ -1,0 +1,137 @@
+"""Shared CLI plumbing: store resolution, opening, writes, and labels.
+
+Every command module resolves its store through ``_store_root``, opens it with
+``_open``, and (for writes) states an author and relays the event through
+``_write``. Exit codes and ``_short`` live here because every module returns an
+exit code and every module truncates an id the same way.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+from .cas import CAS
+from .contract import Contract
+from .log import Log, Reject
+from .trunk import TrunkError, TrunkRegistry
+
+_DEFAULT_ROOT = "~/.bonsai"
+
+# Exit codes. A gate refusal is a normal outcome, not a failure — it is recorded
+# in the log — so it must not be indistinguishable from a mistyped argument or a
+# bug. argparse uses 2 for a usage error, so this stays in that convention.
+EXIT_OK = 0
+EXIT_REFUSED = 1  # a refused write, or a check that answered no
+EXIT_USAGE = 2  # bad input or an unresolvable reference
+EXIT_INTERNAL = 70  # an unexpected failure — a bug, not a refusal
+
+
+class CliError(Exception):
+    """A user-facing failure (reported, no traceback)."""
+
+
+def _short(value: str, full: bool) -> str:
+    return value if full else value[:12]
+
+
+def _author(args) -> str:
+    """The declared author for a write.
+
+    There is deliberately no default: a silent one would grant the highest
+    practical authority to whatever invoked the CLI. The author is
+    unauthenticated until attestation lands (T3), so the caller states it.
+    """
+    if args.author is None:
+        raise CliError("a write requires an explicit --author (human, agent, or root)")
+    return args.author
+
+
+def _registry() -> TrunkRegistry:
+    try:
+        return TrunkRegistry.load()
+    except TrunkError as error:
+        raise CliError(str(error)) from None
+
+
+def _trunk_path(name: str) -> Path:
+    registry = _registry()
+    path = registry.get(name)
+    if path is None:
+        raise CliError(f"no Trunk named {name!r}; run `climb` to list them")
+    if not path.is_dir():
+        raise CliError(f"Trunk {name!r} points at a missing directory: {path}")
+    return path
+
+
+def _store_root(args) -> Path:
+    """The store a command targets.
+
+    Precedence: ``--root`` > ``--trunk`` > ``BONSAI_ROOT`` > ``BONSAI_TRUNK`` >
+    the registry's current Trunk > ``~/.bonsai``. A Trunk name is resolved
+    through the registry, and a missing target is refused rather than created,
+    so a typo cannot silently start a fresh store.
+    """
+    if args.root is not None and args.trunk is not None:
+        raise CliError("give --root or --trunk, not both")
+    if args.root is not None:
+        return Path(args.root).expanduser()
+    if args.trunk is not None:
+        return _trunk_path(args.trunk)
+    env_root = os.environ.get("BONSAI_ROOT")
+    if env_root:
+        return Path(env_root).expanduser()
+    env_trunk = os.environ.get("BONSAI_TRUNK")
+    if env_trunk:
+        return _trunk_path(env_trunk)
+    current = _registry().current
+    if current is not None:
+        return _trunk_path(current)
+    return Path(_DEFAULT_ROOT).expanduser()
+
+
+def _reject_trunk_flag(args) -> None:
+    """`--trunk` targets a store for a data command; the Trunk commands take the
+    name positionally, so a `--trunk` there is a mistake, not a preference."""
+    if args.trunk is not None:
+        raise CliError(
+            "--trunk selects a store for a data command; "
+            "plant/climb/chop take the Trunk name positionally"
+        )
+
+
+def _open(root: Path) -> tuple[Contract, Log]:
+    cas = CAS.local(root / "cas")
+    log = Log(root / "log.db", cas)
+    return Contract(cas, log), log
+
+
+def _read_bytes(path: str) -> bytes:
+    try:
+        return Path(path).read_bytes()
+    except OSError as error:
+        raise CliError(str(error)) from None
+
+
+def _resolve_blob(contract: Contract, digest: str) -> bytes:
+    try:
+        return contract.resolve(digest)
+    except KeyError:
+        raise CliError(f"no blob {digest[:12]} in the CAS") from None
+    except ValueError as error:
+        raise CliError(str(error)) from None
+
+
+def _blob_size(contract: Contract, digest: str) -> int:
+    return len(_resolve_blob(contract, digest))
+
+
+def _write(contract: Contract, event: dict, author: str) -> int:
+    result = contract.append(event, author)
+    if isinstance(result, Reject):
+        detail = f" ({result.detail})" if result.detail else ""
+        print(f"rejected: {result.reason}{detail}", file=sys.stderr)
+        return EXIT_REFUSED
+    print(f"accepted: seq {result.event.seq}  {result.event.hash[:12]}")
+    return EXIT_OK

@@ -94,7 +94,7 @@ reconcile, and the taproot integration.
 | `src/bonsai/contract.py` | the read/write facade (a consumer's only import) |
 | `src/bonsai/checkpoint.py` | verifiable fold snapshots (a cache outside the log) |
 | `src/bonsai/trunk.py` | named, fully independent stores (the registry + switching) |
-| `src/bonsai/cli.py`, `__main__.py` | the command-line interface |
+| `src/bonsai/cli.py`, `src/bonsai/cli_*.py`, `__main__.py` | the command-line interface: parser/dispatch + layered common, resolve, format, read, and write modules |
 
 ## CLI
 
