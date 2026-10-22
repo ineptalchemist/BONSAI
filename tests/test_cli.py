@@ -467,6 +467,25 @@ def test_cli_sync_kind(tmp_path, capsys):
     assert "[note]" in capsys.readouterr().out
 
 
+def test_cli_arrive_schema_kind(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    guide = tmp_path / "guide.md"
+    guide.write_text("# Store guide\n")
+
+    assert main([
+        "--root", root, "--author", "human", "arrive", str(guide), "--kind", "schema",
+    ]) == 0
+    capsys.readouterr()
+
+    assert main(["--root", root, "fold", "--json"]) == 0
+    folded = json.loads(capsys.readouterr().out)
+    artifact = next(iter(folded["artifacts"].values()))
+    assert artifact["kind"] == "schema"
+
+    assert main(["--root", root, "fold"]) == 0
+    assert "[schema]" in capsys.readouterr().out
+
+
 # --------------------------------------------------------------- navigation
 
 def _seed_navigation_store(tmp_path, capsys):
@@ -1558,3 +1577,28 @@ def test_cli_belief_flags_stale_supports(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "standing: substantiated" in out
     assert "stale supports: 1" in out
+
+
+def test_cli_arrive_refuses_a_self_supersede(tmp_path, capsys):
+    """A write naming its own digest as supersedes is refused (supersedes-self)."""
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    doc = tmp_path / "doc.md"
+    doc.write_text("only version")
+    assert (
+        main(["--root", root, "--author", "human", "arrive", str(doc), "--uri", "docs/doc.md"])
+        == 0
+    )
+    capsys.readouterr()
+    digest = next(iter(_fold(root, capsys)["artifacts"]))
+
+    code = main([
+        "--root", root, "--author", "human", "arrive", str(doc),
+        "--uri", "docs/doc.md", "--supersedes", digest,
+    ])
+    assert code == 1
+    assert "supersedes-self" in capsys.readouterr().err
+
+    artifact = _fold(root, capsys)["artifacts"][digest]
+    assert artifact["current"] is True
+    assert artifact["supersedes"] is None

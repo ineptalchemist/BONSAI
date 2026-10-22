@@ -31,16 +31,24 @@ reconcile, and the taproot integration.
   correction is an append, and every refused write is recorded as a
   `rejected-claim`, never dropped.
 - **Artifacts carry a provenance kind** — `source` (primary material), `note`
-  (human commentary), `decision` (an authored act) — optional, per arrival.
-  The kind is what keeps "the paper" and "your notes about it" distinguishable
-  without splitting tiers. A kind can be changed without touching identity:
-  `rekind` appends a kind-carrying arrival and the fold takes the latest one
-  (D60), leaving the bytes, digest, links, and memberships in place.
+  (human commentary), `decision` (an authored act), `schema` (agent-authored
+  reader guidance) — optional, per arrival. The kind is what keeps "the paper"
+  and "your notes about it" distinguishable without splitting tiers. A kind can
+  be changed without touching identity: `rekind` appends a kind-carrying arrival
+  and the fold takes the latest one (D60), leaving the bytes, digest, links, and
+  memberships in place.
+- **A schema's scope is its membership.** The `schema` kind covers both a
+  navigation/instructional map (for a Trunk, a topic, or a job) and a job brief;
+  the document's location says which. The store-level schema is the one linked
+  to the conventional root topic `_root` — a name convention, not a privileged
+  id. A schema is an ordinary artifact otherwise: digest identity, versions
+  (`supersedes`), and `rekind` all apply.
 - **Artifact versions form a declared lineage.** An arrival may name the
   version it replaces (`supersedes`); the fold derives the **current** head and
   the successor map, so withdrawing a successor restores its predecessor with
   no write. `arrive` and `sync` declare it automatically when a source URI's
-  bytes change (`--no-supersede` opts out).
+  bytes change (`--no-supersede` opts out). A self-reference is refused
+  (`supersedes-self`).
 - **Links and claim strings surface in the fold.** Every live link carries its
   relation, its span target, and the target artifact's kind, so a reader can
   prefer source-grounded chains without touching the log; facts carry their
@@ -151,6 +159,7 @@ uv run bonsai --author human approve <proposal>    # accept it (re-runs the gate
 
 uv run bonsai search retrieval                     # find records containing a term
 uv run bonsai search retrieval --in belief --json  # narrow the type, full ids for machines
+uv run bonsai search retrieval --kind schema       # only schema artifacts
 
 uv run bonsai --author human sync ~/notes_directory --kind note --exclude "agent_research/*"  # commit note versions
 uv run bonsai history notes_directory/design/x.md                   # a source's version history
@@ -239,8 +248,10 @@ and reports each hit with the field that matched and a snippet. It is a
 **filter, not a ranker**: results come back in a fixed order (type, then most
 recent first), and nothing on the read path calls a model. Relevance, ranking,
 and composition belong to taproot (or any reader built on the contract).
-`--in TYPE` narrows the scope, `--limit` caps it, `--case-sensitive` turns off
-the default case-insensitive matching, and `--json` gives full ids.
+`--in TYPE` narrows the scope, `--kind KIND` narrows artifacts by provenance
+kind (repeatable, and artifact-only by implication), `--limit` caps it,
+`--case-sensitive` turns off the default case-insensitive matching, and
+`--json` gives full ids.
 
 `plant <name>` creates and registers a **Trunk** — a fully independent store
 with its own CAS and log, the way an Obsidian vault is a separate container of
@@ -265,7 +276,8 @@ which case the bytes are re-arrived, a fresh add that leaves the withdraw and
 its scar in the log). It is manual by design — run it at
 checkpoints; the same command on a timer would make it automatic. Tag arrivals
 with `--kind`: `source` for primary material, `note` for your own commentary,
-`decision` for authored acts (`arrive` takes the same flag per file).
+`decision` for authored acts, `schema` for agent-authored guidance (`arrive`
+takes the same flag per file).
 
 `withdraw` revokes an earlier event: pass a live artifact or belief digest (it
 resolves to that content's live event) or a raw event hash — `log --full` shows

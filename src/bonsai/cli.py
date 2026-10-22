@@ -153,7 +153,7 @@ def _parser() -> argparse.ArgumentParser:
         "--kind",
         choices=[member.value for member in ArtifactKind],
         default=None,
-        help="provenance kind to record: source, note, or decision",
+        help="provenance kind to record: source, note, decision, or schema",
     )
     arrive_parser.add_argument(
         "--supersedes",
@@ -175,7 +175,7 @@ def _parser() -> argparse.ArgumentParser:
     rekind_parser.add_argument(
         "kind",
         choices=[member.value for member in ArtifactKind],
-        help="new provenance kind: source, note, or decision",
+        help="new provenance kind: source, note, decision, or schema",
     )
     rekind_parser.set_defaults(handler=_cmd_rekind)
 
@@ -311,7 +311,7 @@ def _parser() -> argparse.ArgumentParser:
         "--kind",
         choices=[member.value for member in ArtifactKind],
         default=None,
-        help="provenance kind to record on every arrival: source, note, or decision",
+        help="provenance kind to record on every arrival: source, note, decision, or schema",
     )
     sync_parser.add_argument(
         "--dry-run", action="store_true", help="show what would be committed"
@@ -435,6 +435,15 @@ def _parser() -> argparse.ArgumentParser:
         default=None,
         metavar="TYPE",
         help="restrict to a record type (repeatable; default: all)",
+    )
+    search_parser.add_argument(
+        "--kind",
+        dest="kinds",
+        action="append",
+        choices=[member.value for member in ArtifactKind],
+        default=None,
+        metavar="KIND",
+        help="restrict to an artifact provenance kind (repeatable; implies artifacts only)",
     )
     search_parser.add_argument(
         "--limit", type=int, default=50, help="maximum results (default: %(default)s)"

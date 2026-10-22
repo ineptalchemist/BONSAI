@@ -493,6 +493,24 @@ def test_kind_follows_the_latest_carrying_arrival(log, cas):
     assert fold(log).artifacts[digest].kind is ArtifactKind.SOURCE
 
 
+def test_schema_kind_is_an_artifact_kind(log, cas):
+    """D64: a schema is an ordinary artifact with a reader-facing kind."""
+    digest = cas.put(b"# Store guide\n\nStart at _root.")
+    assert isinstance(
+        log.append(
+            {"type": "artifact-arrived", "payload": {"sha256": digest, "kind": "schema"}},
+            "human",
+        ),
+        Accept,
+    )
+    assert fold(log).artifacts[digest].kind is ArtifactKind.SCHEMA
+
+    belief = cas.put(b"the guide explains the store")
+    log.append({"type": "belief-added", "payload": {"sha256": belief}}, "human")
+    link(log, belief, span(digest, 0, 5))
+    assert [record.target_kind for record in fold(log).links] == [ArtifactKind.SCHEMA]
+
+
 def test_artifact_supersedes_marks_the_predecessor_non_current(log, cas):
     """D62: currency is derived from liveness; withdrawing the successor restores."""
     first, _ = arrive(log, cas, b"version one")

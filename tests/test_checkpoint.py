@@ -7,6 +7,7 @@ import pytest
 
 from bonsai.cas import CAS
 from bonsai.checkpoint import load_checkpoint, save_checkpoint, verify_checkpoint
+from bonsai.events import ArtifactKind
 from bonsai.fold import fold, membership_key
 from bonsai.identity import sha256_hex
 from bonsai.log import Accept, Log
@@ -177,3 +178,19 @@ def test_verify_checkpoint_fails_on_a_broken_log(log, cas):
     connection.close()
 
     assert verify_checkpoint(data, Log(log.path, cas)) is False
+
+
+def test_checkpoint_round_trips_schema_kind(log, cas):
+    digest = cas.put(b"# Store guide\n")
+    assert isinstance(
+        log.append(
+            {"type": "artifact-arrived", "payload": {"sha256": digest, "kind": "schema"}},
+            "human",
+        ),
+        Accept,
+    )
+    folded = fold(log)
+    data = save_checkpoint(folded, log.head().hash)
+    restored = load_checkpoint(data)
+    assert restored == folded
+    assert restored.artifacts[digest].kind is ArtifactKind.SCHEMA

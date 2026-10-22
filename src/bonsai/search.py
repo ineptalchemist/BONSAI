@@ -12,7 +12,8 @@ index would be a cache with its own invalidation story — the same reason
 checkpoints live outside the log. An index, if growth ever demands it, belongs
 behind this same `search` surface.
 
-Matching is case-insensitive substring by default. A hit names the *field* that
+Matching is case-insensitive substring by default. An artifact `kinds` filter
+narrows hits by provenance kind. A hit names the *field* that
 matched (``prose``, ``source_uri``, ``claim``, ``value``, ``id``, ``name``) and
 carries a clipped snippet around the first match for prose, or the matched value
 itself for short fields. Sensitivity is surfaced, never filtered: withholding is
@@ -107,16 +108,21 @@ def search(
     query: str,
     *,
     only: set[str] | None = None,
+    kinds: set[str] | None = None,
     case_sensitive: bool = False,
 ) -> list[Hit]:
     """Find records whose text contains ``query``; ordered, never ranked.
 
     ``resolve`` maps a digest to its bytes (``Contract.resolve``). ``only``
     restricts the record types searched; ``None`` searches all of them.
+    ``kinds`` restricts artifact hits to those provenance kinds and implies
+    artifact-only search; an unkinded artifact never matches a kind filter.
     """
     if not query:
         return []
     wanted = set(TYPES) if only is None else set(only) & set(TYPES)
+    if kinds is not None:
+        wanted &= {"artifact"}
     if not wanted:
         return []
 
@@ -141,6 +147,10 @@ def search(
 
     if "artifact" in wanted:
         for digest, artifact in folded.artifacts.items():
+            if kinds is not None and (
+                artifact.kind is None or artifact.kind.value not in kinds
+            ):
+                continue
             matched = None
             if artifact.source_uri and _contains(
                 artifact.source_uri, query, case_sensitive

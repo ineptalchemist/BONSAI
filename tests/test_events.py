@@ -132,7 +132,7 @@ def test_specific_reject_reasons_surface():
 
 
 def test_artifact_kind_restricted():
-    for kind in ("source", "note", "decision"):
+    for kind in ("source", "note", "decision", "schema"):
         assert validate_event("artifact-arrived", {"sha256": H, "kind": kind}) == []
     assert validate_event("artifact-arrived", {"sha256": H, "kind": "guessing"}) != []
 
