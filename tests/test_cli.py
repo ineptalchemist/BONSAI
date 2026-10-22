@@ -1403,3 +1403,158 @@ def test_cli_rekind_changes_the_kind_without_moving_identity(tmp_path, capsys):
 
     # A digest that resolves to no live artifact is bad input (exit 2).
     assert main(["--root", root, "--author", "human", "rekind", "deadbeef", "note"]) == 2
+
+
+def _fold(root, capsys):
+    assert main(["--root", root, "fold", "--json"]) == 0
+    return json.loads(capsys.readouterr().out)
+
+
+def test_cli_arrive_auto_supersedes_a_changed_uri(tmp_path, capsys):
+    """D62: a re-arrival of the same URI names the version it replaces."""
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    doc = tmp_path / "doc.md"
+    doc.write_text("first")
+    assert (
+        main(["--root", root, "--author", "human", "arrive", str(doc), "--uri", "docs/doc.md"])
+        == 0
+    )
+    capsys.readouterr()
+
+    doc.write_text("second")
+    assert (
+        main(["--root", root, "--author", "human", "arrive", str(doc), "--uri", "docs/doc.md"])
+        == 0
+    )
+    capsys.readouterr()
+
+    folded = _fold(root, capsys)
+    artifacts = [
+        (digest, artifact)
+        for digest, artifact in folded["artifacts"].items()
+        if artifact["source_uri"] == "docs/doc.md"
+    ]
+    assert len(artifacts) == 2
+    head = next(artifact for _, artifact in artifacts if artifact["current"])
+    old_digest, _ = next(
+        (digest, artifact) for digest, artifact in artifacts if not artifact["current"]
+    )
+    assert head["supersedes"] == old_digest
+
+    # --no-supersede leaves the new version unrelated.
+    doc.write_text("third")
+    assert (
+        main([
+            "--root", root, "--author", "human", "arrive", str(doc),
+            "--uri", "docs/doc.md", "--no-supersede",
+        ])
+        == 0
+    )
+    capsys.readouterr()
+    folded = _fold(root, capsys)
+    third = [
+        artifact
+        for artifact in folded["artifacts"].values()
+        if artifact["source_uri"] == "docs/doc.md" and artifact["seq"] > 2
+    ]
+    assert len(third) == 1
+    assert third[0]["supersedes"] is None
+
+
+def test_cli_sync_auto_supersedes_changed_files(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "a.md").write_text("one")
+    assert main(["--root", root, "--author", "human", "sync", str(vault)]) == 0
+    capsys.readouterr()
+
+    (vault / "a.md").write_text("two")
+    assert main(["--root", root, "--author", "human", "sync", str(vault)]) == 0
+    capsys.readouterr()
+
+    folded = _fold(root, capsys)
+    artifacts = [
+        (digest, artifact)
+        for digest, artifact in folded["artifacts"].items()
+        if artifact["source_uri"] == "vault/a.md"
+    ]
+    assert len(artifacts) == 2
+    head = next(artifact for _, artifact in artifacts if artifact["current"])
+    old_digest, _ = next(
+        (digest, artifact) for digest, artifact in artifacts if not artifact["current"]
+    )
+    assert head["supersedes"] == old_digest
+
+
+def test_cli_topic_view_resolves_a_superseded_filing(tmp_path, capsys):
+    """D63: the topic lists the current head and notes the filed version."""
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    doc = tmp_path / "doc.md"
+    doc.write_text("first")
+    assert (
+        main(["--root", root, "--author", "human", "arrive", str(doc), "--uri", "docs/doc.md"])
+        == 0
+    )
+    capsys.readouterr()
+    folded = _fold(root, capsys)
+    old = next(iter(folded["artifacts"]))
+    assert main(["--root", root, "--author", "human", "topic", "t1", "--name", "T"]) == 0
+    assert main(["--root", root, "--author", "human", "link", "t1", old]) == 0
+    capsys.readouterr()
+
+    doc.write_text("second")
+    assert (
+        main(["--root", root, "--author", "human", "arrive", str(doc), "--uri", "docs/doc.md"])
+        == 0
+    )
+    capsys.readouterr()
+    folded = _fold(root, capsys)
+    new = next(
+        digest for digest, artifact in folded["artifacts"].items() if digest != old
+    )
+
+    assert main(["--root", root, "view", "t1"]) == 0
+    out = capsys.readouterr().out
+    assert new[:12] in out
+    assert old[:12] in out and "(filed as" in out
+
+    assert main(["--root", root, "topics"]) == 0
+    assert "1 items" in capsys.readouterr().out
+
+
+def test_cli_belief_flags_stale_supports(tmp_path, capsys):
+    """D62: standing is unchanged, but a superseded target is surfaced."""
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    doc = tmp_path / "doc.md"
+    doc.write_text("first")
+    assert (
+        main(["--root", root, "--author", "human", "arrive", str(doc), "--uri", "docs/doc.md"])
+        == 0
+    )
+    assert main(["--root", root, "--author", "human", "believe", "a supported claim"]) == 0
+    capsys.readouterr()
+
+    folded = _fold(root, capsys)
+    old = next(iter(folded["artifacts"]))
+    belief = next(iter(folded["beliefs"]))
+    assert (
+        main(["--root", root, "--author", "human", "cite", belief, old, "--length", "5"])
+        == 0
+    )
+    capsys.readouterr()
+
+    doc.write_text("second")
+    assert (
+        main(["--root", root, "--author", "human", "arrive", str(doc), "--uri", "docs/doc.md"])
+        == 0
+    )
+    capsys.readouterr()
+
+    assert main(["--root", root, "view", belief]) == 0
+    out = capsys.readouterr().out
+    assert "standing: substantiated" in out
+    assert "stale supports: 1" in out

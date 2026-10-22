@@ -8,7 +8,7 @@ from pathlib import Path
 from bonsai.cas import CAS
 from bonsai.checkpoint import fold_to_json
 from bonsai.events import ArtifactKind, EventType, FactKind, LinkRelation
-from bonsai.fold import fold, membership_key
+from bonsai.fold import fold, membership_key, resolved_items
 from bonsai.identity import Span, canonical_json, claim_id
 from bonsai.log import Accept, Log, Reject
 
@@ -491,6 +491,67 @@ def test_kind_follows_the_latest_carrying_arrival(log, cas):
         Accept,
     )
     assert fold(log).artifacts[digest].kind is ArtifactKind.SOURCE
+
+
+def test_artifact_supersedes_marks_the_predecessor_non_current(log, cas):
+    """D62: currency is derived from liveness; withdrawing the successor restores."""
+    first, _ = arrive(log, cas, b"version one")
+    second = cas.put(b"version two")
+    appended = log.append(
+        {
+            "type": "artifact-arrived",
+            "payload": {"sha256": second, "supersedes": first},
+        },
+        "human",
+    )
+    assert isinstance(appended, Accept)
+
+    result = fold(log)
+    assert result.artifacts[first].current is False
+    assert result.artifacts[second].current is True
+    assert result.superseded_by == {first: [second]}
+
+    assert isinstance(
+        log.append(
+            {
+                "type": "withdraw",
+                "payload": {"target": appended.event.hash, "reason": "replaced"},
+            },
+            "human",
+        ),
+        Accept,
+    )
+    result = fold(log)
+    assert second not in result.artifacts
+    assert result.artifacts[first].current is True
+    assert result.superseded_by == {}
+
+
+def test_membership_resolves_to_the_current_head(log, cas):
+    """D63: filing a superseded version resolves to its live head."""
+    first, _ = arrive(log, cas, b"doc version one")
+    topic(log, "t1")
+    assert isinstance(
+        fact(log, membership_key("t1", first), "membership", first), Accept
+    )
+    second = cas.put(b"doc version two")
+    assert isinstance(
+        log.append(
+            {
+                "type": "artifact-arrived",
+                "payload": {"sha256": second, "supersedes": first},
+            },
+            "human",
+        ),
+        Accept,
+    )
+
+    result = fold(log)
+    assert resolved_items(result, "t1") == {second: {first}}
+    # The raw membership is untouched: the fact still names the filed digest.
+    assert result.membership == {"t1": {first}}
+    # Filing any version covers the whole lineage, so nothing is unlinked.
+    assert result.misc == []
 
 
 def test_misc_excludes_organizational_facts(log, cas):

@@ -54,6 +54,7 @@ from .cli_resolve import (
     _topic_matches,
 )
 from .events import EventType, RejectReason
+from .fold import resolved_items
 from .graph import to_dot, to_mermaid, to_tree, topic_graph
 from .log import Event
 from .search import search
@@ -69,7 +70,7 @@ def _cmd_topics(args) -> int:
                 {
                     "id": topic_id,
                     "name": folded.topics[topic_id].name,
-                    "items": len(folded.membership.get(topic_id, ())),
+                    "items": len(resolved_items(folded, topic_id)),
                     "subtopics": sorted(folded.topics[topic_id].subtopics),
                     "see_also": sorted(folded.topics[topic_id].see_also),
                     "parents": _topic_parents(folded, topic_id),
@@ -91,7 +92,7 @@ def _cmd_topics(args) -> int:
     )
     for topic_id in ordered:
         topic = folded.topics[topic_id]
-        bits = [f"{len(folded.membership.get(topic_id, ()))} items"]
+        bits = [f"{len(resolved_items(folded, topic_id))} items"]
         if topic.subtopics:
             bits.append(f"{len(topic.subtopics)} subtopics")
         if topic.see_also:

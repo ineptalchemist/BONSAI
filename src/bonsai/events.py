@@ -225,6 +225,7 @@ def _validate_artifact_arrived(payload: dict) -> list[ValidationError]:
     _str_field(payload, "mime", errors, required=False, nonempty=False)
     _str_field(payload, "source_uri", errors, required=False, nonempty=False)
     _enum_field(payload, "kind", ArtifactKind, errors, required=False)
+    _digest_field(payload, "supersedes", errors, required=False)
     return errors
 
 

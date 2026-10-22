@@ -155,6 +155,17 @@ def _parser() -> argparse.ArgumentParser:
         default=None,
         help="provenance kind to record: source, note, or decision",
     )
+    arrive_parser.add_argument(
+        "--supersedes",
+        default=None,
+        metavar="DIGEST",
+        help="the artifact version this arrival replaces (default: the latest live version of the same URI)",
+    )
+    arrive_parser.add_argument(
+        "--no-supersede",
+        action="store_true",
+        help="do not auto-declare supersedes from the source URI",
+    )
     arrive_parser.set_defaults(handler=_cmd_arrive)
 
     rekind_parser = sub.add_parser(
@@ -304,6 +315,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     sync_parser.add_argument(
         "--dry-run", action="store_true", help="show what would be committed"
+    )
+    sync_parser.add_argument(
+        "--no-supersede",
+        action="store_true",
+        help="do not auto-declare supersedes when a file's bytes changed",
     )
     sync_parser.set_defaults(handler=_cmd_sync)
 
