@@ -192,7 +192,7 @@ def test_withdraw_removes_from_live_view(log, cas):
     assert belief in fold(log, seq=added.event.seq).beliefs
 
 
-def test_misc_renders_unfiled(log, cas):
+def test_misc_renders_unlinked(log, cas):
     topic(log, "t1")
     artifact, _ = arrive(log, cas)
     belief = cas.put(b"filed belief")
@@ -459,7 +459,7 @@ def test_golden_log_fold(tmp_path, cas):
     assert result.sensitivity[b1] is None
     assert result.sensitivity[value_cid] is None
 
-    # misc is content with zero membership: e1 and b2 are unfiled, b1 is filed
+    # misc is content with zero membership: e1 and b2 are unlinked, b1 is linked
     # into t1, and the value/decision facts are content. Membership and name
     # facts are organizational and excluded.
     assert set(result.misc) == {e1, b2, value_cid, claim_id("chosen.x")}
@@ -467,7 +467,7 @@ def test_golden_log_fold(tmp_path, cas):
 
 
 def test_misc_excludes_organizational_facts(log, cas):
-    unfiled, _ = arrive(log, cas, b"unfiled artifact")
+    unlinked, _ = arrive(log, cas, b"unlinked artifact")
     filed, _ = arrive(log, cas, b"filed artifact")
     topic(log, "t1")
     assert isinstance(fact(log, membership_key("t1", filed), "membership", filed), Accept)
@@ -476,7 +476,7 @@ def test_misc_excludes_organizational_facts(log, cas):
 
     result = fold(log)
     # content items with zero membership
-    assert unfiled in result.misc
+    assert unlinked in result.misc
     assert claim_id("chosen.x") in result.misc
     # the filed artifact is not, and neither are the organizational facts
     assert filed not in result.misc

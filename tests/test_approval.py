@@ -253,7 +253,7 @@ def test_cli_approve_fails_when_the_world_moved_on(tmp_path, capsys):
     belief = next(iter(folded["beliefs"]))
     artifact = next(iter(folded["artifacts"]))
 
-    assert main(["--root", root, "--author", "agent", "link", belief, artifact]) == 1
+    assert main(["--root", root, "--author", "agent", "cite", belief, artifact]) == 1
     assert "approval-required" in capsys.readouterr().err
     assert main(["--root", root, "queue", "--json"]) == 0
     proposal = json.loads(capsys.readouterr().out)["proposals"][0]["proposal"]

@@ -221,7 +221,7 @@ def _cmd_believe(args) -> int:
     return _write(contract, {"type": "belief-added", "payload": payload}, author)
 
 
-def _cmd_link(args) -> int:
+def _cmd_cite(args) -> int:
     author = _author(args)
     contract, _ = _open(_store_root(args))
     length = args.length
@@ -258,7 +258,7 @@ def _cmd_fact(args) -> int:
     return _write(contract, {"type": "fact-added", "payload": payload}, author)
 
 
-def _cmd_file(args) -> int:
+def _cmd_link(args) -> int:
     author = _author(args)
     contract, _ = _open(_store_root(args))
     folded = contract.fold()
@@ -271,11 +271,11 @@ def _cmd_file(args) -> int:
     return _write(contract, {"type": "fact-added", "payload": payload}, author)
 
 
-def _cmd_unfile(args) -> int:
+def _cmd_unlink(args) -> int:
     """Withdraw every live membership event for a (topic, item) pair.
 
     Facts are latest-wins in the fold: withdrawing only the newest event would
-    let an older duplicate become current and resurrect the filing, so every
+    let an older duplicate become current and resurrect the link, so every
     live match is revoked. Each withdrawal records the user's stated reason,
     like any other withdrawal.
     """
@@ -296,7 +296,7 @@ def _cmd_unfile(args) -> int:
         and event.hash not in withdrawn
     ]
     if not targets:
-        raise CliError(f"no filing of {args.item!r} in topic {topic_id!r}")
+        raise CliError(f"no link of {args.item!r} in topic {topic_id!r}")
 
     for event in targets:
         payload = {"target": event.hash, "reason": args.reason}
@@ -306,7 +306,7 @@ def _cmd_unfile(args) -> int:
         if code != EXIT_OK:
             return code
     print(
-        f"unfiled {args.item!r} from {topic_id!r} "
+        f"unlinked {args.item!r} from {topic_id!r} "
         f"({len(targets)} event(s) withdrawn)"
     )
     return EXIT_OK

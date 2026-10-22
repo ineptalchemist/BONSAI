@@ -344,14 +344,14 @@ def fold(log: Log, seq: int | None = None) -> Fold:
 
     # misc: the fold's rendering of live content items with zero membership — a
     # default, not a topic (D9). Organizational facts (membership, name) are
-    # not content: nothing files them, so listing them would put every filing's
+    # not content: nothing links them, so listing them would put every link's
     # own claim-id in a reader-facing pool.
-    filed: set[str] = set()
+    linked: set[str] = set()
     for members in membership.values():
-        filed |= members
+        linked |= members
     content = {cid for kind, cid in facts if kind not in (FactKind.MEMBERSHIP, FactKind.NAME)}
     items = set(artifacts) | set(beliefs) | content
-    misc = sorted(items - filed)
+    misc = sorted(items - linked)
 
     # Live links, each resolved to its target artifact's kind when there is
     # one (D32) — "prefer source-grounded" is reader policy, and this is the

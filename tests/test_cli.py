@@ -40,7 +40,7 @@ def test_cli_full_flow(tmp_path, capsys):
     belief = next(iter(folded["beliefs"]))
     artifact = next(iter(folded["artifacts"]))
 
-    assert main(["--root", root, "--author", "human", "link", belief, artifact]) == 0
+    assert main(["--root", root, "--author", "human", "cite", belief, artifact]) == 0
     assert main(["--root", root, "fold"]) == 0
     out = capsys.readouterr().out
     assert "substantiated" in out
@@ -80,7 +80,7 @@ def test_cli_fact_file_and_topic(tmp_path, capsys):
     artifact = next(iter(json.loads(capsys.readouterr().out)["artifacts"]))
 
     assert main(["--root", root, "--author", "human", "topic", "t1", "--name", "One"]) == 0
-    assert main(["--root", root, "--author", "human", "file", "t1", artifact]) == 0
+    assert main(["--root", root, "--author", "human", "link", "t1", artifact]) == 0
     assert (
         main(
             ["--root", root, "--author", "human", "fact", "deploy.hash", "value", "abc",
@@ -470,7 +470,7 @@ def test_cli_sync_kind(tmp_path, capsys):
 # --------------------------------------------------------------- navigation
 
 def _seed_navigation_store(tmp_path, capsys):
-    """A small store: a topic DAG, filed items, links, and a citable value fact."""
+    """A small store: a topic DAG, linked items, links, and a citable value fact."""
     root = str(tmp_path / "store")
     assert main(["--root", root, "init"]) == 0
     work = tmp_path / "work"
@@ -494,11 +494,11 @@ def _seed_navigation_store(tmp_path, capsys):
         "Context mixing has no effect.",
     ]) == 0
     assert main([
-        "--root", root, "--author", "human", "link", supportive, artifact,
+        "--root", root, "--author", "human", "cite", supportive, artifact,
         "--offset", "0", "--length", "26",
     ]) == 0
     assert main([
-        "--root", root, "--author", "human", "link", contrary, artifact,
+        "--root", root, "--author", "human", "cite", contrary, artifact,
         "--offset", "0", "--length", "26", "--relation", "contradicts",
     ]) == 0
     assert main([
@@ -516,10 +516,10 @@ def _seed_navigation_store(tmp_path, capsys):
         "--cite", f"{artifact}:0:9",
     ]) == 0
     assert main([
-        "--root", root, "--author", "human", "file", "retrieval", artifact,
+        "--root", root, "--author", "human", "link", "retrieval", artifact,
     ]) == 0
     assert main([
-        "--root", root, "--author", "human", "file", "retrieval", supportive,
+        "--root", root, "--author", "human", "link", "retrieval", supportive,
     ]) == 0
 
     # Edges have no CLI verb yet (a write-side gap); append one directly.
@@ -550,7 +550,7 @@ def test_cli_topics_lists_names_counts_and_parents(tmp_path, capsys):
     assert 'memory "Memory"' in out
     assert "subtopics" in out
     assert "parents: retrieval" in out
-    assert "misc: 2 unfiled items" in out
+    assert "misc: 2 unlinked items" in out
 
     assert main(["--root", root, "topics", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
@@ -579,7 +579,7 @@ def test_cli_view_topic_by_name_id_and_case(tmp_path, capsys):
     assert main(["--root", root, "view", "memory"]) == 0
     out = capsys.readouterr().out
     assert "parents: retrieval" in out
-    assert "(no filed items)" in out
+    assert "(no linked items)" in out
 
     assert main(["--root", root, "view", "retrieval", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
@@ -597,7 +597,7 @@ def test_cli_view_belief_shows_prose_links_and_span(tmp_path, capsys):
     assert "standing: substantiated" in out
     assert "current: yes" in out
     assert "Mixing tasks hurts retrieval." in out
-    assert "filed in: retrieval" in out
+    assert "linked in: retrieval" in out
     assert f"-> {artifact[:12]}" in out
     assert "[source]" in out
     assert "Retrieval quality degrades" in out
@@ -616,7 +616,7 @@ def test_cli_view_belief_shows_prose_links_and_span(tmp_path, capsys):
 
     # a claim-vs-claim contradiction lands as an incoming link on the target
     assert main([
-        "--root", root, "--author", "human", "link", supportive, contrary,
+        "--root", root, "--author", "human", "cite", supportive, contrary,
         "--offset", "0", "--length", "9", "--relation", "contradicts",
     ]) == 0
     capsys.readouterr()
@@ -638,7 +638,7 @@ def test_cli_view_artifact_by_prefix_uri_and_full_digest(tmp_path, capsys):
     assert "uri: papers/clm.txt" in out
     assert "links in (2)" in out
     assert "supports" in out and "contradicts" in out
-    assert "filed in: retrieval" in out
+    assert "linked in: retrieval" in out
 
     assert main(["--root", root, "view", "clm.txt"]) == 0  # a uri suffix
     assert "artifact " + artifact[:12] in capsys.readouterr().out
@@ -747,7 +747,7 @@ def test_cli_links_outgoing_incoming_and_fact_subject(tmp_path, capsys):
     # a value fact is a valid link subject; its claim id is the anchor
     claim = claim_id("paper.count")
     assert main([
-        "--root", root, "--author", "human", "link", claim, artifact,
+        "--root", root, "--author", "human", "cite", claim, artifact,
         "--offset", "0", "--length", "9",
     ]) == 0
     capsys.readouterr()
@@ -1120,7 +1120,7 @@ def test_cli_file_resolves_topic_names(tmp_path, capsys):
     root, _, _, contrary = _seed_navigation_store(tmp_path, capsys)
 
     assert main([
-        "--root", root, "--author", "human", "file", "Retrieval", contrary,
+        "--root", root, "--author", "human", "link", "Retrieval", contrary,
     ]) == 0
     capsys.readouterr()
 
@@ -1141,26 +1141,26 @@ def test_cli_file_ambiguous_name_is_refused(tmp_path, capsys):
     capsys.readouterr()
 
     before = _event_count(root)
-    code = main(["--root", root, "--author", "human", "file", "Retrieval", artifact])
+    code = main(["--root", root, "--author", "human", "link", "Retrieval", artifact])
     assert code == 2
     assert "ambiguous topic" in capsys.readouterr().err
     assert _event_count(root) == before
 
 
-def test_cli_unfile_removes_a_filing(tmp_path, capsys):
+def test_cli_unlink_removes_a_link(tmp_path, capsys):
     root, artifact, supportive, _ = _seed_navigation_store(tmp_path, capsys)
 
     assert main([
-        "--root", root, "--author", "human", "unfile", "retrieval", artifact,
+        "--root", root, "--author", "human", "unlink", "retrieval", artifact,
         "--reason", "false", "--text", "wrong topic",
     ]) == 0
     out = capsys.readouterr().out
-    assert "unfiled" in out and "1 event(s) withdrawn" in out
+    assert "unlinked" in out and "1 event(s) withdrawn" in out
 
     assert main(["--root", root, "view", "retrieval"]) == 0
     out = capsys.readouterr().out
     assert artifact[:12] not in out
-    assert supportive[:12] in out  # the other filing is untouched
+    assert supportive[:12] in out  # the other link is untouched
 
     assert main(["--root", root, "fold", "--json"]) == 0
     folded = json.loads(capsys.readouterr().out)
@@ -1171,70 +1171,70 @@ def test_cli_unfile_removes_a_filing(tmp_path, capsys):
     assert main(["--root", root, "view", artifact[:8]]) == 0
     out = capsys.readouterr().out
     assert "links in (2)" in out
-    assert "filed in:" not in out
+    assert "linked in:" not in out
 
-    # re-filing works; the withdrawal scar stays in the log
+    # re-linking works; the withdrawal scar stays in the log
     assert main([
-        "--root", root, "--author", "human", "file", "retrieval", artifact,
+        "--root", root, "--author", "human", "link", "retrieval", artifact,
     ]) == 0
     capsys.readouterr()
     assert main(["--root", root, "view", "retrieval"]) == 0
     assert artifact[:12] in capsys.readouterr().out
 
 
-def test_cli_unfile_by_display_name(tmp_path, capsys):
+def test_cli_unlink_by_display_name(tmp_path, capsys):
     root, _, _, contrary = _seed_navigation_store(tmp_path, capsys)
 
     assert main([
-        "--root", root, "--author", "human", "file", "Memory", contrary,
+        "--root", root, "--author", "human", "link", "Memory", contrary,
     ]) == 0
     capsys.readouterr()
     assert main([
-        "--root", root, "--author", "human", "unfile", "Memory", contrary,
+        "--root", root, "--author", "human", "unlink", "Memory", contrary,
         "--reason", "false",
     ]) == 0
     capsys.readouterr()
 
     assert main(["--root", root, "view", "memory"]) == 0
-    assert "(no filed items)" in capsys.readouterr().out
+    assert "(no linked items)" in capsys.readouterr().out
 
 
-def test_cli_unfile_without_a_filing(tmp_path, capsys):
+def test_cli_unlink_without_a_link(tmp_path, capsys):
     root, *_ = _seed_navigation_store(tmp_path, capsys)
     before = _event_count(root)
 
     code = main([
-        "--root", root, "--author", "human", "unfile", "retrieval", "deadbeef",
+        "--root", root, "--author", "human", "unlink", "retrieval", "deadbeef",
         "--reason", "false",
     ])
     assert code == 2
-    assert "no filing" in capsys.readouterr().err
+    assert "no link" in capsys.readouterr().err
     assert _event_count(root) == before
 
 
-def test_cli_unfile_requires_a_reason(tmp_path, capsys):
+def test_cli_unlink_requires_a_reason(tmp_path, capsys):
     root, artifact, *_ = _seed_navigation_store(tmp_path, capsys)
 
     with pytest.raises(SystemExit) as raised:
-        main(["--root", root, "--author", "human", "unfile", "retrieval", artifact])
+        main(["--root", root, "--author", "human", "unlink", "retrieval", artifact])
     assert raised.value.code == 2
 
 
-def test_cli_unfile_withdraws_every_live_duplicate(tmp_path, capsys):
+def test_cli_unlink_withdraws_every_live_duplicate(tmp_path, capsys):
     root, artifact, *_ = _seed_navigation_store(tmp_path, capsys)
-    # the seed filed the artifact once; file it again
+    # the seed linked the artifact once; link it again
     assert main([
-        "--root", root, "--author", "human", "file", "retrieval", artifact,
+        "--root", root, "--author", "human", "link", "retrieval", artifact,
     ]) == 0
     capsys.readouterr()
 
     assert main([
-        "--root", root, "--author", "human", "unfile", "retrieval", artifact,
-        "--reason", "false", "--text", "filed twice",
+        "--root", root, "--author", "human", "unlink", "retrieval", artifact,
+        "--reason", "false", "--text", "linked twice",
     ]) == 0
     assert "2 event(s) withdrawn" in capsys.readouterr().out
 
-    # neither event can resurrect the filing
+    # neither event can resurrect the link
     assert main(["--root", root, "fold", "--json"]) == 0
     folded = json.loads(capsys.readouterr().out)
     assert artifact not in folded["membership"].get("retrieval", [])
@@ -1248,7 +1248,7 @@ def test_cli_unfile_withdraws_every_live_duplicate(tmp_path, capsys):
     assert len(withdraws) == 2
     assert all(event.payload["reason"] == "false" for event in withdraws)
     assert all(
-        event.payload.get("reasonText") == "filed twice" for event in withdraws
+        event.payload.get("reasonText") == "linked twice" for event in withdraws
     )
 
 

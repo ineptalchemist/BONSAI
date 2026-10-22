@@ -47,9 +47,9 @@ from .cli_write import (
     _cmd_arrive,
     _cmd_believe,
     _cmd_chop,
+    _cmd_cite,
     _cmd_climb,
     _cmd_fact,
-    _cmd_file,
     _cmd_init,
     _cmd_link,
     _cmd_mark,
@@ -59,7 +59,7 @@ from .cli_write import (
     _cmd_subtopic,
     _cmd_sync,
     _cmd_topic,
-    _cmd_unfile,
+    _cmd_unlink,
     _cmd_withdraw,
 )
 from .events import ArtifactKind
@@ -166,15 +166,17 @@ def _parser() -> argparse.ArgumentParser:
     )
     believe_parser.set_defaults(handler=_cmd_believe)
 
-    link_parser = sub.add_parser("link", help="link a claim to a span of an artifact")
-    link_parser.add_argument("claim", help="belief digest or value-fact claim id")
-    link_parser.add_argument("target", help="digest of the artifact blob")
-    link_parser.add_argument("--offset", type=int, default=0)
-    link_parser.add_argument(
+    cite_parser = sub.add_parser(
+        "cite", help="cite a span of an artifact as evidence for a claim"
+    )
+    cite_parser.add_argument("claim", help="belief digest or value-fact claim id")
+    cite_parser.add_argument("target", help="digest of the artifact blob")
+    cite_parser.add_argument("--offset", type=int, default=0)
+    cite_parser.add_argument(
         "--length", type=int, default=None, help="default: from offset to the end of the blob"
     )
-    link_parser.add_argument("--relation", choices=["supports", "contradicts"], default="supports")
-    link_parser.set_defaults(handler=_cmd_link)
+    cite_parser.add_argument("--relation", choices=["supports", "contradicts"], default="supports")
+    cite_parser.set_defaults(handler=_cmd_cite)
 
     topic_parser = sub.add_parser("topic", help="create a topic")
     topic_parser.add_argument("id")
@@ -211,26 +213,26 @@ def _parser() -> argparse.ArgumentParser:
     )
     fact_parser.set_defaults(handler=_cmd_fact)
 
-    file_parser = sub.add_parser("file", help="file an item into a topic (a membership fact)")
-    file_parser.add_argument("topic", help="the topic (an id, or a unique name)")
-    file_parser.add_argument("item", help="artifact or belief digest, or a fact claim id")
-    file_parser.set_defaults(handler=_cmd_file)
+    link_parser = sub.add_parser("link", help="link an item into a topic (a membership fact)")
+    link_parser.add_argument("topic", help="the topic (an id, or a unique name)")
+    link_parser.add_argument("item", help="artifact or belief digest, or a fact claim id")
+    link_parser.set_defaults(handler=_cmd_link)
 
-    unfile_parser = sub.add_parser(
-        "unfile", help="remove an item's filing from a topic (the item is untouched)"
+    unlink_parser = sub.add_parser(
+        "unlink", help="remove an item's link from a topic (the item is untouched)"
     )
-    unfile_parser.add_argument("topic", help="the topic (an id, or a unique name)")
-    unfile_parser.add_argument("item", help="the item exactly as it was filed")
-    unfile_parser.add_argument(
+    unlink_parser.add_argument("topic", help="the topic (an id, or a unique name)")
+    unlink_parser.add_argument("item", help="the item exactly as it was linked")
+    unlink_parser.add_argument(
         "--reason",
         choices=["replaced", "false"],
         required=True,
-        help="replaced (filed elsewhere) or false (filed wrongly); mandatory",
+        help="replaced (linked elsewhere) or false (linked wrongly); mandatory",
     )
-    unfile_parser.add_argument(
+    unlink_parser.add_argument(
         "--text", default=None, help="a stated reason (optional)"
     )
-    unfile_parser.set_defaults(handler=_cmd_unfile)
+    unlink_parser.set_defaults(handler=_cmd_unlink)
 
     withdraw_parser = sub.add_parser("withdraw", help="revoke an earlier event")
     withdraw_parser.add_argument(
