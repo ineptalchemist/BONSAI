@@ -286,11 +286,7 @@ def _cmd_unfile(args) -> int:
     cid = claim_id(membership_key(topic_id, args.item))
 
     events = list(log.events())
-    withdrawn = {
-        event.payload["target"]
-        for event in events
-        if event.type == EventType.WITHDRAW
-    }
+    withdrawn = log.withdrawn()
     targets = [
         event
         for event in events
@@ -396,11 +392,7 @@ def _latest_arrivals(log: Log) -> dict[str, str]:
     its scar left in the log (D19). Deduping against the raw log instead would
     leave a revoked file permanently unsynced until its bytes changed.
     """
-    dead = {
-        event.payload["target"]
-        for event in log.events()
-        if event.type == EventType.WITHDRAW
-    }
+    dead = log.withdrawn()
     latest: dict[str, str] = {}
     for event in log.events():
         if event.type == EventType.ARTIFACT_ARRIVED and event.hash not in dead:

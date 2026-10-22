@@ -9,9 +9,7 @@ or the raw log where the fold does not carry the answer (``log``, ``history``,
 from __future__ import annotations
 
 import difflib
-import errno
 import json
-import os
 import sys
 
 from .cli_common import (
@@ -23,6 +21,7 @@ from .cli_common import (
     _resolve_blob,
     _short,
     _store_root,
+    _write_restored,
 )
 from .cli_format import (
     _artifact_json,
@@ -40,6 +39,7 @@ from .cli_format import (
     _summarize,
     _summarize_event,
     _topic_json,
+    _topic_parents,
     _topic_text,
 )
 from .cli_resolve import (
@@ -52,7 +52,6 @@ from .cli_resolve import (
     _resolve_topic,
     _span_from_spec,
     _topic_matches,
-    _topic_parents,
 )
 from .events import EventType, RejectReason
 from .graph import to_dot, to_mermaid, to_tree, topic_graph
@@ -113,11 +112,7 @@ def _cmd_edges(args) -> int:
     topic = _resolve_topic(folded, args.topic) if args.topic is not None else None
 
     events = list(log.events())
-    withdrawn = {
-        event.payload["target"]
-        for event in events
-        if event.type == EventType.WITHDRAW
-    }
+    withdrawn = log.withdrawn()
     rows = []
     for event in events:
         if event.type != EventType.EDGE or event.hash in withdrawn:
@@ -438,29 +433,6 @@ def _cmd_show(args) -> int:
     else:
         sys.stdout.buffer.write(data)
     return EXIT_OK
-
-
-def _write_restored(destination: str, data: bytes) -> None:
-    """Write restored bytes owner-only (0600), refusing a symlinked destination.
-
-    A restored blob is store content and may be sensitive; the default
-    ``write_bytes`` would make it world-readable. ``O_NOFOLLOW`` refuses to
-    write *through* a symlink, so ``--out`` cannot be aimed at something else.
-    The chmod also tightens a pre-existing destination whose mode was wider.
-    """
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        fd = os.open(destination, flags, 0o600)
-    except OSError as error:
-        if error.errno == errno.ELOOP:
-            raise CliError(f"refusing to write through a symlink: {destination}") from None
-        raise CliError(str(error)) from None
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-        os.chmod(destination, 0o600)
-    except OSError as error:
-        raise CliError(str(error)) from None
 
 
 def _cmd_diff(args) -> int:

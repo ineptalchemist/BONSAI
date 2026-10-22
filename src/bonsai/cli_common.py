@@ -8,6 +8,7 @@ exit code and every module truncates an id the same way.
 
 from __future__ import annotations
 
+import errno
 import os
 import sys
 from pathlib import Path
@@ -110,6 +111,29 @@ def _open(root: Path) -> tuple[Contract, Log]:
 def _read_bytes(path: str) -> bytes:
     try:
         return Path(path).read_bytes()
+    except OSError as error:
+        raise CliError(str(error)) from None
+
+
+def _write_restored(destination: str, data: bytes) -> None:
+    """Write restored bytes owner-only (0600), refusing a symlinked destination.
+
+    A restored blob is store content and may be sensitive; the default
+    ``write_bytes`` would make it world-readable. ``O_NOFOLLOW`` refuses to
+    write *through* a symlink, so ``--out`` cannot be aimed at something else.
+    The chmod also tightens a pre-existing destination whose mode was wider.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(destination, flags, 0o600)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise CliError(f"refusing to write through a symlink: {destination}") from None
+        raise CliError(str(error)) from None
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.chmod(destination, 0o600)
     except OSError as error:
         raise CliError(str(error)) from None
 

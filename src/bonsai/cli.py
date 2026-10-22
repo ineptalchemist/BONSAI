@@ -477,6 +477,7 @@ def _parser() -> argparse.ArgumentParser:
 
     return parser
 
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)  # argparse reports a usage error itself (exit 2)
     try:

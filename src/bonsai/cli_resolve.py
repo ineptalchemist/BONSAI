@@ -31,13 +31,6 @@ def _matches_id(ref: str, ident: str) -> bool:
     return ref == ident or (_is_hex_prefix(ref) and ident.startswith(ref.lower()))
 
 
-def _topic_parents(folded: Fold, topic_id: str) -> list[str]:
-    """The topics whose ``subtopics`` contain ``topic_id`` (direct parents only)."""
-    return sorted(
-        parent for parent, topic in folded.topics.items() if topic_id in topic.subtopics
-    )
-
-
 def _topic_matches(folded: Fold, ref: str) -> list[str]:
     """Topic ids matching a reference exactly, then case-insensitively.
 

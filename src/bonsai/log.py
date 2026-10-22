@@ -558,6 +558,20 @@ class Log:
         for row in self._conn.execute(f"{_SELECT} ORDER BY seq"):
             yield self._to_event(row)
 
+    def withdrawn(self) -> set[str]:
+        """Every event hash a ``withdraw`` targets.
+
+        Withdrawal is monotonic — a withdraw cannot itself be withdrawn — so
+        every ``withdraw`` event's target is dead. This is the same set the
+        fold calls ``dead``; the CLI asks the log once instead of rebuilding it
+        at each call site.
+        """
+        return {
+            event.payload["target"]
+            for event in self.events()
+            if event.type == EventType.WITHDRAW
+        }
+
     def head(self) -> Event | None:
         """The latest chained event, or None on an empty log."""
         row = self._conn.execute(f"{_SELECT} ORDER BY seq DESC LIMIT 1").fetchone()

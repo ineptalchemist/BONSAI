@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 
 from .cli_common import _short
-from .cli_resolve import _topic_parents
 from .contract import Contract
 from .events import EventType, FactKind
 from .fold import Fold, parse_membership_key
@@ -97,6 +96,13 @@ def _filed_in(folded: Fold, item_id: str) -> list[str]:
     )
 
 
+def _topic_parents(folded: Fold, topic_id: str) -> list[str]:
+    """The topics whose ``subtopics`` contain ``topic_id`` (direct parents only)."""
+    return sorted(
+        parent for parent, topic in folded.topics.items() if topic_id in topic.subtopics
+    )
+
+
 def _topic_ref(folded: Fold, topic_id: str) -> str:
     """A topic id, marked when the topic no longer exists (an orphaned edge)."""
     return topic_id if topic_id in folded.topics else f"{topic_id} (orphaned)"
@@ -127,11 +133,7 @@ def _artifact_versions(log: Log, folded: Fold, uri: str) -> list[dict]:
 def _fact_history(log: Log, fact) -> list[dict]:
     """Every add/replace event behind one fact (the fold keeps only the latest)."""
     events = list(log.events())
-    withdrawn = {
-        event.payload["target"]
-        for event in events
-        if event.type == EventType.WITHDRAW
-    }
+    withdrawn = log.withdrawn()
     history = []
     for event in events:
         if event.type not in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
