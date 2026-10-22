@@ -1247,3 +1247,130 @@ def test_cli_unfile_withdraws_every_live_duplicate(tmp_path, capsys):
     assert all(
         event.payload.get("reasonText") == "filed twice" for event in withdraws
     )
+
+
+def _seed_topic_dag(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    assert main([
+        "--root", root, "--author", "human", "topic", "retrieval", "--name", "Retrieval",
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "topic", "memory", "--name", "Memory",
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "subtopic", "retrieval", "memory",
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "see-also", "retrieval", "memory",
+    ]) == 0
+    capsys.readouterr()
+    return root
+
+
+def test_cli_graph_renders_mermaid_and_dot(tmp_path, capsys):
+    root = _seed_topic_dag(tmp_path, capsys)
+
+    assert main(["--root", root, "graph"]) == 0
+    out = capsys.readouterr().out
+    assert "flowchart TD" in out
+    assert 't0["Memory"]' in out
+    assert 't1["Retrieval"]' in out
+    assert "t1 --> t0" in out  # retrieval is the parent
+    assert out.count(" -.- ") == 1  # one deduped peer edge
+
+    assert main(["--root", root, "graph", "--format", "dot"]) == 0
+    out = capsys.readouterr().out
+    assert "digraph bonsai {" in out
+    assert "t1 -> t0;" in out
+    assert "t0 -> t1 [dir=none, style=dotted];" in out
+
+
+def test_cli_graph_full_widens_an_unnamed_label(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    assert main([
+        "--root", root, "--author", "human", "topic", "a-long-opaque-topic-id",
+    ]) == 0
+    capsys.readouterr()
+
+    assert main(["--root", root, "graph"]) == 0
+    assert 't0["a-long-opaqu"]' in capsys.readouterr().out
+
+    assert main(["--root", root, "graph", "--full"]) == 0
+    assert 't0["a-long-opaque-topic-id"]' in capsys.readouterr().out
+
+
+def test_cli_graph_seq_stops_at_the_prefix(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    assert main([
+        "--root", root, "--author", "human", "topic", "a", "--name", "Alpha",
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "topic", "b", "--name", "Beta",
+    ]) == 0
+    assert main([
+        "--root", root, "--author", "human", "subtopic", "a", "b",
+    ]) == 0
+    capsys.readouterr()
+
+    assert main(["--root", root, "graph", "--seq", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "(fold at seq 1)" in out
+    assert 't0["Alpha"]' in out
+    assert "Beta" not in out
+    assert " --> " not in out
+
+    assert main(["--root", root, "graph", "--seq", "3"]) == 0
+    out = capsys.readouterr().out
+    assert "(fold at seq 3)" in out
+    assert "Beta" in out
+    assert "t0 --> t1" in out
+
+
+def test_cli_graph_empty_store(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    capsys.readouterr()
+
+    assert main(["--root", root, "graph"]) == 0
+    assert "%% no topics" in capsys.readouterr().out
+
+    assert main(["--root", root, "graph", "--format", "dot"]) == 0
+    assert 'empty [label="no topics"]' in capsys.readouterr().out
+
+    assert main(["--root", root, "graph", "--format", "tree"]) == 0
+    assert "no topics" in capsys.readouterr().out
+
+
+def test_cli_graph_tree_format(tmp_path, capsys):
+    root = _seed_topic_dag(tmp_path, capsys)
+
+    assert main(["--root", root, "graph", "--format", "tree"]) == 0
+    out = capsys.readouterr().out
+    assert "(fold at seq 4)" in out
+    assert "Retrieval" in out
+    assert "└── Memory" in out
+    assert "peers: Memory <-> Retrieval" in out
+
+
+def test_cli_graph_is_read_only(tmp_path, capsys):
+    root = _seed_topic_dag(tmp_path, capsys)
+    cas = CAS.local(Path(root) / "cas")
+    log = Log(Path(root) / "log.db", cas)
+    try:
+        before = len(list(log.events()))
+    finally:
+        log.close()
+
+    assert main(["--root", root, "graph"]) == 0
+    assert main(["--root", root, "graph", "--format", "dot"]) == 0
+    capsys.readouterr()
+
+    log = Log(Path(root) / "log.db", cas)
+    try:
+        after = len(list(log.events()))
+    finally:
+        log.close()
+    assert after == before

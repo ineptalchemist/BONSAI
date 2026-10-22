@@ -8,7 +8,8 @@ can never do anything the write-gate would not allow. ``log``, ``history``, and
 (event listing, full version history, arrival dedupe), which the fold does not
 carry; ``view`` and ``links`` do the same for a fact's replacement history and
 an artifact's version list. Writes print ``accepted`` or the gate's rejection
-reason; ``fold`` renders the picture for eyes (``--json`` for machines).
+reason; ``fold`` renders the picture for eyes (``--json`` for machines), and
+``graph`` renders the topic DAG as Mermaid, Graphviz DOT, or a plain-text tree.
 
 The navigation reads — ``topics``, ``view``, ``links``, ``names`` — are pure
 views over the same fold (plus a fact's replacement history from the log, the
@@ -41,6 +42,7 @@ from .cas import CAS
 from .contract import Contract
 from .events import ArtifactKind, EventType, FactKind, RejectReason
 from .fold import Fold, membership_key, parse_membership_key
+from .graph import to_dot, to_mermaid, to_tree, topic_graph
 from .identity import Span, claim_id, sha256_hex
 from .log import Event, Log, Reject
 from .search import search
@@ -416,6 +418,21 @@ def _parser() -> argparse.ArgumentParser:
     fold_parser.add_argument("--json", action="store_true", dest="as_json")
     fold_parser.add_argument("--full", action="store_true", help="show full ids, not truncated ones")
     fold_parser.set_defaults(handler=_cmd_fold)
+
+    graph_parser = sub.add_parser(
+        "graph", help="render the topic DAG as Mermaid, DOT, or a text tree"
+    )
+    graph_parser.add_argument("--seq", type=int, default=None, help="fold as of this seq")
+    graph_parser.add_argument(
+        "--format",
+        choices=["mermaid", "dot", "tree"],
+        default="mermaid",
+        help="output format (default: %(default)s)",
+    )
+    graph_parser.add_argument(
+        "--full", action="store_true", help="show full ids, not truncated ones"
+    )
+    graph_parser.set_defaults(handler=_cmd_graph)
 
     log_parser = sub.add_parser("log", help="list events in seq order")
     log_parser.add_argument("--tail", type=int, default=None)
@@ -2144,6 +2161,15 @@ def _cmd_fold(args) -> int:
         return EXIT_OK
     folded = contract.fold(args.seq)
     print(_format_fold(folded, contract, full=args.full))
+    return EXIT_OK
+
+
+def _cmd_graph(args) -> int:
+    contract, _ = _open(_store_root(args))
+    folded = contract.fold(args.seq)
+    graph = topic_graph(folded, full=args.full)
+    render = {"mermaid": to_mermaid, "dot": to_dot, "tree": to_tree}[args.format]
+    print(render(graph, seq=folded.seq))
     return EXIT_OK
 
 
