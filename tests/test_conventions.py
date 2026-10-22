@@ -1,6 +1,6 @@
 """Tests for bonsai.conventions — the schema-convention checks."""
 
-from bonsai.conventions import check
+from bonsai.conventions import check, check_topic
 from bonsai.fold import fold, membership_key
 from bonsai.log import Accept
 
@@ -168,3 +168,29 @@ def test_filing_under_a_withdrawn_topic_lands_in_misc(log, cas):
     assert any(
         fact.claim == membership_key("t1", roadmap) for fact in folded.facts.values()
     )
+
+
+def test_check_topic_clean_when_one_schema(log, cas):
+    _topic(log, "t1")
+    guide, _ = _arrive(log, cas, b"map", kind="schema")
+    _file(log, "t1", guide)
+    assert check_topic(fold(log), "t1") == []
+
+
+def test_check_topic_reports_missing(log, cas):
+    _topic(log, "t1")
+    found = check_topic(fold(log), "t1")
+    assert len(found) == 1
+    assert found[0].code == "topic-schema-missing"
+    assert found[0].severity == "warning"
+
+
+def test_check_topic_reports_ambiguity(log, cas):
+    _topic(log, "t1")
+    first, _ = _arrive(log, cas, b"map A", kind="schema")
+    second, _ = _arrive(log, cas, b"map B", kind="schema")
+    _file(log, "t1", first)
+    _file(log, "t1", second)
+    found = check_topic(fold(log), "t1")
+    assert len(found) == 1
+    assert found[0].code == "schema-ambiguous"

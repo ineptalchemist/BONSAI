@@ -1658,3 +1658,22 @@ def test_cli_agent_artifact_is_queued_then_approved(tmp_path, capsys):
     capsys.readouterr()
     artifacts = _fold(root, capsys)["artifacts"]
     assert any(spec["kind"] == "schema" for spec in artifacts.values())
+
+
+def test_cli_check_topic_scopes_the_report(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    assert (
+        main(["--root", root, "--author", "human", "topic", "alpha", "--name", "Alpha"])
+        == 0
+    )
+    capsys.readouterr()
+
+    # A schema-less topic is a warning scoped to that topic, not a store finding.
+    assert main(["--root", root, "check", "--topic", "Alpha"]) == 0
+    out = capsys.readouterr().out
+    assert "topic-schema-missing" in out
+    assert "topic alpha" in out
+
+    # An unresolvable topic is a usage error, not a check result.
+    assert main(["--root", root, "check", "--topic", "nope"]) == 2

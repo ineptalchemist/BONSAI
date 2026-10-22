@@ -19,7 +19,7 @@ from .events import ArtifactKind
 from .fold import Fold, lineage_component
 from .schema import SchemaFiling, schema_filings
 
-__all__ = ["Violation", "check"]
+__all__ = ["Violation", "check", "check_topic"]
 
 _ERROR = "error"
 _WARNING = "warning"
@@ -78,32 +78,38 @@ def _unfiled_schemas(folded: Fold) -> list[Violation]:
     return violations
 
 
-def _ambiguous_topics(filings: dict[str, list[SchemaFiling]]) -> list[Violation]:
-    """Topics carrying more than one schema document.
+def _ambiguous_violation(
+    topic_id: str, topic_filings: list[SchemaFiling]
+) -> Violation | None:
+    """The ``schema-ambiguous`` finding for one topic, or None if unambiguous.
 
     Two heads in one topic are either unrelated documents or one document that
     forked; the ``filed`` provenance sets tell them apart (a fork shares the
     ancestor that was filed).
     """
+    if len(topic_filings) < 2:
+        return None
+    filed_sets = [set(filing.filed) for filing in topic_filings]
+    forked = any(
+        filed_sets[i] & filed_sets[j]
+        for i in range(len(filed_sets))
+        for j in range(i + 1, len(filed_sets))
+    )
+    heads = ", ".join(filing.head[:12] for filing in topic_filings)
+    what = "one document forked into" if forked else "unrelated"
+    return Violation(
+        "schema-ambiguous",
+        topic_id,
+        f"{len(topic_filings)} schema heads ({what}: {heads})",
+    )
+
+
+def _ambiguous_topics(filings: dict[str, list[SchemaFiling]]) -> list[Violation]:
     violations: list[Violation] = []
     for topic_id, topic_filings in filings.items():
-        if len(topic_filings) < 2:
-            continue
-        filed_sets = [set(filing.filed) for filing in topic_filings]
-        forked = any(
-            filed_sets[i] & filed_sets[j]
-            for i in range(len(filed_sets))
-            for j in range(i + 1, len(filed_sets))
-        )
-        heads = ", ".join(filing.head[:12] for filing in topic_filings)
-        what = "one document forked into" if forked else "unrelated"
-        violations.append(
-            Violation(
-                "schema-ambiguous",
-                topic_id,
-                f"{len(topic_filings)} schema heads ({what}: {heads})",
-            )
-        )
+        violation = _ambiguous_violation(topic_id, topic_filings)
+        if violation is not None:
+            violations.append(violation)
     return violations
 
 
@@ -193,3 +199,25 @@ def check(folded: Fold) -> list[Violation]:
     )
     violations.sort(key=Violation.sort_key)
     return violations
+
+
+def check_topic(folded: Fold, topic_id: str) -> list[Violation]:
+    """The per-topic schema check: exactly one schema document, or a report.
+
+    Store-wide findings (unfiled schemas, kind drift, dangling lineage) are
+    excluded — they do not belong to any single topic. ``topic-schema-missing``
+    is raised only here: an arbitrary topic is not expected to carry a schema,
+    so the store-wide check stays quiet about it.
+    """
+    filings = schema_filings(folded).get(topic_id, [])
+    if not filings:
+        return [
+            Violation(
+                "topic-schema-missing",
+                topic_id,
+                "no schema is filed in this topic",
+                _WARNING,
+            )
+        ]
+    violation = _ambiguous_violation(topic_id, filings)
+    return [violation] if violation is not None else []

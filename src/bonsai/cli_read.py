@@ -53,7 +53,7 @@ from .cli_resolve import (
     _span_from_spec,
     _topic_matches,
 )
-from .conventions import check
+from .conventions import check, check_topic
 from .events import EventType, RejectReason
 from .fold import resolved_items
 from .graph import to_dot, to_mermaid, to_tree, topic_graph
@@ -494,10 +494,17 @@ def _cmd_verify(args) -> int:
 
 
 def _cmd_check(args) -> int:
-    """Report schema-convention findings; a hard finding fails the check."""
+    """Report convention findings; a hard finding fails the check."""
     contract, _ = _open(_store_root(args))
     folded = contract.fold()
-    violations = check(folded)
+    if args.topic is not None:
+        topic_id = _resolve_topic(folded, args.topic)
+        violations = check_topic(folded, topic_id)
+        scope = f"topic {topic_id}"
+    else:
+        topic_id = None
+        violations = check(folded)
+        scope = f"{len(folded.topics)} topics"
     failing = any(
         violation.severity == "error" for violation in violations
     ) or (args.strict and bool(violations))
@@ -505,6 +512,7 @@ def _cmd_check(args) -> int:
     if args.as_json:
         payload = {
             "seq": folded.seq,
+            "topic": topic_id,
             "violations": [
                 {
                     "code": violation.code,
@@ -519,11 +527,11 @@ def _cmd_check(args) -> int:
         return EXIT_REFUSED if failing else EXIT_OK
 
     if not violations:
-        print(f"conventions check ok ({len(folded.topics)} topics)")
+        print(f"conventions check ok ({scope})")
         return EXIT_OK
     count = len(violations)
     print(
-        f"conventions check ({len(folded.topics)} topics, "
+        f"conventions check ({scope}, "
         f"{count} finding{'s' if count != 1 else ''})"
     )
     for violation in violations:

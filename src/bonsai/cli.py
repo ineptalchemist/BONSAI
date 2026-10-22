@@ -519,6 +519,12 @@ def _parser() -> argparse.ArgumentParser:
         "check", help="report schema-convention and lineage findings (read-only)"
     )
     check_parser.add_argument(
+        "--topic",
+        default=None,
+        metavar="REF",
+        help="scope the check to one topic (an id, or a unique name)",
+    )
+    check_parser.add_argument(
         "--strict", action="store_true", help="treat warnings as failures"
     )
     check_parser.add_argument("--json", action="store_true", dest="as_json")

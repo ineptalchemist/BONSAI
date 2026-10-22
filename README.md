@@ -262,7 +262,9 @@ from `schema`, a store with no root-topic (`_root`) schema, and a `supersedes`
 that names a digest which is not live (never arrived or withdrawn). Findings are
 sorted (errors, then warnings, then code, then subject); an error (or any
 finding under `--strict`) exits `1`. It never reads blob content, so whether a
-schema is *accurate* stays a reader's judgment.
+schema is *accurate* stays a reader's judgment. `--topic REF` scopes the report
+to one topic's schema state — a single schema, an ambiguity, or
+`topic-schema-missing` — and excludes the store-wide findings.
 
 `plant <name>` creates and registers a **Trunk** — a fully independent store
 with its own CAS and log, the way an Obsidian vault is a separate container of
