@@ -33,7 +33,9 @@ reconcile, and the taproot integration.
 - **Artifacts carry a provenance kind** — `source` (primary material), `note`
   (human commentary), `decision` (an authored act) — optional, per arrival.
   The kind is what keeps "the paper" and "your notes about it" distinguishable
-  without splitting tiers.
+  without splitting tiers. A kind can be changed without touching identity:
+  `rekind` appends a kind-carrying arrival and the fold takes the latest one
+  (D60), leaving the bytes, digest, links, and memberships in place.
 - **Links and claim strings surface in the fold.** Every live link carries its
   relation, its span target, and the target artifact's kind, so a reader can
   prefer source-grounded chains without touching the log; facts carry their
@@ -106,6 +108,7 @@ uv run bonsai climb                           # list Trunks; the current is mark
 uv run bonsai climb work                      # switch to a Trunk
 uv run bonsai --trunk work search ...         # target one Trunk without switching
 uv run bonsai --author human arrive paper.pdf --uri work/paper.pdf
+uv run bonsai --author human rekind <digest> source   # change the kind, keep the identity
 uv run bonsai --author human believe "mixing tasks hurts retrieval"
 uv run bonsai --author human cite <belief-digest> <artifact-digest> --offset 0 --length 120
 uv run bonsai --author human withdraw <digest> --reason false --text "misread the source"

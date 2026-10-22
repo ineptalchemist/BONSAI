@@ -34,6 +34,7 @@ from .cli_common import (
 )
 from .cli_resolve import (
     _approved_proposals,
+    _resolve_blob_digest,
     _resolve_event_hash,
     _resolve_topic,
     _resolve_withdraw_target,
@@ -209,6 +210,27 @@ def _cmd_arrive(args) -> int:
         payload["kind"] = args.kind
     payload["source_uri"] = args.uri or args.file
     return _write(contract, {"type": "artifact-arrived", "payload": payload}, author)
+
+
+def _cmd_rekind(args) -> int:
+    """Change an artifact's provenance kind without touching its identity.
+
+    Appends an arrival carrying only the digest and the new kind; the fold's
+    D60 rule lets the latest kind-carrying arrival set it. Size, mime, source
+    URI, seq, and author stay with the first arrival, and no link or membership
+    moves — the bytes (and therefore the digest) are unchanged.
+    """
+    author = _author(args)
+    contract, _ = _open(_store_root(args))
+    folded = contract.fold()
+    digest = _resolve_blob_digest(folded, args.ref)
+    if digest not in folded.artifacts:
+        raise CliError(f"{args.ref!r} is not a live artifact")
+    payload = {"sha256": digest, "kind": args.kind}
+    code = _write(contract, {"type": "artifact-arrived", "payload": payload}, author)
+    if code == EXIT_OK:
+        print(f"re-kinded {digest[:12]} -> {args.kind}")
+    return code
 
 
 def _cmd_believe(args) -> int:

@@ -207,6 +207,12 @@ def fold(log: Log, seq: int | None = None) -> Fold:
                     author=event.author,
                     seq=event.seq,
                 )
+            elif "kind" in payload:
+                # D60: the latest arrival that carries a kind sets it. Identity
+                # (digest), provenance (seq/author), and the first arrival's
+                # size/mime/source_uri do not move; an arrival without a kind
+                # never clears one.
+                artifacts[digest].kind = ArtifactKind(payload["kind"])
         elif event.type == EventType.BELIEF_ADDED:
             digest = payload["sha256"]
             if digest not in beliefs:

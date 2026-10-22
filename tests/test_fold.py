@@ -466,6 +466,33 @@ def test_golden_log_fold(tmp_path, cas):
     assert ghost not in result.beliefs
 
 
+def test_kind_follows_the_latest_carrying_arrival(log, cas):
+    """D60: a later arrival's kind wins; an arrival without one never clears it."""
+    digest = cas.put(b"a living document")
+    assert isinstance(
+        log.append(
+            {"type": "artifact-arrived", "payload": {"sha256": digest, "kind": "note"}},
+            "human",
+        ),
+        Accept,
+    )
+    assert isinstance(
+        log.append(
+            {"type": "artifact-arrived", "payload": {"sha256": digest, "kind": "source"}},
+            "human",
+        ),
+        Accept,
+    )
+    assert fold(log).artifacts[digest].kind is ArtifactKind.SOURCE
+
+    # An arrival with no kind is not a re-classification.
+    assert isinstance(
+        log.append({"type": "artifact-arrived", "payload": {"sha256": digest}}, "human"),
+        Accept,
+    )
+    assert fold(log).artifacts[digest].kind is ArtifactKind.SOURCE
+
+
 def test_misc_excludes_organizational_facts(log, cas):
     unlinked, _ = arrive(log, cas, b"unlinked artifact")
     filed, _ = arrive(log, cas, b"filed artifact")
