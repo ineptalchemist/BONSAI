@@ -83,7 +83,7 @@ class Artifact:
     size: int | None
     mime: str | None
     source_uri: str | None
-    kind: ArtifactKind | None  # source | note | decision
+    kind: ArtifactKind | None  # source | note | decision | schema
     author: str
     seq: int  # the seq of its artifact-arrived (provenance)
     supersedes: str | None = None  # the artifact digest this arrival replaces (D62)

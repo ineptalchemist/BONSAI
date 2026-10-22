@@ -56,6 +56,7 @@ class ArtifactKind(StrEnum):
     SOURCE = "source"
     NOTE = "note"
     DECISION = "decision"
+    SCHEMA = "schema"
 
 
 class FactKind(StrEnum):

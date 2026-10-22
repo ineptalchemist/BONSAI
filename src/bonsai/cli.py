@@ -153,7 +153,7 @@ def _parser() -> argparse.ArgumentParser:
         "--kind",
         choices=[member.value for member in ArtifactKind],
         default=None,
-        help="provenance kind to record: source, note, or decision",
+        help="provenance kind to record: source, note, decision, or schema",
     )
     arrive_parser.add_argument(
         "--supersedes",
@@ -175,7 +175,7 @@ def _parser() -> argparse.ArgumentParser:
     rekind_parser.add_argument(
         "kind",
         choices=[member.value for member in ArtifactKind],
-        help="new provenance kind: source, note, or decision",
+        help="new provenance kind: source, note, decision, or schema",
     )
     rekind_parser.set_defaults(handler=_cmd_rekind)
 
@@ -311,7 +311,7 @@ def _parser() -> argparse.ArgumentParser:
         "--kind",
         choices=[member.value for member in ArtifactKind],
         default=None,
-        help="provenance kind to record on every arrival: source, note, or decision",
+        help="provenance kind to record on every arrival: source, note, decision, or schema",
     )
     sync_parser.add_argument(
         "--dry-run", action="store_true", help="show what would be committed"
