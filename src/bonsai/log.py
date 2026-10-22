@@ -40,7 +40,7 @@ from .identity import canonical_json, claim_id, normalize_json, sha256_hex
 
 __all__ = ["Accept", "Event", "Log", "Reject"]
 
-_SCHEMA = """
+_DDL = """
 CREATE TABLE IF NOT EXISTS events (
     seq        INTEGER PRIMARY KEY AUTOINCREMENT,
     type       TEXT    NOT NULL,
@@ -145,7 +145,7 @@ class Log:
         self._conn = sqlite3.connect(self.path)
         with contextlib.suppress(OSError):
             os.chmod(self.path, 0o600)  # fact values and refusals live inline
-        self._conn.executescript(_SCHEMA)
+        self._conn.executescript(_DDL)
         self._conn.commit()
         # Derived gate state — disposable, rebuilt from the log.
         self._artifacts: dict[str, set[str]] = {}
