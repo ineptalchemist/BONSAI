@@ -1377,3 +1377,29 @@ def test_cli_graph_is_read_only(tmp_path, capsys):
     finally:
         log.close()
     assert after == before
+
+
+def test_cli_rekind_changes_the_kind_without_moving_identity(tmp_path, capsys):
+    """D60/D61: rekind appends a kind-carrying arrival; bytes, links stay put."""
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    paper = tmp_path / "paper.txt"
+    paper.write_bytes(b"primary material")
+    assert (
+        main(["--root", root, "--author", "human", "arrive", str(paper), "--kind", "note"])
+        == 0
+    )
+    capsys.readouterr()
+
+    assert main(["--root", root, "fold", "--json"]) == 0
+    digest = next(iter(json.loads(capsys.readouterr().out)["artifacts"]))
+
+    assert main(["--root", root, "--author", "human", "rekind", digest[:12], "source"]) == 0
+    assert "re-kinded" in capsys.readouterr().out
+
+    assert main(["--root", root, "fold", "--json"]) == 0
+    artifact = json.loads(capsys.readouterr().out)["artifacts"][digest]
+    assert artifact["kind"] == "source"
+
+    # A digest that resolves to no live artifact is bad input (exit 2).
+    assert main(["--root", root, "--author", "human", "rekind", "deadbeef", "note"]) == 2

@@ -55,6 +55,7 @@ from .cli_write import (
     _cmd_mark,
     _cmd_plant,
     _cmd_put,
+    _cmd_rekind,
     _cmd_see_also,
     _cmd_subtopic,
     _cmd_sync,
@@ -155,6 +156,17 @@ def _parser() -> argparse.ArgumentParser:
         help="provenance kind to record: source, note, or decision",
     )
     arrive_parser.set_defaults(handler=_cmd_arrive)
+
+    rekind_parser = sub.add_parser(
+        "rekind", help="change an artifact's provenance kind (identity stays fixed)"
+    )
+    rekind_parser.add_argument("ref", help="artifact digest or unique digest prefix")
+    rekind_parser.add_argument(
+        "kind",
+        choices=[member.value for member in ArtifactKind],
+        help="new provenance kind: source, note, or decision",
+    )
+    rekind_parser.set_defaults(handler=_cmd_rekind)
 
     believe_parser = sub.add_parser("believe", help="record a belief (prose)")
     believe_parser.add_argument("text")
