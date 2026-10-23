@@ -13,8 +13,8 @@ all covered by tests. A small CLI (`bonsai`, or `python -m bonsai`) drives it
 from the shell, including a read-only `topics`/`view`/`links`/`names`
 navigation layer and the `subtopic`/`see-also` verbs that author the topic DAG —
 browsing and shaping a store need no second reader or program. The agent-write
-gate now has its approval queue (`queue`/`approve`), basic deterministic search
-(`search`) makes the store usable on its own, and several independent stores —
+gate now has its approval queue (`queue`/`approve`), deterministic `search` plus
+BM25F `recall` make the store usable on its own, and several independent stores —
 **Trunks** — can be named and switched (`plant`/`climb`/`chop`), each with a
 `check` audit of its schema conventions. Deferred deliberately:
 packing/compression, tenant namespacing, per-Trunk write policy (so an agent
@@ -108,7 +108,10 @@ model; there is no slot layer to reconcile.)
 | `src/bonsai/log.py` | the hash-chained log and the write-gate |
 | `src/bonsai/fold.py` | the deterministic projection |
 | `src/bonsai/graph.py` | the topic DAG rendered as Mermaid or Graphviz DOT |
-| `src/bonsai/search.py` | deterministic, model-free text search over the fold |
+| `src/bonsai/search.py` | deterministic, model-free text search over the fold (filter, not ranker) |
+| `src/bonsai/text.py` | the tokenizer and `ANALYZER_VERSION` — one definition of a term |
+| `src/bonsai/corpus.py` | one record walker, the field vocabulary, corpus statistics |
+| `src/bonsai/recall.py` | BM25F ranking: candidate generation, never an answer |
 | `src/bonsai/schema.py` | derives a topic's schema document from its filings (lineage-head aware) |
 | `src/bonsai/conventions.py` | the read-only schema-convention and lineage audit behind `check` |
 | `src/bonsai/contract.py` | the read/write facade (a consumer's only import) |
@@ -167,9 +170,16 @@ uv run bonsai --author human approve <proposal>    # accept it (re-runs the gate
 uv run bonsai --author human approve --uri work/paper.pdf   # by the document it carries
 uv run bonsai --author human approve --last        # the newest pending proposal
 
-uv run bonsai search retrieval                     # find records containing a term
+uv run bonsai search retrieval                     # find records containing a token
+uv run bonsai search "retrieval quality"           # every token, in any order
+uv run bonsai search "retrieval quality" --match phrase   # the literal string (old behavior)
+uv run bonsai search "retrieval quality" --any     # either token
 uv run bonsai search retrieval --in belief --json  # narrow the type, full ids for machines
 uv run bonsai search retrieval --kind schema       # only schema artifacts
+
+uv run bonsai recall "retrieval quality"           # rank candidates by BM25F
+uv run bonsai recall "retrieval quality" --all     # only records with every token
+uv run bonsai recall compression --kind note --json  # scores, matched terms, corpus size
 
 uv run bonsai --author human sync ~/notes_directory --kind note --exclude "agent_research/*"  # commit note versions
 uv run bonsai history notes_directory/design/x.md                   # a source's version history
@@ -277,16 +287,42 @@ accepts it, appends an `approval` audit event linking the proposal to the
 accepted event. Approval is not a bypass: a proposal whose target was withdrawn
 in the meantime fails when the gate re-runs and stays queued.
 
-`search <query>` finds records whose text contains the query — belief prose,
+`search <query>` finds records whose text matches the query — belief prose,
 artifact prose and source URIs, fact claims and values, topic ids and names —
-and reports each hit with the field that matched and a snippet. It is a
+and reports each hit with the field that matched and a snippet. It is still a
 **filter, not a ranker**: results come back in a fixed order (type, then most
-recent first), and nothing on the read path calls a model. Relevance, ranking,
-and composition belong to taproot (or any reader built on the contract).
+recent first), and nothing on the read path calls a model.
+
+By default the query is tokenized and **every token must appear somewhere in the
+record**, in any order: `search "retrieval quality"` finds "the quality of
+retrieval". Tokens may be split across fields, so prose saying `quality` plus a
+URI saying `retrieval` matches. Words split on punctuation and underscores, so
+`paper.count` is two tokens and `snake_case` names are searchable by their parts.
+`--match phrase` restores the original whole-query substring behavior (and is the
+only mode in which `--case-sensitive` means anything); `--any` relaxes the
+default all-tokens rule to any token. A query with no analyzable tokens (CJK, or
+just `--`) falls back to phrase matching rather than silently finding nothing.
 `--in TYPE` narrows the scope, `--kind KIND` narrows artifacts by provenance
-kind (repeatable, and artifact-only by implication), `--limit` caps it,
-`--case-sensitive` turns off the default case-insensitive matching, and
+kind (repeatable, and artifact-only by implication), `--limit` caps it, and
 `--json` gives full ids.
+
+`recall <query>` is the ranked arm, and it is a different contract: it reports
+candidate records ordered by **BM25F** score, and it is deliberately not
+authoritative. Each result carries its score and the terms that matched, so a
+reader can see *why* it ranked. Ranking is arithmetic over the same text
+`search` reads — no model, no network — and stats are computed over the filtered
+corpus, so scores are comparable within one filter, not across filters. Default
+is any-token (that is what makes ranking meaningful); `--all` requires every
+term. `--json` also reports `analyzer_version`, the scoring parameters, and the
+corpus size, so a ranking can be reproduced. Treat the output as candidate
+generation: resolve each hit through `fold` for standing, sensitivity, and
+citations, and let the reader judge relevance. Deleting any future index must
+change `search` by nothing and `recall` by nothing; that equality is the
+correctness test for indexing, not a performance claim.
+
+There is no index today: a full BM25 pass costs about 70 ms on a 250-document
+Trunk, so an index would be a cache with an invalidation story and no measured
+benefit. If one is ever added it slots behind `recall`, never behind `search`.
 
 `check` audits schema conventions and declared-lineage integrity over the fold —
 read-only and model-free, like `search`. It reports a schema filed in no live

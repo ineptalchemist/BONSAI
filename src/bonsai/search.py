@@ -1,23 +1,37 @@
 """Deterministic, model-free search over the fold.
 
-Search is a **filter**, not a ranker: it reports records whose text contains the
+Search is a **filter**, not a ranker: it reports records whose text matches the
 query, in a fixed, reproducible order. Relevance, composition, and recall
-quality belong to taproot — the reader — so nothing here invokes a model and
-nothing here claims to. Keeping it deterministic keeps it testable and keeps C3
-intact on the read path.
+quality belong to the reader — ``recall`` (``bonsai.recall``) is the ranked arm,
+and even that only produces candidates. Nothing here invokes a model and nothing
+here claims to, which keeps C3 intact on the read path.
+
+Two matching modes:
+
+- ``match="terms"`` (the default) tokenizes the query and requires every term to
+  appear somewhere in the record. Terms may be split across fields, so an
+  artifact whose prose says "quality" and whose URI says "retrieval" matches
+  ``retrieval quality``.
+- ``match="phrase"`` is the original behavior: the whole query as one substring,
+  with the original per-field precedence. It is kept as the compatibility mode,
+  which is why ``--phrase`` output stays byte-identical to the
+  pre-tokenization implementation.
+
+A query that tokenizes to nothing (CJK, punctuation-only) falls back to phrase
+matching rather than silently matching nothing.
 
 The scan covers the live fold plus the CAS prose it points at (artifacts and
-beliefs). There is no index in v1: a store this size does not need one, and an
-index would be a cache with its own invalidation story — the same reason
-checkpoints live outside the log. An index, if growth ever demands it, belongs
-behind this same `search` surface.
+beliefs), through the one record walker in ``bonsai.corpus``. There is no index:
+a store this size does not need one, and an index would be a cache with its own
+invalidation story — the same reason checkpoints live outside the log. If growth
+ever demands one, it slots behind ``recall`` rather than here, so search results
+can never depend on whether an index exists.
 
-Matching is case-insensitive substring by default. An artifact `kinds` filter
-narrows hits by provenance kind. A hit names the *field* that
-matched (``prose``, ``source_uri``, ``claim``, ``value``, ``id``, ``name``) and
-carries a clipped snippet around the first match for prose, or the matched value
-itself for short fields. Sensitivity is surfaced, never filtered: withholding is
-the policy layer's job (taproot), not a search concern.
+A hit names the *field* that matched (``prose``, ``source_uri``, ``claim``,
+``value``, ``id``, ``name``) and carries a clipped snippet around the first
+match for prose, or the matched value itself for short fields. Sensitivity is
+surfaced, never filtered: withholding is the policy layer's job (taproot), not a
+search concern.
 """
 
 from __future__ import annotations
@@ -25,17 +39,27 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from .corpus import FIELD_ORDER, TYPES, Record, records
+from .events import FactKind
 from .fold import Fold
+from .text import token_spans, tokens
 
-__all__ = ["TYPES", "Hit", "search"]
-
-#: The record types search understands, in the order results are reported.
-TYPES = ("belief", "artifact", "fact", "topic")
+__all__ = [
+    "TYPES",
+    "Hit",
+    "clip",
+    "make_hit",
+    "matched_chunk",
+    "search",
+    "terms_snippet",
+]
 
 _TYPE_ORDER = {name: index for index, name in enumerate(TYPES)}
 
 _SNIPPET_RADIUS = 60  # characters kept on each side of a prose match
 _CLIP = 160  # characters kept for a short-field match
+
+_MATCH_MODES = ("terms", "phrase")
 
 
 @dataclass(frozen=True)
@@ -71,17 +95,18 @@ def _contains(haystack: str, needle: str, case_sensitive: bool) -> int:
     return haystack.lower().find(needle.lower())
 
 
-def _clip(text: str, limit: int = _CLIP) -> str:
+def clip(text: str, limit: int = _CLIP) -> str:
+    """Collapse whitespace and keep at most ``limit`` characters."""
     collapsed = " ".join(text.split())
     return collapsed[:limit] + "..." if len(collapsed) > limit else collapsed
 
 
 def _snippet(text: str, query: str, case_sensitive: bool) -> str:
-    """A window around the first match in whitespace-collapsed text."""
+    """A window around the first literal match in whitespace-collapsed text."""
     collapsed = " ".join(text.split())
     index = _contains(collapsed, query, case_sensitive)
     if index < 0:
-        return _clip(collapsed)
+        return clip(collapsed)
     start = max(0, index - _SNIPPET_RADIUS)
     end = min(len(collapsed), index + len(query) + _SNIPPET_RADIUS)
     prefix = "..." if start > 0 else ""
@@ -89,17 +114,208 @@ def _snippet(text: str, query: str, case_sensitive: bool) -> str:
     return prefix + collapsed[start:end] + suffix
 
 
-def _prose(resolve: Callable[[str], bytes], digest: str) -> str | None:
-    try:
-        return resolve(digest).decode("utf-8", errors="replace")
-    except KeyError:
-        return None
+def terms_snippet(text: str, terms: set[str]) -> str:
+    """A window around the earliest occurrence of any query term.
+
+    Offsets come from :func:`bonsai.text.token_spans` over the collapsed text,
+    so the window lands on a real term rather than on a substring of one.
+    """
+    collapsed = " ".join(text.split())
+    for start, end, token in token_spans(collapsed):
+        if token not in terms:
+            continue
+        window_start = max(0, start - _SNIPPET_RADIUS)
+        window_end = min(len(collapsed), end + _SNIPPET_RADIUS)
+        prefix = "..." if window_start > 0 else ""
+        suffix = "..." if window_end < len(collapsed) else ""
+        return prefix + collapsed[window_start:window_end] + suffix
+    return clip(collapsed)
 
 
 def _sensitivity(folded: Fold, digest: str) -> str | None:
     if digest not in folded.sensitivity:
         return None
     return folded.sensitivity[digest] or ""
+
+
+def make_hit(
+    folded: Fold, record: Record, matched_field: str, snippet: str
+) -> Hit:
+    """Build a hit from the fold — the one constructor both matchers use.
+
+    Keeping it in one place is what stops the filter and the ranker from
+    disagreeing about a record's standing, kind, or sensitivity.
+    """
+    if record.type == "belief":
+        belief = folded.beliefs[record.key]
+        return Hit(
+            type="belief",
+            seq=record.seq,
+            matched_field=matched_field,
+            snippet=snippet,
+            digest=record.key,
+            standing=belief.standing,
+            sensitivity=_sensitivity(folded, record.key),
+        )
+    if record.type == "artifact":
+        artifact = folded.artifacts[record.key]
+        return Hit(
+            type="artifact",
+            seq=record.seq,
+            matched_field=matched_field,
+            snippet=snippet,
+            digest=record.key,
+            source_uri=artifact.source_uri,
+            kind=str(artifact.kind) if artifact.kind else None,
+            sensitivity=_sensitivity(folded, record.key),
+        )
+    if record.type == "fact":
+        kind_value, claim_id = record.key.split(":", 1)
+        fact = folded.facts[(FactKind(kind_value), claim_id)]
+        return Hit(
+            type="fact",
+            seq=record.seq,
+            matched_field=matched_field,
+            snippet=snippet,
+            claim=fact.claim,
+            claim_id=fact.claim_id,
+            value=fact.value,
+            sensitivity=_sensitivity(folded, fact.claim_id),
+        )
+    topic = folded.topics[record.key]
+    return Hit(
+        type="topic",
+        seq=record.seq,
+        matched_field=matched_field,
+        snippet=snippet,
+        topic_id=record.key,
+        name=topic.name,
+    )
+
+
+def _phrase_hits(
+    folded: Fold,
+    resolve: Callable[[str], bytes],
+    query: str,
+    *,
+    only: set[str] | None,
+    kinds: set[str] | None,
+    case_sensitive: bool,
+) -> list[Hit]:
+    """The original search: one substring, the original field precedence."""
+    hits: list[Hit] = []
+    for record in records(folded, resolve, only=only, kinds=kinds):
+        fields = record.fields
+        matched: tuple[str, str] | None = None
+
+        if record.type == "belief":
+            prose = fields["prose"][0]
+            if _contains(prose, query, case_sensitive) >= 0:
+                matched = "prose", _snippet(prose, query, case_sensitive)
+        elif record.type == "artifact":
+            uri = fields.get("source_uri", [""])[0]
+            if uri and _contains(uri, query, case_sensitive) >= 0:
+                matched = "source_uri", clip(uri)
+            elif "prose" in fields and _contains(
+                fields["prose"][0], query, case_sensitive
+            ) >= 0:
+                matched = "prose", _snippet(
+                    fields["prose"][0], query, case_sensitive
+                )
+        elif record.type == "fact":
+            claim = fields["claim"][0]
+            value = fields["value"][0]
+            if _contains(claim, query, case_sensitive) >= 0:
+                matched = "claim", clip(claim)
+            elif _contains(value, query, case_sensitive) >= 0:
+                matched = "value", clip(value)
+        else:
+            if _contains(record.key, query, case_sensitive) >= 0:
+                matched = "id", clip(record.key)
+            else:
+                for name in fields["name"]:
+                    if _contains(name, query, case_sensitive) >= 0:
+                        matched = "name", clip(name)
+                        break
+
+        if matched is None:
+            continue
+        hits.append(make_hit(folded, record, matched[0], matched[1]))
+    return hits
+
+
+def _field_terms(chunks: list[str], terms: set[str]) -> set[str]:
+    found: set[str] = set()
+    for chunk in chunks:
+        for token in tokens(chunk):
+            if token in terms:
+                found.add(token)
+    return found
+
+
+def matched_chunk(chunks: list[str], terms: set[str]) -> str:
+    """The chunk holding the most query terms; ties go to the earlier chunk."""
+    best = chunks[0] if chunks else ""
+    best_count = -1
+    for chunk in chunks:
+        count = len(_field_terms([chunk], terms))
+        if count > best_count:
+            best, best_count = chunk, count
+    return best
+
+
+def _terms_hits(
+    folded: Fold,
+    resolve: Callable[[str], bytes],
+    terms: list[str],
+    *,
+    only: set[str] | None,
+    kinds: set[str] | None,
+    require_all: bool,
+) -> list[Hit]:
+    wanted = set(terms)
+    hits: list[Hit] = []
+    for record in records(folded, resolve, only=only, kinds=kinds):
+        per_field: dict[str, set[str]] = {}
+        best_chunk: dict[str, str] = {}
+        for field in FIELD_ORDER:
+            chunks = record.fields.get(field)
+            if not chunks:
+                continue
+            found: set[str] = set()
+            chunk = chunks[0]
+            chunk_count = -1
+            for candidate in chunks:
+                candidate_terms = _field_terms([candidate], wanted)
+                found |= candidate_terms
+                if len(candidate_terms) > chunk_count:
+                    chunk, chunk_count = candidate, len(candidate_terms)
+            per_field[field] = found
+            best_chunk[field] = chunk
+
+        present: set[str] = set()
+        for found in per_field.values():
+            present |= found
+        if require_all:
+            if not wanted <= present:
+                continue
+        elif not present:
+            continue
+
+        matched_field = ""
+        best_count = 0
+        for field in FIELD_ORDER:
+            count = len(per_field.get(field, ()))
+            if count > best_count:
+                matched_field, best_count = field, count
+
+        snippet_source = best_chunk[matched_field]
+        if matched_field == "prose":
+            snippet = terms_snippet(snippet_source, wanted)
+        else:
+            snippet = clip(snippet_source)
+        hits.append(make_hit(folded, record, matched_field, snippet))
+    return hits
 
 
 def search(
@@ -109,127 +325,51 @@ def search(
     *,
     only: set[str] | None = None,
     kinds: set[str] | None = None,
+    match: str = "terms",
+    any_terms: bool = False,
     case_sensitive: bool = False,
 ) -> list[Hit]:
-    """Find records whose text contains ``query``; ordered, never ranked.
+    """Find records whose text matches ``query``; ordered, never ranked.
 
     ``resolve`` maps a digest to its bytes (``Contract.resolve``). ``only``
     restricts the record types searched; ``None`` searches all of them.
     ``kinds`` restricts artifact hits to those provenance kinds and implies
     artifact-only search; an unkinded artifact never matches a kind filter.
+    ``match="terms"`` requires every token of the query (``any_terms`` relaxes
+    that to any token); ``match="phrase"`` is the original substring behavior
+    and is the only mode in which ``case_sensitive`` means anything.
     """
     if not query:
         return []
-    wanted = set(TYPES) if only is None else set(only) & set(TYPES)
-    if kinds is not None:
-        wanted &= {"artifact"}
-    if not wanted:
-        return []
+    if match not in _MATCH_MODES:
+        raise ValueError(f"unknown match mode {match!r}; use terms or phrase")
+    if case_sensitive and match != "phrase":
+        raise ValueError("--case-sensitive is phrase-only; add --phrase")
+    if any_terms and match != "terms":
+        raise ValueError("--any is terms-only")
 
-    hits: list[Hit] = []
+    query_terms = tokens(query)
+    if match == "terms" and not query_terms:
+        match = "phrase"  # a query with no tokens can only be a literal
 
-    if "belief" in wanted:
-        for digest, belief in folded.beliefs.items():
-            prose = _prose(resolve, digest)
-            if prose is None or _contains(prose, query, case_sensitive) < 0:
-                continue
-            hits.append(
-                Hit(
-                    type="belief",
-                    seq=belief.seq,
-                    matched_field="prose",
-                    snippet=_snippet(prose, query, case_sensitive),
-                    digest=digest,
-                    standing=belief.standing,
-                    sensitivity=_sensitivity(folded, digest),
-                )
-            )
-
-    if "artifact" in wanted:
-        for digest, artifact in folded.artifacts.items():
-            if kinds is not None and (
-                artifact.kind is None or artifact.kind.value not in kinds
-            ):
-                continue
-            matched = None
-            if artifact.source_uri and _contains(
-                artifact.source_uri, query, case_sensitive
-            ) >= 0:
-                matched = "source_uri", _clip(artifact.source_uri)
-            else:
-                prose = _prose(resolve, digest)
-                if prose is not None and _contains(prose, query, case_sensitive) >= 0:
-                    matched = "prose", _snippet(prose, query, case_sensitive)
-            if matched is None:
-                continue
-            field, snippet = matched
-            hits.append(
-                Hit(
-                    type="artifact",
-                    seq=artifact.seq,
-                    matched_field=field,
-                    snippet=snippet,
-                    digest=digest,
-                    source_uri=artifact.source_uri,
-                    kind=str(artifact.kind) if artifact.kind else None,
-                    sensitivity=_sensitivity(folded, digest),
-                )
-            )
-
-    if "fact" in wanted:
-        for fact in folded.facts.values():
-            # Membership facts are organizational plumbing, not content.
-            if fact.kind.value == "membership":
-                continue
-            rendered = "" if fact.value is None else str(fact.value)
-            if _contains(fact.claim, query, case_sensitive) >= 0:
-                field, snippet = "claim", _clip(fact.claim)
-            elif _contains(rendered, query, case_sensitive) >= 0:
-                field, snippet = "value", _clip(rendered)
-            else:
-                continue
-            hits.append(
-                Hit(
-                    type="fact",
-                    seq=fact.seq,
-                    matched_field=field,
-                    snippet=snippet,
-                    claim=fact.claim,
-                    claim_id=fact.claim_id,
-                    value=fact.value,
-                    sensitivity=_sensitivity(folded, fact.claim_id),
-                )
-            )
-
-    if "topic" in wanted:
-        extra_names: dict[str, list[str]] = {}
-        for name, topic_id in folded.names.items():
-            extra_names.setdefault(topic_id, []).append(name)
-        for topic_id, topic in folded.topics.items():
-            if _contains(topic_id, query, case_sensitive) >= 0:
-                field, snippet = "id", _clip(topic_id)
-            elif topic.name is not None and _contains(
-                topic.name, query, case_sensitive
-            ) >= 0:
-                field, snippet = "name", _clip(topic.name)
-            else:
-                field, snippet = None, ""
-                for name in extra_names.get(topic_id, ()):
-                    if name != topic.name and _contains(name, query, case_sensitive) >= 0:
-                        field, snippet = "name", _clip(name)
-                        break
-                if field is None:
-                    continue
-            hits.append(
-                Hit(
-                    type="topic",
-                    seq=0,  # a topic carries no seq in the fold
-                    matched_field=field,
-                    snippet=snippet,
-                    topic_id=topic_id,
-                    name=topic.name,
-                )
-            )
+    if match == "phrase":
+        hits = _phrase_hits(
+            folded,
+            resolve,
+            query,
+            only=only,
+            kinds=kinds,
+            case_sensitive=case_sensitive,
+        )
+    else:
+        hits = _terms_hits(
+            folded,
+            resolve,
+            query_terms,
+            only=only,
+            kinds=kinds,
+            require_all=not any_terms,
+        )
 
     hits.sort(key=Hit.sort_key)
     return hits

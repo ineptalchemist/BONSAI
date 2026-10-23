@@ -735,6 +735,18 @@ def _search_line(hit, full: bool) -> str:
     return f"topic     {_short(hit.topic_id, full):<12} {name}".rstrip()
 
 
+def _recall_hit_json(rated) -> dict:
+    """A search hit plus the two fields a ranker adds."""
+    payload = _search_hit_json(rated.hit)
+    payload["score"] = rated.score
+    payload["matched_terms"] = list(rated.matched_terms)
+    return payload
+
+
+def _recall_line(rated, full: bool) -> str:
+    return f"{rated.score:>8.3f}  " + _search_line(rated.hit, full)
+
+
 def _summarize(event: Event, full: bool) -> str:
     return _summarize_event(event.type, event.payload, full)
 

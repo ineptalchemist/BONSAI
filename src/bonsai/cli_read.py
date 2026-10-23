@@ -33,6 +33,8 @@ from .cli_format import (
     _format_fold,
     _link_json,
     _link_target_label,
+    _recall_hit_json,
+    _recall_line,
     _search_hit_json,
     _search_line,
     _span_text,
@@ -61,8 +63,10 @@ from .events import EventType
 from .fold import resolved_items
 from .graph import to_dot, to_mermaid, to_tree, topic_graph
 from .log import Event
+from .recall import K1, WEIGHTS, B, recall_result
 from .schema import schema_filings
 from .search import search
+from .text import tokens
 
 
 def _cmd_topics(args) -> int:
@@ -341,18 +345,19 @@ def _cmd_search(args) -> int:
     folded = contract.fold()
     only = set(args.only) if args.only else None
     kinds = set(args.kinds) if args.kinds else None
-    if kinds is not None:
-        if only is not None and only != {"artifact"}:
-            raise CliError("--kind is artifact-only; use --in artifact or omit --in")
-        only = {"artifact"}
-    hits = search(
-        folded,
-        contract.resolve,
-        args.query,
-        only=only,
-        kinds=kinds,
-        case_sensitive=args.case_sensitive,
-    )
+    try:
+        hits = search(
+            folded,
+            contract.resolve,
+            args.query,
+            only=only,
+            kinds=kinds,
+            match=args.match,
+            any_terms=args.any_terms,
+            case_sensitive=args.case_sensitive,
+        )
+    except ValueError as error:
+        raise CliError(str(error)) from None
     hits = hits[: max(0, args.limit)]
 
     if args.as_json:
@@ -371,6 +376,60 @@ def _cmd_search(args) -> int:
     print(f'search "{args.query}" ({len(hits)})')
     for hit in hits:
         print("  " + _search_line(hit, args.full))
+    return EXIT_OK
+
+
+def _cmd_recall(args) -> int:
+    contract, _ = _open(_store_root(args))
+    folded = contract.fold()
+    only = set(args.only) if args.only else None
+    kinds = set(args.kinds) if args.kinds else None
+    try:
+        result = recall_result(
+            folded,
+            contract.resolve,
+            args.query,
+            only=only,
+            kinds=kinds,
+            require_all=args.require_all,
+            limit=args.limit,
+        )
+    except ValueError as error:
+        raise CliError(str(error)) from None
+    hits = result.results
+    hint = not tokens(args.query)
+
+    if args.as_json:
+        payload = {
+            "seq": folded.seq,
+            "query": args.query,
+            "method": "scan",
+            "analyzer_version": result.analyzer_version,
+            "params": {"k1": K1, "b": B, "weights": dict(WEIGHTS)},
+            "corpus": {
+                "documents": result.stats.documents,
+                "bytes": result.stats.corpus_bytes,
+                "max_document_bytes": result.stats.max_document_bytes,
+            },
+            "results": [_recall_hit_json(hit) for hit in hits],
+        }
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return EXIT_OK
+
+    if hint:
+        print(
+            "query has no analyzable tokens; "
+            "use `search --phrase` for a literal match",
+            file=sys.stderr,
+        )
+
+    if not hits:
+        print(f'no matches for "{args.query}"')
+        return EXIT_OK
+
+    print(f'recall "{args.query}" ({len(hits)})')
+    for hit in hits:
+        print("  " + _recall_line(hit, args.full))
     return EXIT_OK
 
 
