@@ -39,9 +39,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from ..projection.fold import Fold
+from ..substrate.events import FactKind
 from .corpus import FIELD_ORDER, TYPES, Record, records
-from .events import FactKind
-from .fold import Fold
 from .text import token_spans, tokens
 
 __all__ = [

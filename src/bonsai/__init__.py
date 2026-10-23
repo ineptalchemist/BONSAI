@@ -5,11 +5,11 @@ the event log, never a stored source of truth. ``Contract`` is the only
 surface a consumer (taproot) imports; writes relay through its gate.
 """
 
-from .cas import CAS
 from .contract import Contract
-from .fold import Fold, fold
-from .identity import Span, claim_id, sha256_hex
-from .log import Accept, Event, Log, Reject
+from .projection.fold import Fold, fold
+from .substrate.cas import CAS
+from .substrate.identity import Span, claim_id, sha256_hex
+from .substrate.log import Accept, Event, Log, Reject
 
 __all__ = [
     "CAS",

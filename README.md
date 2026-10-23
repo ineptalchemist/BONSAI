@@ -99,25 +99,37 @@ model; there is no slot layer to reconcile.)
 
 ## Layout
 
+Packages form a one-way stack — a layer may import the ones above it, never
+back out (`tests/test_layering.py` enforces it):
+
+```
+substrate -> projection -> retrieval -> contract -> cli
+```
+
 | Path | What it is |
 |---|---|
-| `src/bonsai/identity.py` | sha256, canonical JSON, `Span`, claim ids |
-| `src/bonsai/cas.py` | content-addressed blob store (pluggable backend seam) |
-| `src/bonsai/events.py` | the eleven-event model and structural validation |
-| `src/bonsai/authority.py` | the authority ladder and default write policy |
-| `src/bonsai/log.py` | the hash-chained log and the write-gate |
-| `src/bonsai/fold.py` | the deterministic projection |
-| `src/bonsai/graph.py` | the topic DAG rendered as Mermaid or Graphviz DOT |
-| `src/bonsai/search.py` | deterministic, model-free text search over the fold (filter, not ranker) |
-| `src/bonsai/text.py` | the tokenizer and `ANALYZER_VERSION` — one definition of a term |
-| `src/bonsai/corpus.py` | one record walker, the field vocabulary, corpus statistics |
-| `src/bonsai/recall.py` | BM25F ranking: candidate generation, never an answer |
-| `src/bonsai/schema.py` | derives a topic's schema document from its filings (lineage-head aware) |
-| `src/bonsai/conventions.py` | the read-only schema-convention and lineage audit behind `check` |
-| `src/bonsai/contract.py` | the read/write facade (a consumer's only import) |
-| `src/bonsai/checkpoint.py` | verifiable fold snapshots (a cache outside the log) |
-| `src/bonsai/trunk.py` | named, fully independent stores (the registry + switching) |
-| `src/bonsai/cli.py`, `src/bonsai/cli_*.py`, `__main__.py` | the command-line interface: parser/dispatch + layered common, resolve, format, read, and write modules |
+| **`substrate/`** | what a memory is made of on disk |
+| `src/bonsai/substrate/identity.py` | sha256, canonical JSON, `Span`, claim ids |
+| `src/bonsai/substrate/cas.py` | content-addressed blob store (pluggable backend seam) |
+| `src/bonsai/substrate/events.py` | the eleven-event model and structural validation |
+| `src/bonsai/substrate/authority.py` | the authority ladder and default write policy |
+| `src/bonsai/substrate/log.py` | the hash-chained log and the write-gate |
+| `src/bonsai/substrate/trunk.py` | named, fully independent stores (the registry + switching) |
+| **`projection/`** | `view = fold(log)` and what is derived from it |
+| `src/bonsai/projection/fold.py` | the deterministic projection |
+| `src/bonsai/projection/checkpoint.py` | verifiable fold snapshots (a cache outside the log) |
+| `src/bonsai/projection/schema.py` | derives a topic's schema document from its filings (lineage-head aware) |
+| `src/bonsai/projection/conventions.py` | the read-only schema-convention and lineage audit behind `check` |
+| `src/bonsai/projection/graph.py` | the topic DAG rendered as Mermaid or Graphviz DOT |
+| **`retrieval/`** | terms in, candidates out |
+| `src/bonsai/retrieval/text.py` | the tokenizer and `ANALYZER_VERSION` — one definition of a term |
+| `src/bonsai/retrieval/corpus.py` | one record walker, the field vocabulary, corpus statistics |
+| `src/bonsai/retrieval/search.py` | deterministic, model-free text search over the fold (filter, not ranker) |
+| `src/bonsai/retrieval/recall.py` | BM25F ranking: candidate generation, never an answer |
+| **facade** | a consumer's only import |
+| `src/bonsai/contract.py` | the read/write facade |
+| **`cli/`** | the command line |
+| `src/bonsai/cli/__init__.py`, `common.py`, `resolve.py`, `format.py`, `read.py`, `write.py`, `__main__.py` | parser/dispatch plus the layered common, resolve, format, read, and write modules |
 
 ## CLI
 

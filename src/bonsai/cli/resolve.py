@@ -9,12 +9,12 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from .cli_common import CliError, _blob_size, _short
-from .contract import Contract
-from .events import EventType, FactKind, RejectReason
-from .fold import Fold
-from .identity import Span
-from .log import Event, Log
+from ..contract import Contract
+from ..projection.fold import Fold
+from ..substrate.events import EventType, FactKind, RejectReason
+from ..substrate.identity import Span
+from ..substrate.log import Event, Log
+from .common import CliError, _blob_size, _short
 
 _PREFIX_MIN = 4  # shortest digest prefix `view`/`show` will resolve
 _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")

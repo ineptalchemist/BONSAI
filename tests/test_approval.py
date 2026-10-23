@@ -2,11 +2,11 @@
 
 import json
 
-from bonsai.cas import CAS
 from bonsai.cli import main
-from bonsai.events import EventType, RejectReason, validate_event
-from bonsai.fold import fold
-from bonsai.log import Accept, Log, Reject
+from bonsai.projection.fold import fold
+from bonsai.substrate.cas import CAS
+from bonsai.substrate.events import EventType, RejectReason, validate_event
+from bonsai.substrate.log import Accept, Log, Reject
 
 
 def _proposal_hash(log: Log) -> str:

@@ -13,19 +13,19 @@ boundary: "integrate, don't commit."
 
 from __future__ import annotations
 
-from .cas import CAS
-from .checkpoint import fold_to_json
-from .checkpoint import save_checkpoint as serialize_checkpoint
-from .checkpoint import verify_checkpoint as validate_checkpoint
-from .events import EventType
-from .fold import Fold
-from .fold import fold as fold_log
-from .identity import Span
-from .log import Accept, Log, Reject
-from .recall import Rated
-from .recall import recall as recall_records
-from .search import Hit
-from .search import search as search_records
+from .projection.checkpoint import fold_to_json
+from .projection.checkpoint import save_checkpoint as serialize_checkpoint
+from .projection.checkpoint import verify_checkpoint as validate_checkpoint
+from .projection.fold import Fold
+from .projection.fold import fold as fold_log
+from .retrieval.recall import Rated
+from .retrieval.recall import recall as recall_records
+from .retrieval.search import Hit
+from .retrieval.search import search as search_records
+from .substrate.cas import CAS
+from .substrate.events import EventType
+from .substrate.identity import Span
+from .substrate.log import Accept, Log, Reject
 
 __all__ = ["Contract"]
 

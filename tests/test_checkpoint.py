@@ -5,12 +5,16 @@ import sqlite3
 
 import pytest
 
-from bonsai.cas import CAS
-from bonsai.checkpoint import load_checkpoint, save_checkpoint, verify_checkpoint
-from bonsai.events import ArtifactKind
-from bonsai.fold import fold, membership_key
-from bonsai.identity import sha256_hex
-from bonsai.log import Accept, Log
+from bonsai.projection.checkpoint import (
+    load_checkpoint,
+    save_checkpoint,
+    verify_checkpoint,
+)
+from bonsai.projection.fold import fold, membership_key
+from bonsai.substrate.cas import CAS
+from bonsai.substrate.events import ArtifactKind
+from bonsai.substrate.identity import sha256_hex
+from bonsai.substrate.log import Accept, Log
 
 
 def _seed(log: Log, cas: CAS) -> None:

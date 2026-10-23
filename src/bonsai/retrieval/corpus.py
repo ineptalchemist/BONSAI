@@ -24,8 +24,8 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Protocol
 
-from .events import FactKind
-from .fold import Fold
+from ..projection.fold import Fold
+from ..substrate.events import FactKind
 from .text import tokens
 
 __all__ = [

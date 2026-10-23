@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from bonsai.cli import main
-from bonsai.identity import sha256_hex
+from bonsai.substrate.identity import sha256_hex
 
 
 def _store(tmp_path: Path) -> str:

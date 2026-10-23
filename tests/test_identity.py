@@ -4,7 +4,7 @@ import hashlib
 
 import pytest
 
-from bonsai.identity import (
+from bonsai.substrate.identity import (
     Span,
     canonical_json,
     claim_id,

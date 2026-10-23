@@ -2,9 +2,14 @@
 
 import pytest
 
-from bonsai.fold import fold, membership_key
-from bonsai.log import Accept
-from bonsai.schema import AmbiguousSchema, schema_filings, schema_for, store_schema
+from bonsai.projection.fold import fold, membership_key
+from bonsai.projection.schema import (
+    AmbiguousSchema,
+    schema_filings,
+    schema_for,
+    store_schema,
+)
+from bonsai.substrate.log import Accept
 
 
 def _arrive(log, cas, data, kind=None, supersedes=None):

@@ -11,9 +11,9 @@ an artifact's version list. Writes print ``accepted`` or the gate's rejection
 reason; ``fold`` renders the picture for eyes (``--json`` for machines), and
 ``graph`` renders the topic DAG as Mermaid, Graphviz DOT, or a plain-text tree.
 
-The command surface is split by concern: ``cli_common`` (store/open/write
-plumbing), ``cli_resolve`` (reference resolution), ``cli_format`` (text/JSON
-rendering), ``cli_read`` (read-only commands), and ``cli_write`` (writes and
+The command surface is split by concern: ``common`` (store/open/write
+plumbing), ``resolve`` (reference resolution), ``format`` (text/JSON
+rendering), ``read`` (read-only commands), and ``write`` (writes and
 store admin). This module owns the parser and the dispatch — the one place that
 knows every command.
 """
@@ -24,9 +24,12 @@ import argparse
 import sys
 import traceback
 
-from .authority import Actor
-from .cli_common import EXIT_INTERNAL, EXIT_USAGE, CliError
-from .cli_read import (
+from ..retrieval.search import TYPES
+from ..substrate.authority import Actor
+from ..substrate.events import ArtifactKind, EventType
+from ..substrate.trunk import TrunkError
+from .common import EXIT_INTERNAL, EXIT_USAGE, CliError
+from .read import (
     _cmd_check,
     _cmd_diff,
     _cmd_edges,
@@ -44,7 +47,7 @@ from .cli_read import (
     _cmd_verify,
     _cmd_view,
 )
-from .cli_write import (
+from .write import (
     _cmd_approve,
     _cmd_arrive,
     _cmd_believe,
@@ -65,13 +68,10 @@ from .cli_write import (
     _cmd_unlink,
     _cmd_withdraw,
 )
-from .events import ArtifactKind, EventType
-from .search import TYPES
-from .trunk import TrunkError
 
 
 # The parser is the one place that names every command; the handlers live in
-# cli_read and cli_write, with shared pieces in common, resolve, and format.
+# read and write, with shared pieces in common, resolve, and format.
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bonsai",

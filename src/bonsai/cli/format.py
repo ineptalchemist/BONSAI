@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import json
 
-from .cli_common import _short
-from .contract import Contract
-from .events import EventType, FactKind, LinkRelation
-from .fold import Fold, parse_membership_key, resolved_items
-from .identity import Span, claim_id
-from .log import Event, Log
-from .schema import schema_filings
+from ..contract import Contract
+from ..projection.fold import Fold, parse_membership_key, resolved_items
+from ..projection.schema import schema_filings
+from ..substrate.events import EventType, FactKind, LinkRelation
+from ..substrate.identity import Span, claim_id
+from ..substrate.log import Event, Log
+from .common import _short
 
 
 def _excerpt(contract: Contract, digest: str) -> str:
