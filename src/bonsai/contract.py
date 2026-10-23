@@ -1,10 +1,14 @@
 """The read/write split facade — the only surface a consumer imports.
 
 Read side (the narrow surface a consumer couples to): ``fold``, ``resolve``,
-``verify``, ``verify_checkpoint``. Write side: ``put``, ``append``. A consumer
-(taproot) relays writes with **no write authority** — the model authors, the
-consumer forwards, and the log's gate is the sole authority on what lands
-(D24). That is the swappability boundary: "integrate, don't commit."
+``verify``, ``verify_checkpoint``, plus ``search`` and ``recall``. The last two
+are *derived conveniences*: they are pure functions of ``fold()`` and
+``resolve()``, so they add no new source of truth and do not widen the
+swappability boundary — a caller could compute them from the same two
+primitives. Write side: ``put``, ``append``. A consumer (taproot) relays writes
+with **no write authority** — the model authors, the consumer forwards, and the
+log's gate is the sole authority on what lands (D24). That is the swappability
+boundary: "integrate, don't commit."
 """
 
 from __future__ import annotations
@@ -18,6 +22,10 @@ from .fold import Fold
 from .fold import fold as fold_log
 from .identity import Span
 from .log import Accept, Log, Reject
+from .recall import Rated
+from .recall import recall as recall_records
+from .search import Hit
+from .search import search as search_records
 
 __all__ = ["Contract"]
 
@@ -100,6 +108,54 @@ class Contract:
     def verify_checkpoint(self, data: bytes) -> bool:
         """Whether a checkpoint matches a fresh re-fold of this log."""
         return validate_checkpoint(data, self._log)
+
+    def search(
+        self,
+        query: str,
+        *,
+        only: set[str] | None = None,
+        kinds: set[str] | None = None,
+        match: str = "terms",
+        any_terms: bool = False,
+        case_sensitive: bool = False,
+    ) -> list[Hit]:
+        """Find records matching ``query`` in a fixed order; never ranked.
+
+        A derived convenience over ``fold`` + ``resolve``: it reads no state the
+        two primitives do not already expose, and it is model-free.
+        """
+        return search_records(
+            self.fold(),
+            self.resolve,
+            query,
+            only=only,
+            kinds=kinds,
+            match=match,
+            any_terms=any_terms,
+            case_sensitive=case_sensitive,
+        )
+
+    def recall(
+        self,
+        query: str,
+        *,
+        only: set[str] | None = None,
+        kinds: set[str] | None = None,
+        require_all: bool = False,
+    ) -> list[Rated]:
+        """Rank records matching ``query``; candidate generation, not an answer.
+
+        The caller resolves each hit for standing, sensitivity, and citations.
+        Same derivation rule as ``search``: fold + resolve, nothing more.
+        """
+        return recall_records(
+            self.fold(),
+            self.resolve,
+            query,
+            only=only,
+            kinds=kinds,
+            require_all=require_all,
+        )
 
     # ----------------------------------------------------------- write side
 

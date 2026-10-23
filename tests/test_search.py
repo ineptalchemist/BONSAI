@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from bonsai.cas import CAS
 from bonsai.cli import main
 from bonsai.fold import fold
@@ -114,7 +116,18 @@ def test_case_insensitive_by_default(log, cas, contract):
     believe(log, cas, "Retrieval Quality")
     folded = fold(log)
     assert len(search(folded, contract.resolve, "RETRIEVAL")) == 1
-    assert len(search(folded, contract.resolve, "RETRIEVAL", case_sensitive=True)) == 0
+    assert (
+        len(
+            search(
+                folded,
+                contract.resolve,
+                "RETRIEVAL",
+                match="phrase",
+                case_sensitive=True,
+            )
+        )
+        == 0
+    )
 
 
 def test_binary_artifact_does_not_crash(log, cas, contract):
@@ -196,6 +209,92 @@ def test_types_constant_covers_the_fold_pools():
     assert TYPES == ("belief", "artifact", "fact", "topic")
 
 
+# ------------------------------------------------------- tokenized (terms) mode
+
+
+def test_terms_match_across_word_order(log, cas, contract):
+    believe(log, cas, "The quality of retrieval degrades with distance.")
+    folded = fold(log)
+    assert [hit.type for hit in search(folded, contract.resolve, "retrieval quality")] == [
+        "belief"
+    ]
+
+
+def test_terms_are_required_by_default(log, cas, contract):
+    believe(log, cas, "alpha only")
+    believe(log, cas, "alpha and beta")
+    folded = fold(log)
+    hits = search(folded, contract.resolve, "alpha beta")
+    assert len(hits) == 1
+    assert "beta" in hits[0].snippet
+
+
+def test_any_terms_switches_to_or(log, cas, contract):
+    believe(log, cas, "alpha only")
+    believe(log, cas, "beta only")
+    folded = fold(log)
+    assert len(search(folded, contract.resolve, "alpha beta")) == 0
+    assert len(search(folded, contract.resolve, "alpha beta", any_terms=True)) == 2
+
+
+def test_terms_match_across_fields(log, cas, contract):
+    arrive(log, cas, b"quality of context", "papers/retrieval.txt", "source")
+    folded = fold(log)
+    hits = search(folded, contract.resolve, "retrieval quality")
+    assert len(hits) == 1
+    assert hits[0].matched_field == "prose"  # both fields matched; prose wins
+    assert "quality" in hits[0].snippet
+
+
+def test_phrase_mode_keeps_the_legacy_field_precedence(log, cas, contract):
+    arrive(log, cas, b"retrieval prose", "papers/retrieval.txt", "source")
+    folded = fold(log)
+    phrase = search(folded, contract.resolve, "retrieval", match="phrase")
+    terms = search(folded, contract.resolve, "retrieval")
+    assert phrase[0].matched_field == "source_uri"
+    assert terms[0].matched_field == "prose"
+
+
+def test_tokenless_query_falls_back_to_phrase(log, cas, contract):
+    believe(log, cas, "日本語のテキスト")
+    folded = fold(log)
+    hits = search(folded, contract.resolve, "日本語")
+    assert len(hits) == 1
+    assert hits[0].matched_field == "prose"
+
+    believe(log, cas, "a -- b")
+    folded = fold(log)
+    assert len(search(folded, contract.resolve, "--")) == 1
+
+
+def test_mode_flags_are_rejected_out_of_mode(log, cas, contract):
+    folded = fold(log)
+    with pytest.raises(ValueError, match="phrase-only"):
+        search(folded, contract.resolve, "x", case_sensitive=True)
+    with pytest.raises(ValueError, match="terms-only"):
+        search(folded, contract.resolve, "x", match="phrase", any_terms=True)
+    with pytest.raises(ValueError, match="unknown match mode"):
+        search(folded, contract.resolve, "x", match="fuzzy")
+
+
+def test_terms_snippet_highlights_a_real_token(log, cas, contract):
+    believe(log, cas, "a catalog of things, and a cat")
+    folded = fold(log)
+    hit = search(folded, contract.resolve, "cat")[0]
+    # "cat" is a token here; the window is around it, not around "catalog"
+    assert "cat" in hit.snippet
+
+
+def test_contract_exposes_search_and_recall(log, cas, contract):
+    believe(log, cas, "alpha beta")
+    hits = contract.search("alpha")
+    assert [hit.type for hit in hits] == ["belief"]
+
+    rated = contract.recall("alpha beta")
+    assert [item.hit.digest for item in rated] == [hits[0].digest]
+    assert rated[0].score > 0
+
+
 # ------------------------------------------------------------------ the CLI
 
 
@@ -233,7 +332,7 @@ def test_cli_search_flags(tmp_path, capsys):
     assert main(["--root", root, "search", "alpha", "--in", "topic"]) == 0
     assert "no matches" in capsys.readouterr().out
 
-    assert main(["--root", root, "search", "ALPHA", "--case-sensitive"]) == 0
+    assert main(["--root", root, "search", "ALPHA", "--match", "phrase", "--case-sensitive"]) == 0
     assert "no matches" in capsys.readouterr().out
 
 

@@ -37,6 +37,7 @@ from .cli_read import (
     _cmd_log,
     _cmd_names,
     _cmd_queue,
+    _cmd_recall,
     _cmd_search,
     _cmd_show,
     _cmd_topics,
@@ -65,6 +66,7 @@ from .cli_write import (
     _cmd_withdraw,
 )
 from .events import ArtifactKind, EventType
+from .search import TYPES
 from .trunk import TrunkError
 
 
@@ -520,14 +522,15 @@ def _parser() -> argparse.ArgumentParser:
     names_parser.set_defaults(handler=_cmd_names)
 
     search_parser = sub.add_parser(
-        "search", help="find records whose text contains a query (deterministic; not ranked)"
+        "search",
+        help="find records matching a query (deterministic; filter, not a ranker)",
     )
     search_parser.add_argument("query")
     search_parser.add_argument(
         "--in",
         dest="only",
         action="append",
-        choices=["belief", "artifact", "fact", "topic"],
+        choices=list(TYPES),
         default=None,
         metavar="TYPE",
         help="restrict to a record type (repeatable; default: all)",
@@ -542,16 +545,69 @@ def _parser() -> argparse.ArgumentParser:
         help="restrict to an artifact provenance kind (repeatable; implies artifacts only)",
     )
     search_parser.add_argument(
+        "--match",
+        choices=["terms", "phrase"],
+        default="terms",
+        help="terms: every query token must appear; phrase: the literal query "
+        "(default: %(default)s)",
+    )
+    search_parser.add_argument(
+        "--any",
+        dest="any_terms",
+        action="store_true",
+        help="terms mode only: match any token instead of all of them",
+    )
+    search_parser.add_argument(
         "--limit", type=int, default=50, help="maximum results (default: %(default)s)"
     )
     search_parser.add_argument(
-        "--case-sensitive", action="store_true", help="match case exactly"
+        "--case-sensitive",
+        action="store_true",
+        help="phrase mode only: match case exactly",
     )
     search_parser.add_argument("--json", action="store_true", dest="as_json")
     search_parser.add_argument(
         "--full", action="store_true", help="show full ids, not truncated ones"
     )
     search_parser.set_defaults(handler=_cmd_search)
+
+    recall_parser = sub.add_parser(
+        "recall",
+        help="rank records by BM25F relevance (candidates, not an answer)",
+    )
+    recall_parser.add_argument("query")
+    recall_parser.add_argument(
+        "--all",
+        dest="require_all",
+        action="store_true",
+        help="require every query token (default: any token ranks)",
+    )
+    recall_parser.add_argument(
+        "--in",
+        dest="only",
+        action="append",
+        choices=list(TYPES),
+        default=None,
+        metavar="TYPE",
+        help="restrict to a record type (repeatable; default: all)",
+    )
+    recall_parser.add_argument(
+        "--kind",
+        dest="kinds",
+        action="append",
+        choices=[member.value for member in ArtifactKind],
+        default=None,
+        metavar="KIND",
+        help="restrict to an artifact provenance kind (repeatable; implies artifacts only)",
+    )
+    recall_parser.add_argument(
+        "--limit", type=int, default=50, help="maximum results (default: %(default)s)"
+    )
+    recall_parser.add_argument("--json", action="store_true", dest="as_json")
+    recall_parser.add_argument(
+        "--full", action="store_true", help="show full ids, not truncated ones"
+    )
+    recall_parser.set_defaults(handler=_cmd_recall)
 
     fold_parser = sub.add_parser("fold", help="print the current picture")
     fold_parser.add_argument("--seq", type=int, default=None, help="fold as of this seq")
