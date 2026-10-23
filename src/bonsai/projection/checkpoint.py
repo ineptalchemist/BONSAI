@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import json
 
-from .events import ArtifactKind, FactKind, LinkRelation
+from ..substrate.events import ArtifactKind, FactKind, LinkRelation
+from ..substrate.identity import Span, canonical_json
+from ..substrate.log import Log
 from .fold import Artifact, Belief, Fact, Fold, Link, Topic, fold
-from .identity import Span, canonical_json
-from .log import Log
 
 __all__ = ["fold_to_json", "load_checkpoint", "save_checkpoint", "verify_checkpoint"]
 

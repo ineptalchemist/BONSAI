@@ -2,13 +2,13 @@
 
 import pytest
 
-from bonsai.cas import CAS
-from bonsai.checkpoint import save_checkpoint
 from bonsai.contract import Contract
-from bonsai.events import FactKind
-from bonsai.fold import fold
-from bonsai.identity import Span, claim_id, sha256_hex
-from bonsai.log import Accept, Log
+from bonsai.projection.checkpoint import save_checkpoint
+from bonsai.projection.fold import fold
+from bonsai.substrate.cas import CAS
+from bonsai.substrate.events import FactKind
+from bonsai.substrate.identity import Span, claim_id, sha256_hex
+from bonsai.substrate.log import Accept, Log
 
 
 def test_resolve_span_bytes(contract):
@@ -146,7 +146,7 @@ def test_surface_is_the_read_write_split(contract):
 
 
 def test_fold_json_matches_the_checkpoint_rendering(contract):
-    from bonsai.checkpoint import fold_to_json
+    from bonsai.projection.checkpoint import fold_to_json
 
     contract.append(
         {"type": "topic-create", "payload": {"id": "t1", "name": "One"}}, "human"

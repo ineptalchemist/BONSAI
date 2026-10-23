@@ -5,11 +5,11 @@ import stat
 
 import pytest
 
-from bonsai.cas import CAS
-from bonsai.events import EventType, RejectReason
-from bonsai.fold import fold
-from bonsai.identity import sha256_hex
-from bonsai.log import Accept, Log, Reject
+from bonsai.projection.fold import fold
+from bonsai.substrate.cas import CAS
+from bonsai.substrate.events import EventType, RejectReason
+from bonsai.substrate.identity import sha256_hex
+from bonsai.substrate.log import Accept, Log, Reject
 
 
 def arrive(log: Log, cas: CAS, data: bytes = b"artifact bytes"):

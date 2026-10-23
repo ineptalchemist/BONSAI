@@ -5,15 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from bonsai.cas import CAS
 from bonsai.cli import main
-from bonsai.cli_common import CliError
-from bonsai.cli_resolve import _resolve_item
+from bonsai.cli.common import CliError
+from bonsai.cli.resolve import _resolve_item
 from bonsai.contract import Contract
-from bonsai.events import ArtifactKind
-from bonsai.fold import Artifact, Belief, Fold, membership_key
-from bonsai.identity import claim_id, sha256_hex
-from bonsai.log import Accept, Log
+from bonsai.projection.fold import Artifact, Belief, Fold, membership_key
+from bonsai.substrate.cas import CAS
+from bonsai.substrate.events import ArtifactKind
+from bonsai.substrate.identity import claim_id, sha256_hex
+from bonsai.substrate.log import Accept, Log
 
 
 def _store(tmp_path: Path) -> str:

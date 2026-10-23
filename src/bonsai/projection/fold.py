@@ -29,9 +29,15 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from .events import ArtifactKind, EdgeRelation, EventType, FactKind, LinkRelation
-from .identity import Span, canonical_json, claim_id
-from .log import Event, Log
+from ..substrate.events import (
+    ArtifactKind,
+    EdgeRelation,
+    EventType,
+    FactKind,
+    LinkRelation,
+)
+from ..substrate.identity import Span, canonical_json, claim_id
+from ..substrate.log import Event, Log
 
 __all__ = [
     "Artifact",

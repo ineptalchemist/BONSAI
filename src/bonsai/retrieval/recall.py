@@ -34,8 +34,8 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from ..projection.fold import Fold
 from .corpus import FIELD_ORDER, Posting, ScanCorpus, Stats, records
-from .fold import Fold
 from .search import Hit, clip, make_hit, matched_chunk, terms_snippet
 from .text import ANALYZER_VERSION, tokens
 

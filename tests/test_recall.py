@@ -3,12 +3,12 @@
 import json
 import math
 
-from bonsai.cas import CAS
 from bonsai.cli import main
-from bonsai.corpus import Posting, Record, Stats
-from bonsai.fold import fold
-from bonsai.log import Accept, Log
-from bonsai.recall import K1, WEIGHTS, B, Scored, rank, recall, recall_result
+from bonsai.projection.fold import fold
+from bonsai.retrieval.corpus import Posting, Record, Stats
+from bonsai.retrieval.recall import K1, WEIGHTS, B, Scored, rank, recall, recall_result
+from bonsai.substrate.cas import CAS
+from bonsai.substrate.log import Accept, Log
 
 
 def arrive(

@@ -5,9 +5,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from bonsai.fold import Fold, Topic, fold
-from bonsai.graph import to_dot, to_mermaid, to_tree, topic_graph
-from bonsai.log import Accept
+from bonsai.projection.fold import Fold, Topic, fold
+from bonsai.projection.graph import to_dot, to_mermaid, to_tree, topic_graph
+from bonsai.substrate.log import Accept
 
 # Runs in a fresh interpreter: builds a scripted topic DAG (including a
 # withdrawn child) and prints the digest of both renderings. A set-order leak
@@ -17,10 +17,10 @@ import hashlib, sys, tempfile
 from pathlib import Path
 
 sys.path.insert(0, "__SRC__")
-from bonsai.cas import CAS
-from bonsai.fold import fold
-from bonsai.graph import to_dot, to_mermaid, topic_graph
-from bonsai.log import Log
+from bonsai.substrate.cas import CAS
+from bonsai.projection.fold import fold
+from bonsai.projection.graph import to_dot, to_mermaid, topic_graph
+from bonsai.substrate.log import Log
 
 root = Path(tempfile.mkdtemp())
 cas = CAS.local(root / "cas")

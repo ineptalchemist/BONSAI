@@ -5,12 +5,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-from bonsai.cas import CAS
-from bonsai.checkpoint import fold_to_json
-from bonsai.events import ArtifactKind, EventType, FactKind, LinkRelation
-from bonsai.fold import fold, membership_key, resolved_items
-from bonsai.identity import Span, canonical_json, claim_id
-from bonsai.log import Accept, Log, Reject
+from bonsai.projection.checkpoint import fold_to_json
+from bonsai.projection.fold import fold, membership_key, resolved_items
+from bonsai.substrate.cas import CAS
+from bonsai.substrate.events import ArtifactKind, EventType, FactKind, LinkRelation
+from bonsai.substrate.identity import Span, canonical_json, claim_id
+from bonsai.substrate.log import Accept, Log, Reject
 
 # Runs in a fresh interpreter: builds a scripted log exercising every pool —
 # with sets (multiple topics, memberships, links) and dict-derived output — and
@@ -20,11 +20,11 @@ import hashlib, sys, tempfile
 from pathlib import Path
 
 sys.path.insert(0, "__SRC__")
-from bonsai.cas import CAS
-from bonsai.checkpoint import fold_to_json
-from bonsai.fold import fold, membership_key
-from bonsai.identity import canonical_json
-from bonsai.log import Log
+from bonsai.substrate.cas import CAS
+from bonsai.projection.checkpoint import fold_to_json
+from bonsai.projection.fold import fold, membership_key
+from bonsai.substrate.identity import canonical_json
+from bonsai.substrate.log import Log
 
 root = Path(tempfile.mkdtemp())
 cas = CAS.local(root / "cas")

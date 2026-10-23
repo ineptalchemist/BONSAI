@@ -1,6 +1,6 @@
 """Tests for bonsai.text — one tokenizer for matching and for snippets."""
 
-from bonsai.text import ANALYZER_VERSION, token_spans, tokens
+from bonsai.retrieval.text import ANALYZER_VERSION, token_spans, tokens
 
 
 def test_analyzer_version_is_recorded():

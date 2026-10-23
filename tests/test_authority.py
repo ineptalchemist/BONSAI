@@ -1,6 +1,6 @@
 """Tests for bonsai.authority — the ladder and the default policy."""
 
-from bonsai.authority import may_write, policy_decision
+from bonsai.substrate.authority import may_write, policy_decision
 
 FIRST_PARTY_TYPES = (
     "belief-added",

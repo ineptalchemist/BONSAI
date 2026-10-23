@@ -2,8 +2,8 @@
 
 import pytest
 
-from bonsai.cas import CAS
-from bonsai.corpus import (
+from bonsai.projection.fold import fold
+from bonsai.retrieval.corpus import (
     FIELD_ORDER,
     TYPES,
     Record,
@@ -11,8 +11,8 @@ from bonsai.corpus import (
     records,
     resolve_scope,
 )
-from bonsai.fold import fold
-from bonsai.log import Accept, Log
+from bonsai.substrate.cas import CAS
+from bonsai.substrate.log import Accept, Log
 
 
 def arrive(

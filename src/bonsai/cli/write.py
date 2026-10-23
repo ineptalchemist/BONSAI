@@ -18,8 +18,14 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from .authority import Actor
-from .cli_common import (
+from ..contract import Contract
+from ..projection.fold import lineage_component, membership_key, resolved_items
+from ..substrate.authority import Actor
+from ..substrate.events import EventType, FactKind, RejectReason
+from ..substrate.identity import claim_id, sha256_hex
+from ..substrate.log import Log, Reject
+from ..substrate.trunk import default_store_path, valid_name
+from .common import (
     EXIT_OK,
     EXIT_REFUSED,
     CliError,
@@ -33,7 +39,7 @@ from .cli_common import (
     _store_root,
     _write,
 )
-from .cli_resolve import (
+from .resolve import (
     _approved_proposals,
     _match_digest_prefix,
     _proposal_label,
@@ -43,12 +49,6 @@ from .cli_resolve import (
     _resolve_withdraw_target,
     _uri_key,
 )
-from .contract import Contract
-from .events import EventType, FactKind, RejectReason
-from .fold import lineage_component, membership_key, resolved_items
-from .identity import claim_id, sha256_hex
-from .log import Log, Reject
-from .trunk import default_store_path, valid_name
 
 
 def _cmd_init(args) -> int:

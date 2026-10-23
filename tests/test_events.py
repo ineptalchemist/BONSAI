@@ -1,7 +1,7 @@
 """Tests for bonsai.events — the eleven-event model and structural validation."""
 
-from bonsai.events import EventType, validate_event
-from bonsai.identity import sha256_hex
+from bonsai.substrate.events import EventType, validate_event
+from bonsai.substrate.identity import sha256_hex
 
 H = sha256_hex(b"some blob")
 
@@ -114,7 +114,7 @@ def test_value_must_be_finite():
 
 
 def test_specific_reject_reasons_surface():
-    from bonsai.events import RejectReason, primary_reason
+    from bonsai.substrate.events import RejectReason, primary_reason
 
     reason = primary_reason(
         validate_event("withdraw", {"target": H})  # no reason

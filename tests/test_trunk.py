@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from bonsai.cli import main
-from bonsai.trunk import TrunkError, TrunkRegistry, valid_name
+from bonsai.substrate.trunk import TrunkError, TrunkRegistry, valid_name
 
 
 @pytest.fixture()

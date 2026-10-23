@@ -4,11 +4,11 @@ import json
 
 import pytest
 
-from bonsai.cas import CAS
 from bonsai.cli import main
-from bonsai.fold import fold
-from bonsai.log import Accept, Log
-from bonsai.search import TYPES, search
+from bonsai.projection.fold import fold
+from bonsai.retrieval.search import TYPES, search
+from bonsai.substrate.cas import CAS
+from bonsai.substrate.log import Accept, Log
 
 
 def arrive(log: Log, cas: CAS, data: bytes, uri: str | None = None, kind: str | None = None) -> str:

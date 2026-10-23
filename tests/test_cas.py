@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from bonsai.cas import CAS
+from bonsai.substrate.cas import CAS
 
 
 class MemoryBackend:

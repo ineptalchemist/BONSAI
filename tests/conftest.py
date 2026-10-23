@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from bonsai.cas import CAS
 from bonsai.contract import Contract
-from bonsai.log import Log
+from bonsai.substrate.cas import CAS
+from bonsai.substrate.log import Log
 
 
 @pytest.fixture()

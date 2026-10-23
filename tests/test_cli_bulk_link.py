@@ -3,12 +3,12 @@
 import json
 from pathlib import Path
 
-from bonsai.cas import CAS
 from bonsai.cli import main
 from bonsai.contract import Contract
-from bonsai.fold import membership_key
-from bonsai.identity import sha256_hex
-from bonsai.log import Accept, Log
+from bonsai.projection.fold import membership_key
+from bonsai.substrate.cas import CAS
+from bonsai.substrate.identity import sha256_hex
+from bonsai.substrate.log import Accept, Log
 
 
 def _store(tmp_path: Path) -> str:

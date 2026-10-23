@@ -14,11 +14,11 @@ import shlex
 import sys
 from pathlib import Path
 
-from .cas import CAS
-from .contract import Contract
-from .events import RejectReason
-from .log import Log, Reject
-from .trunk import TrunkError, TrunkRegistry
+from ..contract import Contract
+from ..substrate.cas import CAS
+from ..substrate.events import RejectReason
+from ..substrate.log import Log, Reject
+from ..substrate.trunk import TrunkError, TrunkRegistry
 
 _DEFAULT_ROOT = "~/.bonsai"
 

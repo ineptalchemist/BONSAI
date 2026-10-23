@@ -12,7 +12,16 @@ import difflib
 import json
 import sys
 
-from .cli_common import (
+from ..projection.conventions import check, check_topic
+from ..projection.fold import resolved_items
+from ..projection.graph import to_dot, to_mermaid, to_tree, topic_graph
+from ..projection.schema import schema_filings
+from ..retrieval.recall import K1, WEIGHTS, B, recall_result
+from ..retrieval.search import search
+from ..retrieval.text import tokens
+from ..substrate.events import EventType
+from ..substrate.log import Event
+from .common import (
     EXIT_OK,
     EXIT_REFUSED,
     EXIT_USAGE,
@@ -23,7 +32,7 @@ from .cli_common import (
     _store_root,
     _write_restored,
 )
-from .cli_format import (
+from .format import (
     _artifact_json,
     _artifact_text,
     _belief_json,
@@ -44,7 +53,7 @@ from .cli_format import (
     _topic_parents,
     _topic_text,
 )
-from .cli_resolve import (
+from .resolve import (
     _approved_proposals,
     _artifact_by_uri,
     _embedded_event,
@@ -58,15 +67,6 @@ from .cli_resolve import (
     _span_from_spec,
     _topic_matches,
 )
-from .conventions import check, check_topic
-from .events import EventType
-from .fold import resolved_items
-from .graph import to_dot, to_mermaid, to_tree, topic_graph
-from .log import Event
-from .recall import K1, WEIGHTS, B, recall_result
-from .schema import schema_filings
-from .search import search
-from .text import tokens
 
 
 def _cmd_topics(args) -> int:

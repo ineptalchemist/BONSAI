@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .events import ArtifactKind
+from ..substrate.events import ArtifactKind
 from .fold import Fold, resolved_items
 
 __all__ = [

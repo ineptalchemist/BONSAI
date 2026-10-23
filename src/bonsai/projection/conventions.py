@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .events import ArtifactKind
+from ..substrate.events import ArtifactKind
 from .fold import Fold, lineage_component
 from .schema import SchemaFiling, schema_filings
 

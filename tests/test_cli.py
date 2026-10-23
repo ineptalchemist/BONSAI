@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from bonsai.cas import CAS
 from bonsai.cli import main
-from bonsai.identity import claim_id, sha256_hex
-from bonsai.log import Accept, Log
+from bonsai.substrate.cas import CAS
+from bonsai.substrate.identity import claim_id, sha256_hex
+from bonsai.substrate.log import Accept, Log
 
 
 def _events_from_log(out: str) -> list[tuple[int, str, str]]:
@@ -299,7 +299,7 @@ def test_cli_exit_codes_are_distinct(tmp_path, capsys, monkeypatch):
 
     monkeypatch.setattr(cli, "_cmd_verify", _boom)
     # dispatch resolves handlers from cli's namespace; pin that assumption so
-    # patching cli_read's real function cannot silently hollow this test out
+    # patching read's real function cannot silently hollow this test out
     assert cli._parser().parse_args(["verify"]).handler is _boom
     assert cli.main(["--root", root, "verify"]) == 70
     err = capsys.readouterr().err

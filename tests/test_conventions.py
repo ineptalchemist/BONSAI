@@ -1,8 +1,8 @@
 """Tests for bonsai.conventions — the schema-convention checks."""
 
-from bonsai.conventions import check, check_topic
-from bonsai.fold import fold, membership_key
-from bonsai.log import Accept
+from bonsai.projection.conventions import check, check_topic
+from bonsai.projection.fold import fold, membership_key
+from bonsai.substrate.log import Accept
 
 
 def _arrive(log, cas, data, kind=None, supersedes=None):
