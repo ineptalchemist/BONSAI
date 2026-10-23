@@ -1,6 +1,7 @@
 """Tests for the bonsai command-line interface."""
 
 import json
+import shlex
 from pathlib import Path
 
 import pytest
@@ -1658,6 +1659,172 @@ def test_cli_agent_artifact_is_queued_then_approved(tmp_path, capsys):
     capsys.readouterr()
     artifacts = _fold(root, capsys)["artifacts"]
     assert any(spec["kind"] == "schema" for spec in artifacts.values())
+
+
+def _propose(root, capsys, path, *extra):
+    """Run an agent write and return the proposal id the refusal named."""
+    capsys.readouterr()
+    code = main(["--root", root, "--author", "agent", "arrive", str(path), *extra])
+    assert code == 1
+    err = capsys.readouterr().err
+    marker = next(line for line in err.splitlines() if line.strip().startswith("proposal "))
+    return marker.split()[1]
+
+
+def test_cli_refusal_names_the_proposal_and_a_working_approve(tmp_path, capsys):
+    """A refusal prints the proposal and the command that resolves it."""
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    paper = tmp_path / "paper.md"
+    paper.write_bytes(b"# paper")
+    capsys.readouterr()
+
+    assert main(["--root", root, "--author", "agent", "arrive", str(paper)]) == 1
+    err = capsys.readouterr().err
+    assert "--author human approve" in err
+
+    marker = next(line for line in err.splitlines() if line.strip().startswith("proposal "))
+    proposal = marker.split()[1]
+    assert len(proposal) == 12
+
+    # The hint must be runnable as printed — including the store location.
+    hint = next(line for line in err.splitlines() if line.strip().startswith("approve: "))
+    assert main(shlex.split(hint.strip()[len("approve: bonsai ") :])) == 0
+    assert "approved:" in capsys.readouterr().out
+
+
+def test_cli_approve_by_source_uri(tmp_path, capsys, monkeypatch):
+    """D71: a proposal resolves by the URI its artifact recorded."""
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    note = tmp_path / "note.md"
+    note.write_bytes(b"# note")
+
+    _propose(root, capsys, note, "--uri", "vault/note.md")
+
+    assert main(["--root", root, "--author", "human", "approve", "--uri", "vault/note.md"]) == 0
+    out = capsys.readouterr().out
+    assert "artifact-arrived" in out
+    assert "vault/note.md" in out
+
+
+def test_cli_approve_by_unique_uri_suffix(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    note = tmp_path / "note.md"
+    note.write_bytes(b"# note")
+    _propose(root, capsys, note, "--uri", "vault/deeper/note.md")
+
+    assert main(["--root", root, "--author", "human", "approve", "--uri", "note.md"]) == 0
+    assert "vault/deeper/note.md" in capsys.readouterr().out
+
+
+def test_cli_approve_by_uri_refuses_two_matching_proposals(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    first = tmp_path / "a.md"
+    first.write_bytes(b"# a")
+    second = tmp_path / "b.md"
+    second.write_bytes(b"# b")
+    _propose(root, capsys, first, "--uri", "vault/same.md")
+    _propose(root, capsys, second, "--uri", "vault/same.md")
+
+    assert main(["--root", root, "--author", "human", "approve", "--uri", "vault/same.md"]) == 2
+    assert "pending proposals carry" in capsys.readouterr().err
+
+
+def test_cli_approve_by_digest(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    paper = tmp_path / "paper.md"
+    paper.write_bytes(b"# paper")
+    _propose(root, capsys, paper)
+
+    digest = sha256_hex(b"# paper")
+    assert main(["--root", root, "--author", "human", "approve", "--digest", digest[:8]]) == 0
+    assert "approved:" in capsys.readouterr().out
+
+    # The same selector must not match an already-approved proposal.
+    assert main(["--root", root, "--author", "human", "approve", "--digest", digest[:8]]) == 2
+    assert "queue empty" in capsys.readouterr().err
+
+
+def test_cli_approve_last_takes_the_newest(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    paper = tmp_path / "paper.md"
+    paper.write_bytes(b"# paper")
+    _propose(root, capsys, paper)
+    capsys.readouterr()
+    assert main(["--root", root, "--author", "agent", "believe", "a claim"]) == 1
+    capsys.readouterr()
+
+    assert main(["--root", root, "--author", "human", "approve", "--last"]) == 0
+    out = capsys.readouterr().out
+    assert "belief-added" in out
+
+    # The artifact proposal is still pending; the belief one is gone.
+    assert main(["--root", root, "queue", "--type", "belief-added"]) == 0
+    assert "queue empty" in capsys.readouterr().out
+    assert main(["--root", root, "queue", "--type", "artifact-arrived"]) == 0
+    assert "artifact-arrived" in capsys.readouterr().out
+
+
+def test_cli_approve_requires_exactly_one_selector(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    paper = tmp_path / "paper.md"
+    paper.write_bytes(b"# paper")
+    proposal = _propose(root, capsys, paper)
+
+    assert main(["--root", root, "--author", "human", "approve"]) == 2
+    assert "name the proposal once" in capsys.readouterr().err
+    assert main(["--root", root, "--author", "human", "approve", proposal, "--last"]) == 2
+    assert "name the proposal once" in capsys.readouterr().err
+
+
+def test_cli_approve_uri_needs_a_uri_carrying_proposal(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    assert main(["--root", root, "--author", "agent", "believe", "a claim"]) == 1
+    capsys.readouterr()
+
+    assert main(["--root", root, "--author", "human", "approve", "--uri", "vault/x.md"]) == 2
+    assert "no pending proposal" in capsys.readouterr().err
+
+
+def test_cli_queue_filters_and_ids(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "init"]) == 0
+    paper = tmp_path / "paper.md"
+    paper.write_bytes(b"# paper")
+    _propose(root, capsys, paper, "--uri", "vault/paper.md")
+    capsys.readouterr()
+    assert main(["--root", root, "--author", "agent", "believe", "a claim"]) == 1
+    capsys.readouterr()
+    assert main(["--root", root, "--author", "agent", "believe", "another claim"]) == 1
+    capsys.readouterr()
+
+    assert main(["--root", root, "queue", "--type", "artifact-arrived"]) == 0
+    out = capsys.readouterr().out
+    assert "proposals (1)" in out
+    assert "artifact-arrived" in out
+
+    assert main(["--root", root, "queue", "--uri", "vault/"]) == 0
+    out = capsys.readouterr().out
+    assert "proposals (1)" in out
+    assert "vault/paper.md" in out
+
+    assert main(["--root", root, "queue", "--limit", "2"]) == 0
+    assert "proposals (2)" in capsys.readouterr().out
+
+    assert main(["--root", root, "queue", "--ids"]) == 0
+    ids = capsys.readouterr().out.split()
+    assert len(ids) == 3
+    assert all(len(identifier) == 64 for identifier in ids)
+
+    assert main(["--root", root, "queue", "--ids", "--limit", "0"]) == 0
+    assert capsys.readouterr().out.strip() == ""
 
 
 def test_cli_check_topic_scopes_the_report(tmp_path, capsys):

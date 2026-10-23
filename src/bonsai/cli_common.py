@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import errno
 import os
+import shlex
 import sys
 from pathlib import Path
 
 from .cas import CAS
 from .contract import Contract
+from .events import RejectReason
 from .log import Log, Reject
 from .trunk import TrunkError, TrunkRegistry
 
@@ -151,11 +153,30 @@ def _blob_size(contract: Contract, digest: str) -> int:
     return len(_resolve_blob(contract, digest))
 
 
-def _write(contract: Contract, event: dict, author: str) -> int:
+def _print_reject(result: Reject, *, log: Log | None = None, context: str = "") -> None:
+    """Print a gate refusal, and the next step when it recorded a proposal.
+
+    A ``require-approval`` refusal is not a mistake to fix — it is a proposal a
+    human has to resolve. Naming it here saves the caller a ``queue`` round-trip
+    and removes the chance of approving the wrong one. The id is printed as a
+    prefix; ``approve`` accepts a unique prefix.
+    """
+    detail = f" ({result.detail})" if result.detail else ""
+    print(f"rejected: {result.reason}{detail}{context}", file=sys.stderr)
+    if result.reason != RejectReason.APPROVAL_REQUIRED or not result.proposal:
+        return
+    print(f"  proposal {result.proposal[:12]} recorded", file=sys.stderr)
+    root = f"--root {shlex.quote(str(log.path.parent))} " if log is not None else ""
+    print(
+        f"  approve: bonsai {root}--author human approve {result.proposal[:12]}",
+        file=sys.stderr,
+    )
+
+
+def _write(contract: Contract, event: dict, author: str, *, log: Log | None = None) -> int:
     result = contract.append(event, author)
     if isinstance(result, Reject):
-        detail = f" ({result.detail})" if result.detail else ""
-        print(f"rejected: {result.reason}{detail}", file=sys.stderr)
+        _print_reject(result, log=log)
         return EXIT_REFUSED
     print(f"accepted: seq {result.event.seq}  {result.event.hash[:12]}")
     return EXIT_OK

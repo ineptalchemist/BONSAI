@@ -162,7 +162,10 @@ uv run bonsai --author human unlink retrieval <digest> --reason false  # remove 
 
 uv run bonsai queue                                # agent proposals awaiting approval
 uv run bonsai queue --all --json                   # pending + approved history, for machines
+uv run bonsai queue --type artifact-arrived --ids  # bare hashes, for scripts
 uv run bonsai --author human approve <proposal>    # accept it (re-runs the gate) and link it
+uv run bonsai --author human approve --uri work/paper.pdf   # by the document it carries
+uv run bonsai --author human approve --last        # the newest pending proposal
 
 uv run bonsai search retrieval                     # find records containing a term
 uv run bonsai search retrieval --in belief --json  # narrow the type, full ids for machines
@@ -256,13 +259,23 @@ reports `stale supports` when that version is no longer current.
 An agent write the policy gates — an artifact arrival (of any kind), a belief,
 a link, a `see-also` edge, a membership fact — is refused (`approval-required`)
 and **recorded** as a
-`rejected-claim` proposal carrying the event and its submitter. `queue` lists
-outstanding proposals; `approve <proposal>` re-submits one as the human (or
-root) and, only if the gate accepts it, appends an `approval` audit event
-linking the proposal to the accepted event. Approval is not a bypass: a
-proposal whose target was withdrawn in the meantime fails when the gate
-re-runs and stays queued. `queue --all` shows approved proposals too; approvals
-are audit-only and never enter the fold.
+`rejected-claim` proposal carrying the event and its submitter. The refusal
+names the proposal and the command that resolves it, so no `queue` lookup is
+needed.
+
+`queue` lists outstanding proposals; `--type` narrows by the embedded event type,
+`--uri PREFIX` by the artifact's recorded source URI, `--limit N` caps the list,
+and `--ids` prints bare proposal hashes for scripts. `queue --all` adds approved
+history; approvals are audit-only and never enter the fold.
+
+`approve` resolves a proposal by exactly one of: the proposal hash (a unique
+prefix works), `--uri <source_uri>` (exact, or a unique suffix), `--digest <hex>`
+(the artifact or belief digest, a unique prefix works), or `--last` (the newest
+pending proposal). `--uri` and `--digest` match pending proposals only.
+`approve` re-submits the proposal as the human (or root) and, only if the gate
+accepts it, appends an `approval` audit event linking the proposal to the
+accepted event. Approval is not a bypass: a proposal whose target was withdrawn
+in the meantime fails when the gate re-runs and stays queued.
 
 `search <query>` finds records whose text contains the query — belief prose,
 artifact prose and source URIs, fact claims and values, topic ids and names —

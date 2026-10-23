@@ -11,10 +11,10 @@ from collections.abc import Iterable
 
 from .cli_common import CliError, _blob_size, _short
 from .contract import Contract
-from .events import EventType, FactKind
+from .events import EventType, FactKind, RejectReason
 from .fold import Fold
 from .identity import Span
-from .log import Log
+from .log import Event, Log
 
 _PREFIX_MIN = 4  # shortest digest prefix `view`/`show` will resolve
 _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
@@ -415,3 +415,103 @@ def _approved_proposals(log: Log) -> set[str]:
         for event in log.events()
         if event.type == EventType.APPROVAL
     }
+
+
+def _proposals(log: Log, *, include_approved: bool = False) -> list[Event]:
+    """Approval-required refusals, oldest first; pending only unless asked.
+
+    One definition of "outstanding", shared by ``queue`` and ``approve``: a
+    proposal is pending iff no ``approval`` event names it. Keeping it in one
+    place stops the two commands from disagreeing about what the queue holds.
+    """
+    approved = _approved_proposals(log)
+    return [
+        event
+        for event in log.events()
+        if event.type == EventType.REJECTED_CLAIM
+        and event.payload.get("reason") == RejectReason.APPROVAL_REQUIRED.value
+        and (include_approved or event.hash not in approved)
+    ]
+
+
+def _embedded_event(proposal: Event) -> dict:
+    """The event a ``rejected-claim`` carried, as recorded ({} if malformed)."""
+    embedded = proposal.payload.get("event")
+    return embedded if isinstance(embedded, dict) else {}
+
+
+def _embedded_payload(proposal: Event) -> dict:
+    payload = _embedded_event(proposal).get("payload")
+    return payload if isinstance(payload, dict) else {}
+
+
+def _proposal_label(proposal: Event) -> str:
+    """A one-line description of what a proposal carries: type, kind, target."""
+    embedded = _embedded_event(proposal)
+    payload = _embedded_payload(proposal)
+    bits = [str(embedded.get("type", "?"))]
+    kind = payload.get("kind")
+    if kind:
+        bits.append(str(kind))
+    uri = payload.get("source_uri")
+    if uri:
+        bits.append(str(uri))
+    elif isinstance(payload.get("sha256"), str):
+        bits.append(str(payload["sha256"])[:12])
+    return ", ".join(bits)
+
+
+def _resolve_proposal(
+    log: Log,
+    *,
+    proposal: str | None = None,
+    uri: str | None = None,
+    digest: str | None = None,
+    last: bool = False,
+) -> str:
+    """The pending proposal event hash named by exactly one selector.
+
+    ``--uri`` and ``--digest`` match *pending* proposals only: an approved
+    proposal is history, and resolving it would let a stale submission stand in
+    for a live one. Ambiguity is refused, never guessed.
+    """
+    if proposal is not None:
+        return _resolve_event_hash(log, proposal)
+    pending = _proposals(log)
+    if not pending:
+        raise CliError("queue empty: no proposals awaiting approval")
+    if last:
+        return pending[-1].hash
+    if uri is not None:
+        by_uri: dict[str, list[Event]] = {}
+        for event in pending:
+            source = _embedded_payload(event).get("source_uri")
+            if isinstance(source, str):
+                by_uri.setdefault(source, []).append(event)
+        key = _uri_key(by_uri, uri, missing_ok=True)
+        if key is None:
+            raise CliError(f"no pending proposal carries a source uri matching {uri!r}")
+        matches = by_uri[key]
+        if len(matches) > 1:
+            lines = [f"{len(matches)} pending proposals carry {key!r}; approve by hash:"]
+            lines.extend(f"  {event.hash[:12]}  seq {event.seq}" for event in matches)
+            raise CliError("\n".join(lines))
+        return matches[0].hash
+    if digest is not None:
+        if not _is_hex_prefix(digest):
+            raise CliError(f"not a digest or unique digest prefix: {digest!r}")
+        wanted = digest.lower()
+        matches = [
+            event
+            for event in pending
+            if isinstance(sha := _embedded_payload(event).get("sha256"), str)
+            and sha.startswith(wanted)
+        ]
+        if not matches:
+            raise CliError(f"no pending proposal carries a digest matching {digest!r}")
+        if len(matches) > 1:
+            lines = [f"{len(matches)} pending proposals match {digest!r}; pass more characters:"]
+            lines.extend(f"  {event.hash[:12]}  seq {event.seq}" for event in matches)
+            raise CliError("\n".join(lines))
+        return matches[0].hash
+    raise CliError("name the proposal once: a hash, --uri, --digest, or --last")
