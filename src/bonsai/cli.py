@@ -172,7 +172,9 @@ def _parser() -> argparse.ArgumentParser:
     rekind_parser = sub.add_parser(
         "rekind", help="change an artifact's provenance kind (identity stays fixed)"
     )
-    rekind_parser.add_argument("ref", help="artifact digest or unique digest prefix")
+    rekind_parser.add_argument(
+        "ref", help="artifact digest, unique digest prefix, or source URI"
+    )
     rekind_parser.add_argument(
         "kind",
         choices=[member.value for member in ArtifactKind],
@@ -239,14 +241,26 @@ def _parser() -> argparse.ArgumentParser:
 
     link_parser = sub.add_parser("link", help="link an item into a topic (a membership fact)")
     link_parser.add_argument("topic", help="the topic (an id, or a unique name)")
-    link_parser.add_argument("item", help="artifact or belief digest, or a fact claim id")
+    link_parser.add_argument(
+        "item",
+        help=(
+            "artifact/belief digest, unique prefix, source URI, or "
+            "value/decision fact claim id"
+        ),
+    )
     link_parser.set_defaults(handler=_cmd_link)
 
     unlink_parser = sub.add_parser(
         "unlink", help="remove an item's link from a topic (the item is untouched)"
     )
     unlink_parser.add_argument("topic", help="the topic (an id, or a unique name)")
-    unlink_parser.add_argument("item", help="the item exactly as it was linked")
+    unlink_parser.add_argument(
+        "item",
+        help=(
+            "the item as linked: a digest, unique prefix, or source URI "
+            "(a URI removes the document's filing across versions)"
+        ),
+    )
     unlink_parser.add_argument(
         "--reason",
         choices=["replaced", "false"],
