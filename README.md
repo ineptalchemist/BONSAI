@@ -157,6 +157,7 @@ uv run bonsai edges                               # live edges + their event has
 uv run bonsai edges memory                        # edges touching one topic
 
 uv run bonsai --author human link retrieval <digest>       # link an item into a topic
+uv run bonsai --author human link bonsai --under notes_directory/bonsai_decisions  # file a subtree
 uv run bonsai --author human unlink retrieval <digest> --reason false  # remove that link
 
 uv run bonsai queue                                # agent proposals awaiting approval
@@ -217,14 +218,28 @@ edge events with their event hashes — removal is
 An edge whose topic was withdrawn is marked `(orphaned)`. Re-adding an edge is
 allowed: the fold shows one relationship, `edges` shows every event.
 
-`link <topic> <item>` records membership — the item is an artifact or belief
-digest, or a fact claim id. `unlink <topic> <item> --reason replaced|false`
-withdraws **every** live membership event for the pair; withdrawing only the
-newest would let an older duplicate resurrect the link, since facts are
-latest-wins. Both commands resolve the topic id-first, then by unique name, and
-treat the item as the handle it was linked with. A membership link is
-independent of the topic hierarchy: `link` does not create a subtopic, and
-`subtopic` does not link an item.
+`link <topic> <item>` records membership. The item resolves like a read
+reference — an artifact or belief digest, a unique prefix, a source URI, or a
+`value`/`decision` fact claim id. A full digest is checked against the live
+fold, so a dead or unknown handle is refused rather than filed. `unlink <topic>
+<item> --reason replaced|false` withdraws **every** live membership event for
+the pair; withdrawing only the newest would let an older duplicate resurrect
+the link, since facts are latest-wins. A URI names the document, so `unlink`
+reaches a filing made before a version change; a digest stays version-scoped.
+Both commands resolve the topic id-first, then by unique name. A membership
+link is independent of the topic hierarchy: `link` does not create a subtopic,
+and `subtopic` does not link an item.
+
+`link <topic> --under P [--under Q] [--except X] [--dry-run]` files every live
+document under a source-URI subtree in one command. It is driven by recorded
+arrivals, never the disk: nothing is arrived, a document that was never synced
+is invisible, and a re-run is a no-op. `--under` matches by path component
+(`taproot` does not match `taproot_business`), `--except` carves out a subtree,
+and `--dry-run` shows the would-link set. One membership is written per
+document at its current head; duplicate URIs carrying the same bytes share one.
+A run whose every selector matches nothing exits 2; a mixed run warns and files
+the rest. `--author agent` is refused for the bulk form, because one command
+would queue N proposals.
 
 The evidence relation is the separate `cite` verb: `cite <claim> <artifact>
 --offset N --length M [--relation supports|contradicts]` appends a `link` event
@@ -292,10 +307,14 @@ artifacts (dotfiles skipped; default glob `*.md`; dedupe comes from the log, so
 unchanged bytes record nothing — unless the last arrival was withdrawn, in
 which case the bytes are re-arrived, a fresh add that leaves the withdraw and
 its scar in the log). It is manual by design — run it at
-checkpoints; the same command on a timer would make it automatic. Tag arrivals
-with `--kind`: `source` for primary material, `note` for your own commentary,
-`decision` for authored acts, `schema` for agent-authored guidance (`arrive`
-takes the same flag per file).
+checkpoints; the same command on a timer would make it automatic. `--kind`
+classifies new or unclassified documents: `source` for primary material,
+`note` for your own commentary, `decision` for authored acts, `schema` for
+agent-authored guidance. A changed version inherits its document's kind, so
+`--kind` no longer re-stamps an already-classified document; `--kind-all`
+forces a kind across every document in the tree, including a kind-only arrival
+for an unchanged file. `arrive` takes `--kind` per file, where it is explicit
+intent and wins over inheritance; `rekind` remains the per-document verb.
 
 `withdraw` revokes an earlier event: pass a live artifact or belief digest (it
 resolves to that content's live event) or a raw event hash — `log --full` shows

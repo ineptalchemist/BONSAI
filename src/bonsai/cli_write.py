@@ -34,14 +34,16 @@ from .cli_common import (
 )
 from .cli_resolve import (
     _approved_proposals,
-    _resolve_blob_digest,
+    _match_digest_prefix,
     _resolve_event_hash,
+    _resolve_item,
     _resolve_topic,
     _resolve_withdraw_target,
+    _uri_key,
 )
 from .contract import Contract
 from .events import EventType, FactKind, RejectReason
-from .fold import membership_key
+from .fold import lineage_component, membership_key, resolved_items
 from .identity import claim_id, sha256_hex
 from .log import Log, Reject
 from .trunk import default_store_path, valid_name
@@ -200,16 +202,11 @@ def _cmd_chop(args) -> int:
 # --- content writes -----------------------------------------------------------
 def _resolve_artifact_ref(folded, spec: str) -> str:
     """A full digest passes through; a prefix must resolve to one live artifact."""
-    if len(spec) == 64 and all(character in "0123456789abcdefABCDEF" for character in spec):
+    if len(spec) == 64 and all(
+        character in "0123456789abcdefABCDEF" for character in spec
+    ):
         return spec
-    matches = sorted(digest for digest in folded.artifacts if digest.startswith(spec.lower()))
-    if len(matches) == 1:
-        return matches[0]
-    if not matches:
-        raise CliError(f"no live artifact digest matches {spec!r}")
-    lines = [f"{len(matches)} live artifacts match {spec!r}; pass more characters:"]
-    lines.extend(f"  {digest}" for digest in matches)
-    raise CliError("\n".join(lines))
+    return _match_digest_prefix(folded.artifacts, spec, "artifact")
 
 
 def _auto_supersedes(folded, uri: str | None, digest: str) -> str | None:
@@ -228,23 +225,35 @@ def _auto_supersedes(folded, uri: str | None, digest: str) -> str | None:
 
 def _cmd_arrive(args) -> int:
     author = _author(args)
-    contract, _ = _open(_store_root(args))
+    contract, log = _open(_store_root(args))
     data = _read_bytes(args.file)
     payload: dict = {"sha256": contract.put(data), "size": len(data)}
     mime = args.mime or mimetypes.guess_type(args.file)[0]
     if mime:
         payload["mime"] = mime
-    if args.kind:
-        payload["kind"] = args.kind
     uri = args.uri or args.file
     payload["source_uri"] = uri
     folded = contract.fold()
+
+    prior: str | None = None
     if args.supersedes is not None:
-        payload["supersedes"] = _resolve_artifact_ref(folded, args.supersedes)
+        target = _resolve_artifact_ref(folded, args.supersedes)
+        payload["supersedes"] = target
+        if target in folded.artifacts:
+            prior = target
     elif not args.no_supersede:
         previous = _auto_supersedes(folded, uri, payload["sha256"])
         if previous is not None:
             payload["supersedes"] = previous
+    if prior is None:
+        prior = _latest_arrivals(log).get(uri)
+
+    effective = args.kind
+    if effective is None and prior in folded.artifacts:
+        inherited = folded.artifacts[prior].kind
+        effective = inherited.value if inherited is not None else None
+    if effective is not None:
+        payload["kind"] = effective
     return _write(contract, {"type": "artifact-arrived", "payload": payload}, author)
 
 
@@ -257,9 +266,14 @@ def _cmd_rekind(args) -> int:
     moves — the bytes (and therefore the digest) are unchanged.
     """
     author = _author(args)
-    contract, _ = _open(_store_root(args))
+    contract, log = _open(_store_root(args))
     folded = contract.fold()
-    digest = _resolve_blob_digest(folded, args.ref)
+    digest = _resolve_item(
+        folded,
+        args.ref,
+        artifacts_only=True,
+        live_by_uri=_live_arrivals_by_uri(log),
+    )
     if digest not in folded.artifacts:
         raise CliError(f"{args.ref!r} is not a live artifact")
     payload = {"sha256": digest, "kind": args.kind}
@@ -317,16 +331,215 @@ def _cmd_fact(args) -> int:
 
 
 def _cmd_link(args) -> int:
+    if args.item is None and not args.under:
+        raise CliError("link needs an item or --under")
+    if args.item is not None and args.under:
+        raise CliError("pass an item or --under, not both")
+    if args.except_prefixes and not args.under:
+        raise CliError("--except requires --under")
+    if args.dry_run and not args.under:
+        raise CliError("--dry-run is only valid with --under")
+
     author = _author(args)
-    contract, _ = _open(_store_root(args))
+    if args.under:
+        return _link_many(args, author)
+
+    contract, log = _open(_store_root(args))
     folded = contract.fold()
     topic_id = _resolve_topic(folded, args.topic)
+    item = _resolve_item(
+        folded, args.item, live_by_uri=_live_arrivals_by_uri(log)
+    )
     payload = {
-        "claim": membership_key(topic_id, args.item),
+        "claim": membership_key(topic_id, item),
         "kind": "membership",
-        "value": args.item,
+        "value": item,
     }
     return _write(contract, {"type": "fact-added", "payload": payload}, author)
+
+
+def _under(uri: str, selector: str) -> bool:
+    """Whether a source URI is the selector itself or inside its subtree."""
+    return uri == selector or uri.startswith(selector + "/")
+
+
+def _selectors(values: list[str] | None, flag: str) -> list[str]:
+    selectors: list[str] = []
+    for value in values or []:
+        selector = value.rstrip("/")
+        if not selector:
+            raise CliError(f"{flag} needs a non-empty URI")
+        selectors.append(selector)
+    return selectors
+
+
+def _link_many(args, author: str) -> int:
+    """File every live document under one or more URI subtrees (D73).
+
+    Candidates come from the live arrival map, not the fold's ``source_uri``:
+    the fold keeps one Artifact per digest and only the first URI. The fold
+    supplies currency and kind. A URI resolves by the D71 head rule (unique
+    current, latest on a closed cycle, refusal on multiple heads). Nothing is
+    arrived; only membership facts are appended, one per document.
+    """
+    if author == Actor.AGENT.value:
+        raise CliError(
+            "bulk link is human/root only: one command would queue N agent "
+            "proposals; link items individually or have a human run it"
+        )
+
+    contract, log = _open(_store_root(args))
+    folded = contract.fold()
+    topic_id = _resolve_topic(folded, args.topic)
+    include = _selectors(args.under, "--under")
+    exclude = _selectors(args.except_prefixes, "--except")
+    if not include:
+        raise CliError("link --under needs at least one URI")
+    live = _live_arrivals_by_uri(log)
+
+    matched = dict.fromkeys(include, False)
+    selected: list[str] = []
+    excluded = 0
+    for uri in sorted(live):
+        hits = [selector for selector in include if _under(uri, selector)]
+        if not hits:
+            continue
+        for selector in hits:
+            matched[selector] = True
+        if any(_under(uri, selector) for selector in exclude):
+            excluded += 1
+            continue
+        selected.append(uri)
+
+    for selector in include:
+        if not matched[selector]:
+            print(
+                f"warning: no live artifacts under {selector}",
+                file=sys.stderr,
+            )
+    if not any(matched.values()):
+        raise CliError("no live artifacts under any --under selector")
+
+    heads: list[tuple[str, str]] = []
+    ambiguous = 0
+    cyclic = 0
+    for uri in selected:
+        arrivals = live[uri]
+        digests = list(dict.fromkeys(digest for _seq, digest in arrivals))
+        current = [
+            digest
+            for digest in digests
+            if digest in folded.artifacts and folded.artifacts[digest].current
+        ]
+        if len(current) == 1:
+            heads.append((uri, current[0]))
+            continue
+        if len(current) > 1:
+            ambiguous += 1
+            print(
+                f"warning: {uri!r} has {len(current)} current heads; "
+                "skipped (pass a digest or declare lineage)",
+                file=sys.stderr,
+            )
+            continue
+        latest = arrivals[-1][1]
+        if latest in folded.artifacts:
+            heads.append((uri, latest))
+            cyclic += 1
+        else:
+            print(
+                f"warning: no live artifact for {uri!r}; skipped",
+                file=sys.stderr,
+            )
+
+    resolved = set(resolved_items(folded, topic_id))
+    raw = folded.membership.get(topic_id, set())
+    candidates: list[tuple[str, str]] = []
+    already = 0
+    for uri, head in heads:
+        if uri in raw or resolved & lineage_component(head, folded.superseded_by):
+            already += 1
+            continue
+        candidates.append((uri, head))
+
+    candidates.sort()
+    by_digest: dict[str, list[str]] = {}
+    for uri, head in candidates:
+        by_digest.setdefault(head, []).append(uri)
+    primaries = sorted(by_digest.items(), key=lambda item: item[1][0])
+    duplicate = sum(len(uris) - 1 for _digest, uris in primaries)
+
+    summary = (
+        f"linked {len(primaries)}, already filed {already}, "
+        f"excluded {excluded}, ambiguous {ambiguous}, cyclic {cyclic}, "
+        f"duplicate digest {duplicate}"
+    )
+    if args.dry_run:
+        for digest, uris in primaries[:40]:
+            kind = folded.artifacts[digest].kind
+            label = kind.value if kind is not None else "-"
+            extra = f"  (+{len(uris) - 1} more)" if len(uris) > 1 else ""
+            print(
+                f"  would link  {uris[0]}  -> {digest[:12]}  [{label}]{extra}"
+            )
+        if len(primaries) > 40:
+            print(f"  ... (+{len(primaries) - 40} more)")
+        print(
+            f"would link {len(primaries)}, already filed {already}, "
+            f"excluded {excluded}, ambiguous {ambiguous}, cyclic {cyclic}, "
+            f"duplicate digest {duplicate}; dry run, nothing committed"
+        )
+        return EXIT_OK
+
+    if not primaries:
+        print(summary)
+        return EXIT_OK
+
+    for digest, uris in primaries:
+        payload = {
+            "claim": membership_key(topic_id, digest),
+            "kind": "membership",
+            "value": digest,
+        }
+        result = contract.append(
+            {"type": "fact-added", "payload": payload}, author
+        )
+        if isinstance(result, Reject):
+            detail = f" ({result.detail})" if result.detail else ""
+            print(
+                f"rejected: {result.reason}{detail} for {uris[0]}",
+                file=sys.stderr,
+            )
+            return EXIT_REFUSED
+    print(summary)
+    return EXIT_OK
+
+
+def _unlink_candidates(folded, log: Log, ref: str) -> set[str]:
+    """The item strings a filing may carry for ``ref`` (D71).
+
+    A source URI names the document: every live version and its lineage
+    component. A digest or prefix names one version. The literal ref is always
+    included, so a pre-D71 literal-URI filing and a withdrawn digest remain
+    reachable. Resolution failures fall back to the literal.
+    """
+    live = _live_arrivals_by_uri(log)
+    candidates = {ref}
+    try:
+        uri = _uri_key(live, ref, missing_ok=True)
+    except CliError:
+        uri = None
+    if uri is not None:
+        digests = {digest for _seq, digest in live[uri]}
+        candidates.update(digests)
+        for digest in digests:
+            candidates.update(lineage_component(digest, folded.superseded_by))
+        return candidates
+    try:
+        candidates.add(_resolve_item(folded, ref, live_by_uri=live))
+    except CliError:
+        pass
+    return candidates
 
 
 def _cmd_unlink(args) -> int:
@@ -341,7 +554,10 @@ def _cmd_unlink(args) -> int:
     contract, log = _open(_store_root(args))
     folded = contract.fold()
     topic_id = _resolve_topic(folded, args.topic)
-    cid = claim_id(membership_key(topic_id, args.item))
+    candidates = _unlink_candidates(folded, log, args.item)
+    claim_ids = {
+        claim_id(membership_key(topic_id, item)) for item in candidates
+    }
 
     events = list(log.events())
     withdrawn = log.withdrawn()
@@ -350,7 +566,7 @@ def _cmd_unlink(args) -> int:
         for event in events
         if event.type in (EventType.FACT_ADDED, EventType.FACT_REPLACED)
         and event.payload.get("kind") == FactKind.MEMBERSHIP.value
-        and claim_id(event.payload["claim"]) == cid
+        and claim_id(event.payload["claim"]) in claim_ids
         and event.hash not in withdrawn
     ]
     if not targets:
@@ -442,25 +658,41 @@ def _scan(root: Path, include: list[str], exclude: list[str]) -> list[Path]:
     return sorted(found)
 
 
-def _latest_arrivals(log: Log) -> dict[str, str]:
-    """The most recent *live* arrival digest per source_uri (sync's dedupe source).
+def _live_arrivals_by_uri(log: Log) -> dict[str, list[tuple[int, str]]]:
+    """Every live full arrival, grouped by source URI, oldest first.
 
-    Withdrawn arrivals are ignored: a revoked artifact is gone from the fold, so
-    the next `sync` re-arrives its bytes — a fresh add, with the withdraw and
-    its scar left in the log (D19). Deduping against the raw log instead would
-    leave a revoked file permanently unsynced until its bytes changed.
+    Deduped by digest (the latest arrival of the same bytes wins), so an
+    unchanged re-arrival appears once. Kind-only arrivals carry no
+    ``source_uri`` and are ignored; the fold supplies metadata and currency.
+    Withdrawn arrivals are excluded: a revoked artifact is gone from the fold,
+    so the next `sync` re-arrives its bytes (D19). Grouping the log is the only
+    way to see a second URI carrying an existing digest — the fold keeps one
+    ``Artifact`` per digest and records the first arrival's ``source_uri``.
     """
     dead = log.withdrawn()
-    latest: dict[str, str] = {}
+    by_uri: dict[str, dict[str, int]] = {}
     for event in log.events():
         if event.type == EventType.ARTIFACT_ARRIVED and event.hash not in dead:
             uri = event.payload.get("source_uri")
             if uri:
-                latest[uri] = event.payload["sha256"]
-    return latest
+                by_uri.setdefault(uri, {})[event.payload["sha256"]] = event.seq
+    return {
+        uri: sorted((seq, digest) for digest, seq in digests.items())
+        for uri, digests in by_uri.items()
+    }
+
+
+def _latest_arrivals(log: Log) -> dict[str, str]:
+    """The most recent *live* arrival digest per source_uri (sync's dedupe source)."""
+    return {
+        uri: arrivals[-1][1]
+        for uri, arrivals in _live_arrivals_by_uri(log).items()
+    }
 
 
 def _cmd_sync(args) -> int:
+    if args.kind is not None and args.kind_all is not None:
+        raise CliError("pass --kind or --kind-all, not both")
     contract, log = _open(_store_root(args))
     root = Path(args.directory).expanduser().resolve()
     if not root.is_dir():
@@ -469,9 +701,13 @@ def _cmd_sync(args) -> int:
     include = args.include or ["*.md"]
     exclude = args.exclude or []
     latest = _latest_arrivals(log)
+    folded = contract.fold()
     files = _scan(root, include, exclude)
 
-    entries: list[tuple[str, str, str, int, str | None, str | None]] = []
+    arrivals: list[
+        tuple[str, str, str, int, str | None, str | None, str | None]
+    ] = []
+    rekinds: dict[str, tuple[str | None, list[str]]] = {}
     for path in files:
         try:
             data = path.read_bytes()
@@ -481,29 +717,75 @@ def _cmd_sync(args) -> int:
         uri = f"{prefix}/{rel}" if prefix else rel
         digest = sha256_hex(data) if args.dry_run else contract.put(data)
         previous = latest.get(uri)
+        prior_kind = (
+            folded.artifacts[previous].kind
+            if previous in folded.artifacts
+            else None
+        )
+        prior = prior_kind.value if prior_kind is not None else None
+
         if previous == digest:
+            if args.kind_all is not None and prior != args.kind_all:
+                if digest not in rekinds:
+                    rekinds[digest] = (prior, [])
+                rekinds[digest][1].append(uri)
             continue
+
         mime = mimetypes.guess_type(path.name)[0]
         supersedes = previous if previous and not args.no_supersede else None
-        entries.append(
-            ("changed" if previous else "new", uri, digest, len(data), mime, supersedes)
+        if args.kind_all is not None:
+            effective = args.kind_all
+        elif prior is not None:
+            effective = prior
+        else:
+            effective = args.kind
+        arrivals.append(
+            (
+                "changed" if previous else "new",
+                uri,
+                digest,
+                len(data),
+                mime,
+                supersedes,
+                effective,
+            )
         )
 
+    if args.kind_all is not None:
+        # A changed or new arrival for the same bytes already carries the
+        # forced kind; the kind-only event would be redundant.
+        covered = {arrival[2] for arrival in arrivals}
+        rekinds = {
+            digest: record
+            for digest, record in rekinds.items()
+            if digest not in covered
+        }
+
     print(f"scanning {root}  ({len(files)} files match)")
-    for status, uri, *_ in entries[:40]:
-        print(f"  {status:<8} {uri}")
-    if len(entries) > 40:
-        print(f"  ... (+{len(entries) - 40} more)")
+    lines = [
+        f"  {status:<8} {uri}  [{kind or '-'}]"
+        for status, uri, _digest, _size, _mime, _supersedes, kind in arrivals
+    ]
+    for digest in sorted(rekinds):
+        prior, uris = rekinds[digest]
+        lines.append(
+            f"  rekind   {digest[:12]}  [{prior or '-'} -> {args.kind_all}]  "
+            + ", ".join(sorted(uris))
+        )
+    for line in lines[:40]:
+        print(line)
+    if len(lines) > 40:
+        print(f"  ... (+{len(lines) - 40} more)")
 
     seqs: list[int] = []
     if not args.dry_run:
         author = _author(args)
-        for _status, uri, digest, size, mime, supersedes in entries:
+        for _status, uri, digest, size, mime, supersedes, kind in arrivals:
             payload: dict = {"sha256": digest, "size": size}
             if mime:
                 payload["mime"] = mime
-            if args.kind:
-                payload["kind"] = args.kind
+            if kind is not None:
+                payload["kind"] = kind
             if supersedes is not None:
                 payload["supersedes"] = supersedes
             payload["source_uri"] = uri
@@ -511,14 +793,38 @@ def _cmd_sync(args) -> int:
                 {"type": "artifact-arrived", "payload": payload}, author
             )
             if isinstance(result, Reject):
-                print(f"rejected: {result.reason} ({result.detail}) for {uri}", file=sys.stderr)
+                print(
+                    f"rejected: {result.reason} ({result.detail}) for {uri}",
+                    file=sys.stderr,
+                )
                 return EXIT_REFUSED
             seqs.append(result.event.seq)
 
-    new_count = sum(1 for status, *_ in entries if status == "new")
-    changed_count = len(entries) - new_count
-    unchanged = len(files) - len(entries)
-    summary = f"{unchanged} unchanged, {new_count} new, {changed_count} changed"
+        for digest in sorted(rekinds):
+            _prior, uris = rekinds[digest]
+            label = ", ".join(sorted(uris))
+            result = contract.append(
+                {
+                    "type": "artifact-arrived",
+                    "payload": {"sha256": digest, "kind": args.kind_all},
+                },
+                author,
+            )
+            if isinstance(result, Reject):
+                print(
+                    f"rejected: {result.reason} ({result.detail}) for {label}",
+                    file=sys.stderr,
+                )
+                return EXIT_REFUSED
+            seqs.append(result.event.seq)
+
+    new_count = sum(1 for status, *_ in arrivals if status == "new")
+    changed_count = len(arrivals) - new_count
+    unchanged = len(files) - len(arrivals)
+    summary = (
+        f"{unchanged} unchanged, {new_count} new, {changed_count} changed, "
+        f"{len(rekinds)} kind-only"
+    )
     if args.dry_run:
         print(f"{summary}; dry run, nothing committed")
     elif seqs:

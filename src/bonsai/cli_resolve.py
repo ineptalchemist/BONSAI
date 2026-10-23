@@ -7,6 +7,8 @@ ambiguity rather than guessing; the rules are shared so every command agrees.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from .cli_common import CliError, _blob_size, _short
 from .contract import Contract
 from .events import EventType, FactKind
@@ -81,29 +83,146 @@ def _resolve_topic(folded: Fold, ref: str) -> str:
     return matches[0]
 
 
+def _uri_key(
+    candidates: Iterable[str], ref: str, *, missing_ok: bool = False
+) -> str | None:
+    """The recorded source URI for a reference: exact, else a unique suffix.
+
+    A bare filename resolves when it is a unique ``/``-boundary suffix,
+    mirroring ``history``. Ambiguity is refused with the candidate list; a
+    missing URI returns ``None`` only when the caller asks for it.
+    """
+    uris = list(candidates)
+    if ref in uris:
+        return ref
+    suffix = sorted(uri for uri in uris if uri.endswith("/" + ref))
+    if len(suffix) > 1:
+        lines = [f"{len(suffix)} source uris match {ref!r}:"]
+        lines.extend(f"  {uri}" for uri in suffix)
+        lines.append("pass the full uri")
+        raise CliError("\n".join(lines))
+    if not suffix:
+        if missing_ok:
+            return None
+        raise CliError(f"no live artifact source matches {ref!r}")
+    return suffix[0]
+
+
 def _artifact_by_uri(folded: Fold, ref: str):
     """The latest live artifact for a source URI: exact, else a unique suffix.
 
     Several live arrivals can share one URI (a changed file's versions); the
-    latest is the current one. A bare filename resolves when it is a unique
-    ``/``-boundary suffix, mirroring ``history``.
+    latest is the current one. This is the read-side rule (``show --uri``); a
+    write resolves the *document head* separately (``_head_digest``).
     """
     by_uri: dict[str, list] = {}
     for artifact in folded.artifacts.values():
         if artifact.source_uri:
             by_uri.setdefault(artifact.source_uri, []).append(artifact)
-    uri = ref
-    if uri not in by_uri:
-        suffix = sorted(candidate for candidate in by_uri if candidate.endswith("/" + ref))
-        if len(suffix) > 1:
-            lines = [f"{len(suffix)} source uris match {ref!r}:"]
-            lines.extend(f"  {candidate}" for candidate in suffix)
-            lines.append("pass the full uri")
-            raise CliError("\n".join(lines))
-        if not suffix:
-            return None
-        uri = suffix[0]
+    uri = _uri_key(by_uri, ref, missing_ok=True)
+    if uri is None:
+        return None
     return max(by_uri[uri], key=lambda artifact: artifact.seq)
+
+
+def _live_item_ids(folded: Fold, *, artifacts_only: bool) -> set[str]:
+    """The content ids a membership item or artifact ref may name.
+
+    ``link`` accepts artifacts, beliefs, and content facts (value/decision);
+    ``rekind`` accepts artifacts only. Membership and name claim ids are
+    organizational records, never items.
+    """
+    ids = set(folded.artifacts)
+    if not artifacts_only:
+        ids.update(folded.beliefs)
+        ids.update(
+            claim
+            for kind, claim in folded.facts
+            if kind in (FactKind.VALUE, FactKind.DECISION)
+        )
+    return ids
+
+
+def _match_digest_prefix(candidates: Iterable[str], ref: str, noun: str) -> str:
+    """A unique hex prefix of a live id, or a refusal listing the matches."""
+    matches = sorted(
+        digest for digest in candidates if digest.startswith(ref.lower())
+    )
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        raise CliError(f"no live {noun} digest matches {ref!r}")
+    lines = [
+        f"{len(matches)} live {noun} digests match {ref!r}; pass more characters:"
+    ]
+    lines.extend(f"  {digest}" for digest in matches)
+    raise CliError("\n".join(lines))
+
+
+def _head_digest(
+    folded: Fold, live: dict[str, list[tuple[int, str]]], uri: str
+) -> str:
+    """The document head for a source URI.
+
+    One current artifact wins. Zero current heads means a closed lineage cycle
+    (``sync`` can declare A→B and B→A after a revert); the latest live arrival
+    is the version the next sync would supersede, so it is the deterministic
+    fallback. Multiple current heads are a fork (or undeclared
+    ``--no-supersede`` lineage): refuse rather than guess.
+    """
+    arrivals = live.get(uri)
+    if not arrivals:
+        raise CliError(f"no live artifact for source uri {uri!r}")
+    digests = list(dict.fromkeys(digest for _seq, digest in arrivals))
+    current = [
+        digest
+        for digest in digests
+        if digest in folded.artifacts and folded.artifacts[digest].current
+    ]
+    if len(current) == 1:
+        return current[0]
+    if len(current) > 1:
+        lines = [f"{len(current)} current heads for {uri!r}; pass a digest:"]
+        lines.extend(f"  {digest}" for digest in current)
+        lines.append("view/history show the versions")
+        raise CliError("\n".join(lines))
+    latest = arrivals[-1][1]
+    if latest not in folded.artifacts:
+        raise CliError(f"no live artifact for source uri {uri!r}")
+    return latest
+
+
+def _resolve_item(
+    folded: Fold,
+    ref: str,
+    *,
+    artifacts_only: bool = False,
+    live_by_uri: dict[str, list[tuple[int, str]]] | None = None,
+) -> str:
+    """Resolve a membership item or artifact ref to a live content id.
+
+    Order: an exact live id, a unique hex prefix, then a source URI. Identity
+    wins over a path label. A full digest is validated for liveness; it is
+    never prefix-guessed. Facts are content facts only (value/decision).
+    ``live_by_uri`` is the live-arrival map (``_live_arrivals_by_uri``); it is
+    the only URI index that sees a second URI carrying an existing digest.
+    """
+    ids = _live_item_ids(folded, artifacts_only=artifacts_only)
+    hex_ref = _is_hex_prefix(ref)
+    lowered = ref.lower() if hex_ref else ref
+
+    if len(ref) == 64 and hex_ref and lowered in ids:
+        return lowered
+    if hex_ref and len(ref) < 64:
+        return _match_digest_prefix(ids, ref, "item")
+
+    if live_by_uri is not None:
+        uri = _uri_key(live_by_uri, ref, missing_ok=True)
+        if uri is not None:
+            return _head_digest(folded, live_by_uri, uri)
+
+    kinds = "artifact" if artifacts_only else "artifact, belief, or fact"
+    raise CliError(f"unresolved item: no live {kinds} matches {ref!r}")
 
 
 def _match_label(kind: str, obj) -> str:
