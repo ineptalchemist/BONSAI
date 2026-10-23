@@ -292,10 +292,14 @@ artifacts (dotfiles skipped; default glob `*.md`; dedupe comes from the log, so
 unchanged bytes record nothing — unless the last arrival was withdrawn, in
 which case the bytes are re-arrived, a fresh add that leaves the withdraw and
 its scar in the log). It is manual by design — run it at
-checkpoints; the same command on a timer would make it automatic. Tag arrivals
-with `--kind`: `source` for primary material, `note` for your own commentary,
-`decision` for authored acts, `schema` for agent-authored guidance (`arrive`
-takes the same flag per file).
+checkpoints; the same command on a timer would make it automatic. `--kind`
+classifies new or unclassified documents: `source` for primary material,
+`note` for your own commentary, `decision` for authored acts, `schema` for
+agent-authored guidance. A changed version inherits its document's kind, so
+`--kind` no longer re-stamps an already-classified document; `--kind-all`
+forces a kind across every document in the tree, including a kind-only arrival
+for an unchanged file. `arrive` takes `--kind` per file, where it is explicit
+intent and wins over inheritance; `rekind` remains the per-document verb.
 
 `withdraw` revokes an earlier event: pass a live artifact or belief digest (it
 resolves to that content's live event) or a raw event hash — `log --full` shows

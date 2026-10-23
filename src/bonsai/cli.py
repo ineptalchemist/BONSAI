@@ -154,7 +154,10 @@ def _parser() -> argparse.ArgumentParser:
         "--kind",
         choices=[member.value for member in ArtifactKind],
         default=None,
-        help="provenance kind to record: source, note, decision, or schema",
+        help=(
+            "provenance kind for this arrival; overrides the document's "
+            "inherited kind"
+        ),
     )
     arrive_parser.add_argument(
         "--supersedes",
@@ -326,7 +329,19 @@ def _parser() -> argparse.ArgumentParser:
         "--kind",
         choices=[member.value for member in ArtifactKind],
         default=None,
-        help="provenance kind to record on every arrival: source, note, decision, or schema",
+        help=(
+            "kind for new or unclassified arrivals; an existing document "
+            "keeps its kind"
+        ),
+    )
+    sync_parser.add_argument(
+        "--kind-all",
+        choices=[member.value for member in ArtifactKind],
+        default=None,
+        help=(
+            "record this kind on every document in the tree "
+            "(kind-only arrivals for unchanged files)"
+        ),
     )
     sync_parser.add_argument(
         "--dry-run", action="store_true", help="show what would be committed"

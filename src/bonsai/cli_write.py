@@ -225,23 +225,35 @@ def _auto_supersedes(folded, uri: str | None, digest: str) -> str | None:
 
 def _cmd_arrive(args) -> int:
     author = _author(args)
-    contract, _ = _open(_store_root(args))
+    contract, log = _open(_store_root(args))
     data = _read_bytes(args.file)
     payload: dict = {"sha256": contract.put(data), "size": len(data)}
     mime = args.mime or mimetypes.guess_type(args.file)[0]
     if mime:
         payload["mime"] = mime
-    if args.kind:
-        payload["kind"] = args.kind
     uri = args.uri or args.file
     payload["source_uri"] = uri
     folded = contract.fold()
+
+    prior: str | None = None
     if args.supersedes is not None:
-        payload["supersedes"] = _resolve_artifact_ref(folded, args.supersedes)
+        target = _resolve_artifact_ref(folded, args.supersedes)
+        payload["supersedes"] = target
+        if target in folded.artifacts:
+            prior = target
     elif not args.no_supersede:
         previous = _auto_supersedes(folded, uri, payload["sha256"])
         if previous is not None:
             payload["supersedes"] = previous
+    if prior is None:
+        prior = _latest_arrivals(log).get(uri)
+
+    effective = args.kind
+    if effective is None and prior in folded.artifacts:
+        inherited = folded.artifacts[prior].kind
+        effective = inherited.value if inherited is not None else None
+    if effective is not None:
+        payload["kind"] = effective
     return _write(contract, {"type": "artifact-arrived", "payload": payload}, author)
 
 
@@ -510,6 +522,8 @@ def _latest_arrivals(log: Log) -> dict[str, str]:
 
 
 def _cmd_sync(args) -> int:
+    if args.kind is not None and args.kind_all is not None:
+        raise CliError("pass --kind or --kind-all, not both")
     contract, log = _open(_store_root(args))
     root = Path(args.directory).expanduser().resolve()
     if not root.is_dir():
@@ -518,9 +532,13 @@ def _cmd_sync(args) -> int:
     include = args.include or ["*.md"]
     exclude = args.exclude or []
     latest = _latest_arrivals(log)
+    folded = contract.fold()
     files = _scan(root, include, exclude)
 
-    entries: list[tuple[str, str, str, int, str | None, str | None]] = []
+    arrivals: list[
+        tuple[str, str, str, int, str | None, str | None, str | None]
+    ] = []
+    rekinds: dict[str, tuple[str | None, list[str]]] = {}
     for path in files:
         try:
             data = path.read_bytes()
@@ -530,29 +548,75 @@ def _cmd_sync(args) -> int:
         uri = f"{prefix}/{rel}" if prefix else rel
         digest = sha256_hex(data) if args.dry_run else contract.put(data)
         previous = latest.get(uri)
+        prior_kind = (
+            folded.artifacts[previous].kind
+            if previous in folded.artifacts
+            else None
+        )
+        prior = prior_kind.value if prior_kind is not None else None
+
         if previous == digest:
+            if args.kind_all is not None and prior != args.kind_all:
+                if digest not in rekinds:
+                    rekinds[digest] = (prior, [])
+                rekinds[digest][1].append(uri)
             continue
+
         mime = mimetypes.guess_type(path.name)[0]
         supersedes = previous if previous and not args.no_supersede else None
-        entries.append(
-            ("changed" if previous else "new", uri, digest, len(data), mime, supersedes)
+        if args.kind_all is not None:
+            effective = args.kind_all
+        elif prior is not None:
+            effective = prior
+        else:
+            effective = args.kind
+        arrivals.append(
+            (
+                "changed" if previous else "new",
+                uri,
+                digest,
+                len(data),
+                mime,
+                supersedes,
+                effective,
+            )
         )
 
+    if args.kind_all is not None:
+        # A changed or new arrival for the same bytes already carries the
+        # forced kind; the kind-only event would be redundant.
+        covered = {arrival[2] for arrival in arrivals}
+        rekinds = {
+            digest: record
+            for digest, record in rekinds.items()
+            if digest not in covered
+        }
+
     print(f"scanning {root}  ({len(files)} files match)")
-    for status, uri, *_ in entries[:40]:
-        print(f"  {status:<8} {uri}")
-    if len(entries) > 40:
-        print(f"  ... (+{len(entries) - 40} more)")
+    lines = [
+        f"  {status:<8} {uri}  [{kind or '-'}]"
+        for status, uri, _digest, _size, _mime, _supersedes, kind in arrivals
+    ]
+    for digest in sorted(rekinds):
+        prior, uris = rekinds[digest]
+        lines.append(
+            f"  rekind   {digest[:12]}  [{prior or '-'} -> {args.kind_all}]  "
+            + ", ".join(sorted(uris))
+        )
+    for line in lines[:40]:
+        print(line)
+    if len(lines) > 40:
+        print(f"  ... (+{len(lines) - 40} more)")
 
     seqs: list[int] = []
     if not args.dry_run:
         author = _author(args)
-        for _status, uri, digest, size, mime, supersedes in entries:
+        for _status, uri, digest, size, mime, supersedes, kind in arrivals:
             payload: dict = {"sha256": digest, "size": size}
             if mime:
                 payload["mime"] = mime
-            if args.kind:
-                payload["kind"] = args.kind
+            if kind is not None:
+                payload["kind"] = kind
             if supersedes is not None:
                 payload["supersedes"] = supersedes
             payload["source_uri"] = uri
@@ -560,14 +624,38 @@ def _cmd_sync(args) -> int:
                 {"type": "artifact-arrived", "payload": payload}, author
             )
             if isinstance(result, Reject):
-                print(f"rejected: {result.reason} ({result.detail}) for {uri}", file=sys.stderr)
+                print(
+                    f"rejected: {result.reason} ({result.detail}) for {uri}",
+                    file=sys.stderr,
+                )
                 return EXIT_REFUSED
             seqs.append(result.event.seq)
 
-    new_count = sum(1 for status, *_ in entries if status == "new")
-    changed_count = len(entries) - new_count
-    unchanged = len(files) - len(entries)
-    summary = f"{unchanged} unchanged, {new_count} new, {changed_count} changed"
+        for digest in sorted(rekinds):
+            _prior, uris = rekinds[digest]
+            label = ", ".join(sorted(uris))
+            result = contract.append(
+                {
+                    "type": "artifact-arrived",
+                    "payload": {"sha256": digest, "kind": args.kind_all},
+                },
+                author,
+            )
+            if isinstance(result, Reject):
+                print(
+                    f"rejected: {result.reason} ({result.detail}) for {label}",
+                    file=sys.stderr,
+                )
+                return EXIT_REFUSED
+            seqs.append(result.event.seq)
+
+    new_count = sum(1 for status, *_ in arrivals if status == "new")
+    changed_count = len(arrivals) - new_count
+    unchanged = len(files) - len(arrivals)
+    summary = (
+        f"{unchanged} unchanged, {new_count} new, {changed_count} changed, "
+        f"{len(rekinds)} kind-only"
+    )
     if args.dry_run:
         print(f"{summary}; dry run, nothing committed")
     elif seqs:
