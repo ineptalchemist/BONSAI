@@ -237,9 +237,9 @@ is invisible, and a re-run is a no-op. `--under` matches by path component
 (`taproot` does not match `taproot_business`), `--except` carves out a subtree,
 and `--dry-run` shows the would-link set. One membership is written per
 document at its current head; duplicate URIs carrying the same bytes share one.
-A run whose every selector matches nothing exits 2; a mixed run warns and files
-the rest. `--author agent` is refused for the bulk form, because one command
-would queue N proposals.
+A run whose every selector matches nothing after `--except` exits 2; a mixed
+run warns and files the rest. `--author agent` is refused for the bulk form,
+because one command would queue N proposals.
 
 The evidence relation is the separate `cite` verb: `cite <claim> <artifact>
 --offset N --length M [--relation supports|contradicts]` appends a `link` event
