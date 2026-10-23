@@ -64,7 +64,7 @@ from .cli_write import (
     _cmd_unlink,
     _cmd_withdraw,
 )
-from .events import ArtifactKind
+from .events import ArtifactKind, EventType
 from .trunk import TrunkError
 
 
@@ -406,6 +406,30 @@ def _parser() -> argparse.ArgumentParser:
         dest="show_all",
         help="include proposals that were already approved",
     )
+    queue_parser.add_argument(
+        "--type",
+        dest="proposal_type",
+        choices=[event_type.value for event_type in EventType],
+        help="only proposals carrying this event type",
+    )
+    queue_parser.add_argument(
+        "--uri",
+        default=None,
+        metavar="PREFIX",
+        help="only proposals whose artifact source URI starts with PREFIX",
+    )
+    queue_parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        metavar="N",
+        help="show at most N proposals",
+    )
+    queue_parser.add_argument(
+        "--ids",
+        action="store_true",
+        help="print bare proposal hashes, one per line (for scripts)",
+    )
     queue_parser.add_argument("--json", action="store_true", dest="as_json")
     queue_parser.add_argument(
         "--full", action="store_true", help="show full ids, not truncated ones"
@@ -416,7 +440,27 @@ def _parser() -> argparse.ArgumentParser:
         "approve", help="approve a recorded agent proposal (human or root)"
     )
     approve_parser.add_argument(
-        "proposal", help="the rejected-claim event hash (a unique prefix works)"
+        "proposal",
+        nargs="?",
+        default=None,
+        help="the rejected-claim event hash (a unique prefix works)",
+    )
+    approve_parser.add_argument(
+        "--uri",
+        default=None,
+        metavar="URI",
+        help="approve the pending proposal for this source URI (exact, or a unique suffix)",
+    )
+    approve_parser.add_argument(
+        "--digest",
+        default=None,
+        metavar="HEX",
+        help="approve the pending proposal for this artifact/belief digest (a unique prefix works)",
+    )
+    approve_parser.add_argument(
+        "--last",
+        action="store_true",
+        help="approve the newest pending proposal (prints which one)",
     )
     approve_parser.set_defaults(handler=_cmd_approve)
 

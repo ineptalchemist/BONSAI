@@ -76,6 +76,11 @@ class Accept:
 class Reject:
     reason: RejectReason
     detail: str | None = None
+    # The hash of the ``rejected-claim`` this refusal recorded, when one was
+    # recorded. A ``require-approval`` refusal's proposal is the thing the human
+    # has to resolve, so the CLI can print the next step instead of making the
+    # caller run ``queue`` to find it.
+    proposal: str | None = None
 
 
 def _chaining_bytes(
@@ -393,12 +398,12 @@ class Log:
         self, event: object, author: object, reason: RejectReason, detail: str | None = None
     ) -> Reject:
         """Record the refusal as a rejected-claim event (authored by the gate)."""
-        self._chain(
+        recorded = self._chain(
             EventType.REJECTED_CLAIM,
             {"event": _jsonable(event), "author": _jsonable(author), "reason": reason.value},
             Actor.ROOT.value,
         )
-        return Reject(reason, detail)
+        return Reject(reason, detail, recorded.hash)
 
     def _chain(self, event_type: EventType, payload: dict, author: str) -> Event:
         head = self.head()

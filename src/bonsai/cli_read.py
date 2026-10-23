@@ -45,7 +45,10 @@ from .cli_format import (
 from .cli_resolve import (
     _approved_proposals,
     _artifact_by_uri,
+    _embedded_event,
+    _embedded_payload,
     _is_hex_prefix,
+    _proposals,
     _resolve_blob_digest,
     _resolve_ref,
     _resolve_span,
@@ -54,7 +57,7 @@ from .cli_resolve import (
     _topic_matches,
 )
 from .conventions import check, check_topic
-from .events import EventType, RejectReason
+from .events import EventType
 from .fold import resolved_items
 from .graph import to_dot, to_mermaid, to_tree, topic_graph
 from .log import Event
@@ -168,14 +171,28 @@ def _cmd_queue(args) -> int:
     contract, log = _open(_store_root(args))
     folded = contract.fold()
     approved = _approved_proposals(log)
-    proposals = [
-        event
-        for event in log.events()
-        if event.type == EventType.REJECTED_CLAIM
-        and event.payload.get("reason") == RejectReason.APPROVAL_REQUIRED.value
-    ]
-    if not args.show_all:
-        proposals = [event for event in proposals if event.hash not in approved]
+    proposals = _proposals(log, include_approved=args.show_all)
+    if args.proposal_type is not None:
+        proposals = [
+            event
+            for event in proposals
+            if _embedded_event(event).get("type") == args.proposal_type
+        ]
+    if args.uri is not None:
+        proposals = [
+            event
+            for event in proposals
+            if str(_embedded_payload(event).get("source_uri") or "").startswith(args.uri)
+        ]
+    if args.limit is not None:
+        if args.limit < 0:
+            raise CliError("--limit must not be negative")
+        proposals = proposals[: args.limit]
+
+    if args.ids:
+        for event in proposals:
+            print(event.hash)
+        return EXIT_OK
 
     if args.as_json:
         rows = [
@@ -205,7 +222,7 @@ def _cmd_queue(args) -> int:
         summary = _summarize_event(proposed, embedded.get("payload", {}), args.full)
         print(
             f"  seq {event.seq:<5} {_short(event.hash, args.full):<12} {status:<8} "
-            f"{submitter:<6} {summary}"
+            f"{submitter:<6} {proposed:<16} {summary}"
         )
     return EXIT_OK
 

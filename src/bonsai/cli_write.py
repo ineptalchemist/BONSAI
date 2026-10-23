@@ -26,6 +26,7 @@ from .cli_common import (
     _author,
     _blob_size,
     _open,
+    _print_reject,
     _read_bytes,
     _registry,
     _reject_trunk_flag,
@@ -35,8 +36,9 @@ from .cli_common import (
 from .cli_resolve import (
     _approved_proposals,
     _match_digest_prefix,
-    _resolve_event_hash,
+    _proposal_label,
     _resolve_item,
+    _resolve_proposal,
     _resolve_topic,
     _resolve_withdraw_target,
     _uri_key,
@@ -254,7 +256,7 @@ def _cmd_arrive(args) -> int:
         effective = inherited.value if inherited is not None else None
     if effective is not None:
         payload["kind"] = effective
-    return _write(contract, {"type": "artifact-arrived", "payload": payload}, author)
+    return _write(contract, {"type": "artifact-arrived", "payload": payload}, author, log=log)
 
 
 def _cmd_rekind(args) -> int:
@@ -277,7 +279,7 @@ def _cmd_rekind(args) -> int:
     if digest not in folded.artifacts:
         raise CliError(f"{args.ref!r} is not a live artifact")
     payload = {"sha256": digest, "kind": args.kind}
-    code = _write(contract, {"type": "artifact-arrived", "payload": payload}, author)
+    code = _write(contract, {"type": "artifact-arrived", "payload": payload}, author, log=log)
     if code == EXIT_OK:
         print(f"re-kinded {digest[:12]} -> {args.kind}")
     return code
@@ -285,17 +287,17 @@ def _cmd_rekind(args) -> int:
 
 def _cmd_believe(args) -> int:
     author = _author(args)
-    contract, _ = _open(_store_root(args))
+    contract, log = _open(_store_root(args))
     digest = contract.put(args.text.encode("utf-8"))
     payload: dict = {"sha256": digest}
     if args.supersedes is not None:
         payload["supersedes"] = args.supersedes
-    return _write(contract, {"type": "belief-added", "payload": payload}, author)
+    return _write(contract, {"type": "belief-added", "payload": payload}, author, log=log)
 
 
 def _cmd_cite(args) -> int:
     author = _author(args)
-    contract, _ = _open(_store_root(args))
+    contract, log = _open(_store_root(args))
     length = args.length
     if length is None:
         length = _blob_size(contract, args.target) - args.offset
@@ -304,21 +306,21 @@ def _cmd_cite(args) -> int:
         "target": {"hash": args.target, "offset": args.offset, "length": length},
         "relation": args.relation,
     }
-    return _write(contract, {"type": "link", "payload": payload}, author)
+    return _write(contract, {"type": "link", "payload": payload}, author, log=log)
 
 
 def _cmd_topic(args) -> int:
     author = _author(args)
-    contract, _ = _open(_store_root(args))
+    contract, log = _open(_store_root(args))
     payload: dict = {"id": args.id}
     if args.name is not None:
         payload["name"] = args.name
-    return _write(contract, {"type": "topic-create", "payload": payload}, author)
+    return _write(contract, {"type": "topic-create", "payload": payload}, author, log=log)
 
 
 def _cmd_fact(args) -> int:
     author = _author(args)
-    contract, _ = _open(_store_root(args))
+    contract, log = _open(_store_root(args))
     payload: dict = {
         "claim": args.claim,
         "kind": args.kind,
@@ -327,7 +329,7 @@ def _cmd_fact(args) -> int:
     cites = [_parse_cite(contract, spec) for spec in args.cite or []]
     if cites:
         payload["cites"] = cites
-    return _write(contract, {"type": "fact-added", "payload": payload}, author)
+    return _write(contract, {"type": "fact-added", "payload": payload}, author, log=log)
 
 
 def _cmd_link(args) -> int:
@@ -355,7 +357,7 @@ def _cmd_link(args) -> int:
         "kind": "membership",
         "value": item,
     }
-    return _write(contract, {"type": "fact-added", "payload": payload}, author)
+    return _write(contract, {"type": "fact-added", "payload": payload}, author, log=log)
 
 
 def _under(uri: str, selector: str) -> bool:
@@ -505,11 +507,7 @@ def _link_many(args, author: str) -> int:
             {"type": "fact-added", "payload": payload}, author
         )
         if isinstance(result, Reject):
-            detail = f" ({result.detail})" if result.detail else ""
-            print(
-                f"rejected: {result.reason}{detail} for {uris[0]}",
-                file=sys.stderr,
-            )
+            _print_reject(result, log=log, context=f" for {uris[0]}")
             return EXIT_REFUSED
     print(summary)
     return EXIT_OK
@@ -576,7 +574,7 @@ def _cmd_unlink(args) -> int:
         payload = {"target": event.hash, "reason": args.reason}
         if args.text is not None:
             payload["reasonText"] = args.text
-        code = _write(contract, {"type": "withdraw", "payload": payload}, author)
+        code = _write(contract, {"type": "withdraw", "payload": payload}, author, log=log)
         if code != EXIT_OK:
             return code
     print(
@@ -589,12 +587,12 @@ def _cmd_unlink(args) -> int:
 def _append_edge(args, first: str, second: str, relation: str) -> int:
     """Resolve two topic references, then append the edge the gate validates."""
     author = _author(args)
-    contract, _ = _open(_store_root(args))
+    contract, log = _open(_store_root(args))
     folded = contract.fold()
     source = _resolve_topic(folded, first)
     target = _resolve_topic(folded, second)
     payload = {"from": source, "to": target, "relation": relation}
-    return _write(contract, {"type": "edge", "payload": payload}, author)
+    return _write(contract, {"type": "edge", "payload": payload}, author, log=log)
 
 
 def _cmd_subtopic(args) -> int:
@@ -612,16 +610,16 @@ def _cmd_withdraw(args) -> int:
     payload: dict = {"target": target, "reason": args.reason}
     if args.text is not None:
         payload["reasonText"] = args.text
-    return _write(contract, {"type": "withdraw", "payload": payload}, author)
+    return _write(contract, {"type": "withdraw", "payload": payload}, author, log=log)
 
 
 def _cmd_mark(args) -> int:
     author = _author(args)
-    contract, _ = _open(_store_root(args))
+    contract, log = _open(_store_root(args))
     payload: dict = {"target": args.target}
     if args.level is not None:
         payload["level"] = args.level
-    return _write(contract, {"type": "sensitivity-mark", "payload": payload}, author)
+    return _write(contract, {"type": "sensitivity-mark", "payload": payload}, author, log=log)
 
 
 # --- a directory as artifacts -------------------------------------------------
@@ -793,10 +791,7 @@ def _cmd_sync(args) -> int:
                 {"type": "artifact-arrived", "payload": payload}, author
             )
             if isinstance(result, Reject):
-                print(
-                    f"rejected: {result.reason} ({result.detail}) for {uri}",
-                    file=sys.stderr,
-                )
+                _print_reject(result, log=log, context=f" for {uri}")
                 return EXIT_REFUSED
             seqs.append(result.event.seq)
 
@@ -811,10 +806,7 @@ def _cmd_sync(args) -> int:
                 author,
             )
             if isinstance(result, Reject):
-                print(
-                    f"rejected: {result.reason} ({result.detail}) for {label}",
-                    file=sys.stderr,
-                )
+                _print_reject(result, log=log, context=f" for {label}")
                 return EXIT_REFUSED
             seqs.append(result.event.seq)
 
@@ -874,11 +866,27 @@ def _cmd_approve(args) -> int:
     author = _author(args)
     if author == Actor.AGENT.value:
         raise CliError("approve requires --author human or root")
+    selectors = sum(
+        (
+            args.proposal is not None,
+            args.uri is not None,
+            args.digest is not None,
+            bool(args.last),
+        )
+    )
+    if selectors != 1:
+        raise CliError("name the proposal once: a hash, --uri, --digest, or --last")
     contract, log = _open(_store_root(args))
-    proposal_hash = _resolve_event_hash(log, args.proposal)
+    proposal_hash = _resolve_proposal(
+        log,
+        proposal=args.proposal,
+        uri=args.uri,
+        digest=args.digest,
+        last=args.last,
+    )
     proposal = log.get_by_hash(proposal_hash)
     if proposal is None:
-        raise CliError(f"no event matches {args.proposal!r}")
+        raise CliError(f"no event matches {proposal_hash[:12]}")
     if (
         proposal.type != EventType.REJECTED_CLAIM
         or proposal.payload.get("reason") != RejectReason.APPROVAL_REQUIRED.value
@@ -892,8 +900,7 @@ def _cmd_approve(args) -> int:
 
     result = contract.append(embedded, author)
     if isinstance(result, Reject):
-        detail = f" ({result.detail})" if result.detail else ""
-        print(f"rejected: {result.reason}{detail}", file=sys.stderr)
+        _print_reject(result)
         return EXIT_REFUSED
     accepted = result.event
     link = contract.append(
@@ -904,11 +911,10 @@ def _cmd_approve(args) -> int:
         author,
     )
     if isinstance(link, Reject):
-        detail = f" ({link.detail})" if link.detail else ""
-        print(f"rejected: {link.reason}{detail}", file=sys.stderr)
+        _print_reject(link)
         return EXIT_REFUSED
     print(
-        f"approved: seq {accepted.seq}  {accepted.hash[:12]}  "
-        f"(approval seq {link.event.seq})"
+        f"approved: seq {accepted.seq}  {accepted.hash[:12]}  — "
+        f"{_proposal_label(proposal)}  (approval seq {link.event.seq})"
     )
     return EXIT_OK
