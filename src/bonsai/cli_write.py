@@ -43,7 +43,7 @@ from .cli_resolve import (
 )
 from .contract import Contract
 from .events import EventType, FactKind, RejectReason
-from .fold import lineage_component, membership_key
+from .fold import lineage_component, membership_key, resolved_items
 from .identity import claim_id, sha256_hex
 from .log import Log, Reject
 from .trunk import default_store_path, valid_name
@@ -331,7 +331,19 @@ def _cmd_fact(args) -> int:
 
 
 def _cmd_link(args) -> int:
+    if args.item is None and not args.under:
+        raise CliError("link needs an item or --under")
+    if args.item is not None and args.under:
+        raise CliError("pass an item or --under, not both")
+    if args.except_prefixes and not args.under:
+        raise CliError("--except requires --under")
+    if args.dry_run and not args.under:
+        raise CliError("--dry-run is only valid with --under")
+
     author = _author(args)
+    if args.under:
+        return _link_many(args, author)
+
     contract, log = _open(_store_root(args))
     folded = contract.fold()
     topic_id = _resolve_topic(folded, args.topic)
@@ -344,6 +356,163 @@ def _cmd_link(args) -> int:
         "value": item,
     }
     return _write(contract, {"type": "fact-added", "payload": payload}, author)
+
+
+def _under(uri: str, selector: str) -> bool:
+    """Whether a source URI is the selector itself or inside its subtree."""
+    return uri == selector or uri.startswith(selector + "/")
+
+
+def _selectors(values: list[str] | None, flag: str) -> list[str]:
+    selectors: list[str] = []
+    for value in values or []:
+        selector = value.rstrip("/")
+        if not selector:
+            raise CliError(f"{flag} needs a non-empty URI")
+        selectors.append(selector)
+    return selectors
+
+
+def _link_many(args, author: str) -> int:
+    """File every live document under one or more URI subtrees (D73).
+
+    Candidates come from the live arrival map, not the fold's ``source_uri``:
+    the fold keeps one Artifact per digest and only the first URI. The fold
+    supplies currency and kind. A URI resolves by the D71 head rule (unique
+    current, latest on a closed cycle, refusal on multiple heads). Nothing is
+    arrived; only membership facts are appended, one per document.
+    """
+    if author == Actor.AGENT.value:
+        raise CliError(
+            "bulk link is human/root only: one command would queue N agent "
+            "proposals; link items individually or have a human run it"
+        )
+
+    contract, log = _open(_store_root(args))
+    folded = contract.fold()
+    topic_id = _resolve_topic(folded, args.topic)
+    include = _selectors(args.under, "--under")
+    exclude = _selectors(args.except_prefixes, "--except")
+    if not include:
+        raise CliError("link --under needs at least one URI")
+    live = _live_arrivals_by_uri(log)
+
+    matched = dict.fromkeys(include, False)
+    selected: list[str] = []
+    excluded = 0
+    for uri in sorted(live):
+        hits = [selector for selector in include if _under(uri, selector)]
+        if not hits:
+            continue
+        for selector in hits:
+            matched[selector] = True
+        if any(_under(uri, selector) for selector in exclude):
+            excluded += 1
+            continue
+        selected.append(uri)
+
+    for selector in include:
+        if not matched[selector]:
+            print(
+                f"warning: no live artifacts under {selector}",
+                file=sys.stderr,
+            )
+    if not any(matched.values()):
+        raise CliError("no live artifacts under any --under selector")
+
+    heads: list[tuple[str, str]] = []
+    ambiguous = 0
+    cyclic = 0
+    for uri in selected:
+        arrivals = live[uri]
+        digests = list(dict.fromkeys(digest for _seq, digest in arrivals))
+        current = [
+            digest
+            for digest in digests
+            if digest in folded.artifacts and folded.artifacts[digest].current
+        ]
+        if len(current) == 1:
+            heads.append((uri, current[0]))
+            continue
+        if len(current) > 1:
+            ambiguous += 1
+            print(
+                f"warning: {uri!r} has {len(current)} current heads; "
+                "skipped (pass a digest or declare lineage)",
+                file=sys.stderr,
+            )
+            continue
+        latest = arrivals[-1][1]
+        if latest in folded.artifacts:
+            heads.append((uri, latest))
+            cyclic += 1
+        else:
+            print(
+                f"warning: no live artifact for {uri!r}; skipped",
+                file=sys.stderr,
+            )
+
+    resolved = set(resolved_items(folded, topic_id))
+    raw = folded.membership.get(topic_id, set())
+    candidates: list[tuple[str, str]] = []
+    already = 0
+    for uri, head in heads:
+        if uri in raw or resolved & lineage_component(head, folded.superseded_by):
+            already += 1
+            continue
+        candidates.append((uri, head))
+
+    candidates.sort()
+    by_digest: dict[str, list[str]] = {}
+    for uri, head in candidates:
+        by_digest.setdefault(head, []).append(uri)
+    primaries = sorted(by_digest.items(), key=lambda item: item[1][0])
+    duplicate = sum(len(uris) - 1 for _digest, uris in primaries)
+
+    summary = (
+        f"linked {len(primaries)}, already filed {already}, "
+        f"excluded {excluded}, ambiguous {ambiguous}, cyclic {cyclic}, "
+        f"duplicate digest {duplicate}"
+    )
+    if args.dry_run:
+        for digest, uris in primaries[:40]:
+            kind = folded.artifacts[digest].kind
+            label = kind.value if kind is not None else "-"
+            extra = f"  (+{len(uris) - 1} more)" if len(uris) > 1 else ""
+            print(
+                f"  would link  {uris[0]}  -> {digest[:12]}  [{label}]{extra}"
+            )
+        if len(primaries) > 40:
+            print(f"  ... (+{len(primaries) - 40} more)")
+        print(
+            f"would link {len(primaries)}, already filed {already}, "
+            f"excluded {excluded}, ambiguous {ambiguous}, cyclic {cyclic}, "
+            f"duplicate digest {duplicate}; dry run, nothing committed"
+        )
+        return EXIT_OK
+
+    if not primaries:
+        print(summary)
+        return EXIT_OK
+
+    for digest, uris in primaries:
+        payload = {
+            "claim": membership_key(topic_id, digest),
+            "kind": "membership",
+            "value": digest,
+        }
+        result = contract.append(
+            {"type": "fact-added", "payload": payload}, author
+        )
+        if isinstance(result, Reject):
+            detail = f" ({result.detail})" if result.detail else ""
+            print(
+                f"rejected: {result.reason}{detail} for {uris[0]}",
+                file=sys.stderr,
+            )
+            return EXIT_REFUSED
+    print(summary)
+    return EXIT_OK
 
 
 def _unlink_candidates(folded, log: Log, ref: str) -> set[str]:

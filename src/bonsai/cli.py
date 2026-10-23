@@ -242,14 +242,36 @@ def _parser() -> argparse.ArgumentParser:
     )
     fact_parser.set_defaults(handler=_cmd_fact)
 
-    link_parser = sub.add_parser("link", help="link an item into a topic (a membership fact)")
+    link_parser = sub.add_parser(
+        "link", help="link an item or a subtree into a topic (membership facts)"
+    )
     link_parser.add_argument("topic", help="the topic (an id, or a unique name)")
     link_parser.add_argument(
         "item",
+        nargs="?",
+        default=None,
         help=(
             "artifact/belief digest, unique prefix, source URI, or "
             "value/decision fact claim id"
         ),
+    )
+    link_parser.add_argument(
+        "--under",
+        action="append",
+        default=None,
+        metavar="URI",
+        help="link every live document under this source URI (repeatable)",
+    )
+    link_parser.add_argument(
+        "--except",
+        action="append",
+        default=None,
+        dest="except_prefixes",
+        metavar="URI",
+        help="skip this subtree when using --under (repeatable)",
+    )
+    link_parser.add_argument(
+        "--dry-run", action="store_true", help="show what --under would link"
     )
     link_parser.set_defaults(handler=_cmd_link)
 
