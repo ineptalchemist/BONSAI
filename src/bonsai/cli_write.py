@@ -404,17 +404,17 @@ def _link_many(args, author: str) -> int:
         hits = [selector for selector in include if _under(uri, selector)]
         if not hits:
             continue
-        for selector in hits:
-            matched[selector] = True
         if any(_under(uri, selector) for selector in exclude):
             excluded += 1
             continue
+        for selector in hits:
+            matched[selector] = True
         selected.append(uri)
 
     for selector in include:
         if not matched[selector]:
             print(
-                f"warning: no live artifacts under {selector}",
+                f"warning: no live artifacts under {selector} (after excludes)",
                 file=sys.stderr,
             )
     if not any(matched.values()):
