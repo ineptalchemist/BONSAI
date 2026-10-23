@@ -15,9 +15,12 @@ navigation layer and the `subtopic`/`see-also` verbs that author the topic DAG �
 browsing and shaping a store need no second reader or program. The agent-write
 gate now has its approval queue (`queue`/`approve`), basic deterministic search
 (`search`) makes the store usable on its own, and several independent stores —
-**Trunks** — can be named and switched (`plant`/`climb`/`chop`). Deferred
-deliberately: packing/compression, tenant namespacing, author attestation,
-reconcile, and the taproot integration.
+**Trunks** — can be named and switched (`plant`/`climb`/`chop`), each with a
+`check` audit of its schema conventions. Deferred deliberately:
+packing/compression, tenant namespacing, per-Trunk write policy (so an agent
+store still needs approval), author attestation, and the taproot integration.
+(`reconcile` is not deferred — it was retired with the 2026-10-05 content
+model; there is no slot layer to reconcile.)
 
 ## The model
 
@@ -106,6 +109,8 @@ reconcile, and the taproot integration.
 | `src/bonsai/fold.py` | the deterministic projection |
 | `src/bonsai/graph.py` | the topic DAG rendered as Mermaid or Graphviz DOT |
 | `src/bonsai/search.py` | deterministic, model-free text search over the fold |
+| `src/bonsai/schema.py` | derives a topic's schema document from its filings (lineage-head aware) |
+| `src/bonsai/conventions.py` | the read-only schema-convention and lineage audit behind `check` |
 | `src/bonsai/contract.py` | the read/write facade (a consumer's only import) |
 | `src/bonsai/checkpoint.py` | verifiable fold snapshots (a cache outside the log) |
 | `src/bonsai/trunk.py` | named, fully independent stores (the registry + switching) |
