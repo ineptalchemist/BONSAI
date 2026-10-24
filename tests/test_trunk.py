@@ -7,7 +7,14 @@ from pathlib import Path
 import pytest
 
 from bonsai.cli import main
-from bonsai.substrate.trunk import TrunkError, TrunkRegistry, valid_name
+from bonsai.substrate.trunk import (
+    TrunkError,
+    TrunkRegistry,
+    path_for_uri,
+    uri_for_path,
+    valid_name,
+    valid_root_label,
+)
 
 
 @pytest.fixture()
@@ -45,6 +52,118 @@ def test_registry_roundtrip(tmp_path):
     assert loaded.get("work") == Path("/tmp/work")
     assert loaded.remove("work") == Path("/tmp/work")
     assert loaded.current is None
+
+
+def test_valid_root_label():
+    assert valid_root_label("notes_directory")
+    assert valid_root_label("work.2")
+    assert not valid_root_label("")
+    assert not valid_root_label("a/b")
+    assert not valid_root_label("..")
+    assert not valid_root_label("has space")
+
+
+def test_registry_roots_roundtrip(tmp_path):
+    reg = TrunkRegistry(tmp_path / "trunks.json")
+    reg.add("work", Path("/tmp/work"))
+    reg.add_root("work", "notes", Path("/home/oca/notes"))
+    reg.save()
+
+    loaded = TrunkRegistry.load(tmp_path / "trunks.json")
+    assert loaded.roots_for("work") == {"notes": Path("/home/oca/notes")}
+    assert loaded.roots_for("personal") == {}
+    loaded.remove("work")
+    assert loaded.roots == {}
+
+
+def test_registry_rejects_malformed_roots(tmp_path):
+    path = tmp_path / "trunks.json"
+    path.write_text(json.dumps({"roots": {"work": "oops"}}), encoding="utf-8")
+    with pytest.raises(TrunkError):
+        TrunkRegistry.load(path)
+    path.write_text(json.dumps({"roots": {"work": {"x": 1}}}), encoding="utf-8")
+    with pytest.raises(TrunkError):
+        TrunkRegistry.load(path)
+
+
+def test_uri_for_path_resolves_the_longest_root(tmp_path):
+    notes = tmp_path / "notes"
+    sub = notes / "sub"
+    sub.mkdir(parents=True)
+    target = sub / "x.md"
+    target.write_text("x")
+    roots = {"notes": notes, "nested": sub}
+    assert uri_for_path(target, roots) == ("nested", "nested/x.md")
+    assert uri_for_path(notes / "y.md", {"notes": notes}) == ("notes", "notes/y.md")
+    assert uri_for_path(notes, {"notes": notes}) == ("notes", "notes")
+    assert uri_for_path(tmp_path / "elsewhere.md", {"notes": notes}) is None
+
+
+def test_path_for_uri_roundtrips_and_refuses_unregistered(tmp_path):
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    target = notes / "x.md"
+    target.write_text("x")
+    roots = {"notes": notes}
+    assert path_for_uri("notes/x.md", roots) == target.resolve()
+    assert path_for_uri("other/x.md", roots) is None
+    assert path_for_uri("notes", roots) is None
+    # a `..` escape is refused
+    assert path_for_uri("notes/../secret.md", roots) is None
+
+
+def test_roots_add_and_list(xdg, tmp_path, capsys):
+    assert main(["plant", "work"]) == 0
+    source = tmp_path / "vault"
+    source.mkdir()
+    capsys.readouterr()
+    assert main(["roots", "add", "vault", str(source)]) == 0
+    assert "root 'vault'" in capsys.readouterr().out
+    assert main(["roots", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"vault": str(source.resolve())}
+
+
+def test_roots_add_validation(xdg, tmp_path, capsys):
+    assert main(["plant", "work"]) == 0
+    assert main(["roots", "add", "a/b", str(tmp_path)]) == 2
+    assert main(["roots", "add", "vault", "relative"]) == 2
+    assert main(["roots", "add", "vault", str(tmp_path / "missing")]) == 2
+
+
+def test_roots_add_duplicate_label_refused(xdg, tmp_path, capsys):
+    assert main(["plant", "work"]) == 0
+    one = tmp_path / "one"
+    two = tmp_path / "two"
+    one.mkdir()
+    two.mkdir()
+    assert main(["roots", "add", "vault", str(one)]) == 0
+    assert main(["roots", "add", "vault", str(two)]) == 2
+    assert "already has root" in capsys.readouterr().err
+
+
+def test_roots_requires_a_trunk(xdg, capsys):
+    # no Trunk at all → usage error, not a silent ~/.bonsai fallback
+    assert main(["roots"]) == 2
+    assert "no current Trunk" in capsys.readouterr().err
+
+
+def test_roots_refuses_root_flag(xdg, tmp_path, capsys):
+    # roots are keyed by Trunk name; a bare --root store has no name to key by
+    assert main(["plant", "work"]) == 0
+    assert main(["--root", str(tmp_path / "store"), "roots"]) == 2
+    assert "per Trunk" in capsys.readouterr().err
+
+
+def test_roots_honours_bonsai_trunk(xdg, tmp_path, monkeypatch, capsys):
+    assert main(["plant", "work"]) == 0
+    assert main(["plant", "personal"]) == 0
+    source = tmp_path / "vault"
+    source.mkdir()
+    capsys.readouterr()
+    monkeypatch.setenv("BONSAI_TRUNK", "work")
+    assert main(["roots", "add", "vault", str(source)]) == 0
+    assert _registry().roots_for("work") == {"vault": source.resolve()}
+    assert _registry().roots_for("personal") == {}
 
 
 def test_plant_creates_and_climbs(xdg, capsys):

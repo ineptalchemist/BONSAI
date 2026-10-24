@@ -19,12 +19,23 @@ import sys
 from pathlib import Path
 
 from ..contract import Contract
-from ..projection.fold import lineage_component, membership_key, resolved_items
+from ..projection.fold import (
+    lineage_component,
+    membership_key,
+    resolved_items,
+    tracked_facts,
+)
 from ..substrate.authority import Actor
 from ..substrate.events import EventType, FactKind, RejectReason
 from ..substrate.identity import claim_id, sha256_hex
 from ..substrate.log import Log, Reject
-from ..substrate.trunk import default_store_path, valid_name
+from ..substrate.trunk import (
+    default_store_path,
+    path_for_uri,
+    uri_for_path,
+    valid_name,
+    valid_root_label,
+)
 from .common import (
     EXIT_OK,
     EXIT_REFUSED,
@@ -41,6 +52,8 @@ from .common import (
 )
 from .resolve import (
     _approved_proposals,
+    _latest_arrivals,
+    _live_arrivals_by_uri,
     _match_digest_prefix,
     _proposal_label,
     _resolve_item,
@@ -198,6 +211,304 @@ def _cmd_chop(args) -> int:
             print(f"now in {registry.current!r}")
         else:
             print("no Trunks left; bare commands now use the default store (~/.bonsai)")
+    return EXIT_OK
+
+
+def _cmd_roots(args) -> int:
+    """List a Trunk's source roots, or add one (``roots add <label> <path>``)."""
+    if args.root is not None:
+        raise CliError("roots are registered per Trunk; use --trunk, not --root")
+    registry = _registry()
+    trunk = args.trunk or os.environ.get("BONSAI_TRUNK") or registry.current
+    if trunk is None:
+        raise CliError("no current Trunk; climb into one or pass --trunk")
+    if registry.get(trunk) is None:
+        raise CliError(f"no Trunk named {trunk!r}; run `climb` to list them")
+
+    mapping = registry.roots_for(trunk)
+    if args.action is None:
+        if args.as_json:
+            print(
+                json.dumps(
+                    {label: str(path) for label, path in sorted(mapping.items())},
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+            return EXIT_OK
+        if not mapping:
+            print(
+                f"no roots registered for {trunk!r}; "
+                "add one: bonsai roots add <label> <path>"
+            )
+            return EXIT_OK
+        print(f"roots for {trunk!r} ({len(mapping)})")
+        for label, path in sorted(mapping.items()):
+            print(f"  {label:<20} {path}")
+        return EXIT_OK
+
+    if args.label is None or args.path is None:
+        raise CliError("`roots add` needs a label and an absolute path")
+    if not valid_root_label(args.label):
+        raise CliError(
+            f"invalid root label {args.label!r} "
+            "(one path component: letters, digits, '.', '_', '-')"
+        )
+    path = Path(args.path).expanduser()
+    if not path.is_absolute():
+        raise CliError(f"root path must be absolute: {args.path}")
+    if not path.is_dir():
+        raise CliError(f"root path is not a directory: {path}")
+    resolved = path.resolve()
+    if args.label in mapping and mapping[args.label].resolve() != resolved:
+        raise CliError(
+            f"Trunk {trunk!r} already has root {args.label!r} at "
+            f"{mapping[args.label]}; choose another label"
+        )
+    registry.add_root(trunk, args.label, resolved)
+    registry.save()
+    print(f"root {args.label!r} -> {resolved} ({trunk!r})")
+    return EXIT_OK
+
+
+# --- note tracking (D79–D83) --------------------------------------------------
+def _current_trunk(args, registry) -> str | None:
+    return args.trunk or os.environ.get("BONSAI_TRUNK") or registry.current
+
+
+def _track_target(args, contract, registry) -> tuple[str, Path | None]:
+    """Resolve ``track``'s argument to ``(source_uri, optional disk path)``."""
+    ref = args.ref
+    roots = registry.roots_for(_current_trunk(args, registry) or "")
+    candidate = Path(ref).expanduser()
+    if candidate.is_absolute() or candidate.exists():
+        match = uri_for_path(candidate, roots)
+        if match is None:
+            raise CliError(
+                f"{ref!r} is under no registered root; "
+                "run `roots add <label> <path>` first"
+            )
+        _label, uri = match
+        return uri, candidate.resolve()
+
+    live_uris = {
+        artifact.source_uri
+        for artifact in contract.fold().artifacts.values()
+        if artifact.source_uri
+    }
+    match = _uri_key(live_uris, ref, missing_ok=True)
+    if match is not None:
+        return match, path_for_uri(match, roots)
+    raise CliError(
+        f"{ref!r} is neither an existing path under a registered root "
+        "nor a recorded source URI"
+    )
+
+
+def _arrival_payload(
+    contract: Contract,
+    path: Path,
+    uri: str,
+    data: bytes,
+    *,
+    kind: str | None,
+    supersedes: str | None,
+) -> dict:
+    payload: dict = {
+        "sha256": contract.put(data),
+        "size": len(data),
+        "source_uri": uri,
+    }
+    mime = mimetypes.guess_type(path.name)[0]
+    if mime:
+        payload["mime"] = mime
+    if supersedes is not None:
+        payload["supersedes"] = supersedes
+    if kind is not None:
+        payload["kind"] = kind
+    return payload
+
+
+def _cmd_track(args) -> int:
+    """Mark a source as tracked, mirroring its current bytes when needed."""
+    author = _author(args)
+    contract, log = _open(_store_root(args))
+    registry = _registry()
+    uri, path = _track_target(args, contract, registry)
+
+    folded = contract.fold()
+    if uri in tracked_facts(folded):
+        print(f"already tracked: {uri}")
+        return EXIT_OK
+
+    head = _latest_arrivals(log).get(uri)
+    is_agent = author == Actor.AGENT.value
+    if is_agent and head is None:
+        raise CliError(
+            f"{uri!r} has no live arrival; an agent may only track an existing "
+            "document (a human must arrive the first version)"
+        )
+
+    arrived = False
+    if not is_agent:
+        data = None
+        if head is None:
+            if path is None or not path.is_file():
+                raise CliError(
+                    f"{uri!r} has no live arrival and no readable file; "
+                    "register a root or arrive the bytes first"
+                )
+            data = path.read_bytes()
+        elif path is not None and path.is_file():
+            candidate = path.read_bytes()
+            if sha256_hex(candidate) != head:
+                data = candidate
+        if data is not None:
+            kind = args.kind
+            if kind is None:
+                inherited = (
+                    folded.artifacts[head].kind
+                    if head is not None and head in folded.artifacts
+                    else None
+                )
+                kind = inherited.value if inherited is not None else "note"
+            payload = _arrival_payload(
+                contract,
+                path,
+                uri,
+                data,
+                kind=kind,
+                supersedes=head,
+            )
+            result = contract.append(
+                {"type": "artifact-arrived", "payload": payload}, author
+            )
+            if isinstance(result, Reject):
+                _print_reject(result, log=log)
+                return EXIT_REFUSED
+            arrived = True
+
+    result = contract.append(
+        {
+            "type": "fact-added",
+            "payload": {"claim": uri, "kind": FactKind.TRACK.value, "value": True},
+        },
+        author,
+    )
+    if isinstance(result, Reject):
+        _print_reject(result, log=log)
+        return EXIT_REFUSED
+    suffix = " (mirrored)" if arrived else ""
+    print(f"tracked: {uri}{suffix}")
+    return EXIT_OK
+
+
+def _cmd_untrack(args) -> int:
+    """Stop tracking a source. Its versions stay live and citable."""
+    author = _author(args)
+    contract, log = _open(_store_root(args))
+    tracked = tracked_facts(contract.fold())
+    match = _uri_key(tracked, args.uri, missing_ok=True)
+    if match is None:
+        raise CliError(f"not tracked: {args.uri!r}")
+
+    dead = log.withdrawn()
+    targets = [
+        event.hash
+        for event in log.events()
+        if event.type in (EventType.FACT_ADDED, EventType.FACT_REPLACED)
+        and event.payload.get("kind") == FactKind.TRACK
+        and event.payload.get("claim") == match
+        and event.hash not in dead
+    ]
+    if not targets:
+        raise CliError(f"not tracked: {match!r}")
+
+    for target in targets:
+        payload: dict = {"target": target, "reason": args.reason}
+        if args.text is not None:
+            payload["reasonText"] = args.text
+        result = contract.append({"type": "withdraw", "payload": payload}, author)
+        if isinstance(result, Reject):
+            _print_reject(result, log=log)
+            return EXIT_REFUSED
+    print(f"untracked: {match}")
+    return EXIT_OK
+
+
+def _cmd_refresh(args) -> int:
+    """Mirror changed tracked sources; nothing else is touched."""
+    author = _author(args)
+    contract, log = _open(_store_root(args))
+    registry = _registry()
+    roots = registry.roots_for(_current_trunk(args, registry) or "")
+    folded = contract.fold()
+    tracked = tracked_facts(folded)
+    latest = _latest_arrivals(log)
+
+    would: list[tuple[str, dict]] = []
+    current = 0
+    unrefreshable: list[tuple[str, str]] = []
+    for uri in sorted(tracked):
+        path = path_for_uri(uri, roots)
+        if path is None:
+            unrefreshable.append((uri, "unresolvable"))
+            continue
+        if not path.is_file():
+            unrefreshable.append((uri, "source-gone"))
+            continue
+        data = path.read_bytes()
+        digest = sha256_hex(data)
+        head = latest.get(uri)
+        if head == digest:
+            current += 1
+            continue
+        inherited = (
+            folded.artifacts[head].kind
+            if head is not None and head in folded.artifacts
+            else None
+        )
+        payload: dict = {
+            "sha256": contract.put(data) if not args.dry_run else digest,
+            "size": len(data),
+            "source_uri": uri,
+        }
+        mime = mimetypes.guess_type(path.name)[0]
+        if mime:
+            payload["mime"] = mime
+        if head is not None:
+            payload["supersedes"] = head
+        if inherited is not None:
+            payload["kind"] = inherited.value
+        would.append((uri, payload))
+
+    for uri, status in unrefreshable:
+        print(f"  {status:<12} {uri}")
+    for uri, _payload in would:
+        print(f"  {'behind':<12} {uri}")
+
+    if args.dry_run:
+        print(f"{len(would)} would refresh; dry run, nothing committed")
+        return EXIT_OK
+
+    for index, (uri, payload) in enumerate(would):
+        result = contract.append(
+            {"type": "artifact-arrived", "payload": payload}, author
+        )
+        if isinstance(result, Reject):
+            _print_reject(result, log=log, context=f" for {uri}")
+            if index:
+                print(
+                    f"stopped after {index} committed arrival(s); "
+                    "the batch is not atomic",
+                    file=sys.stderr,
+                )
+            return EXIT_REFUSED
+
+    print(
+        f"{len(would)} refreshed, {current} current, "
+        f"{len(unrefreshable)} unrefreshable"
+    )
     return EXIT_OK
 
 
@@ -654,38 +965,6 @@ def _scan(root: Path, include: list[str], exclude: list[str]) -> list[Path]:
                 continue
             found.append(path)
     return sorted(found)
-
-
-def _live_arrivals_by_uri(log: Log) -> dict[str, list[tuple[int, str]]]:
-    """Every live full arrival, grouped by source URI, oldest first.
-
-    Deduped by digest (the latest arrival of the same bytes wins), so an
-    unchanged re-arrival appears once. Kind-only arrivals carry no
-    ``source_uri`` and are ignored; the fold supplies metadata and currency.
-    Withdrawn arrivals are excluded: a revoked artifact is gone from the fold,
-    so the next `sync` re-arrives its bytes (D19). Grouping the log is the only
-    way to see a second URI carrying an existing digest — the fold keeps one
-    ``Artifact`` per digest and records the first arrival's ``source_uri``.
-    """
-    dead = log.withdrawn()
-    by_uri: dict[str, dict[str, int]] = {}
-    for event in log.events():
-        if event.type == EventType.ARTIFACT_ARRIVED and event.hash not in dead:
-            uri = event.payload.get("source_uri")
-            if uri:
-                by_uri.setdefault(uri, {})[event.payload["sha256"]] = event.seq
-    return {
-        uri: sorted((seq, digest) for digest, seq in digests.items())
-        for uri, digests in by_uri.items()
-    }
-
-
-def _latest_arrivals(log: Log) -> dict[str, str]:
-    """The most recent *live* arrival digest per source_uri (sync's dedupe source)."""
-    return {
-        uri: arrivals[-1][1]
-        for uri, arrivals in _live_arrivals_by_uri(log).items()
-    }
 
 
 def _cmd_sync(args) -> int:

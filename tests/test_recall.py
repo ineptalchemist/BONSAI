@@ -237,6 +237,11 @@ def test_recall_skips_membership_and_respects_filters(log, cas, contract):
     assert [hit.hit.type for hit in only_beliefs] == ["belief"]
 
 
+def test_recall_skips_track_facts(log, cas, contract):
+    fact(log, "notes_directory/tracked-note.md", "track", True)
+    assert recall(fold(log), contract.resolve, "tracked") == []
+
+
 def test_recall_kind_filter_narrows_artifacts(log, cas, contract):
     arrive(log, cas, b"shared guide", "guide.md", "schema")
     arrive(log, cas, b"shared note", "note.md", "note")

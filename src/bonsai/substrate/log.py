@@ -156,6 +156,7 @@ class Log:
         self._artifacts: dict[str, set[str]] = {}
         self._beliefs: dict[str, set[str]] = {}
         self._value_facts: dict[str, set[str]] = {}
+        self._tracked: dict[str, set[str]] = {}  # track-fact claim (URI) -> live events
         self._topics: set[str] = set()
         self._edges: set[tuple[str, str]] = set()
         self._approved_proposals: set[str] = set()
@@ -215,18 +216,31 @@ class Log:
             relation = payload.get("relation")
         elif event_type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
             relation = payload.get("kind")
-        verdict = policy_decision(author, event_type, relation)
-        if verdict is None:
-            return self._reject(
-                event, author, RejectReason.FORBIDDEN, f"actor {author!r} may not write {event_type}"
-            )
-        if verdict == "require-approval":
-            return self._reject(
-                event,
-                author,
-                RejectReason.APPROVAL_REQUIRED,
-                f"{event_type} by {author!r} requires approval; resubmit as human",
-            )
+        if author == Actor.SYSTEM:
+            # The mechanical mirror (D81): a side-channel actor with exactly one
+            # capability. It is not on the trust ladder, so it never consults the
+            # policy map; the stateful check below is its entire authority
+            # (tracked source + kind guard, plus the regular CAS checks).
+            if event_type != EventType.ARTIFACT_ARRIVED:
+                return self._reject(
+                    event,
+                    author,
+                    RejectReason.FORBIDDEN,
+                    f"actor {author!r} may only write {EventType.ARTIFACT_ARRIVED}",
+                )
+        else:
+            verdict = policy_decision(author, event_type, relation)
+            if verdict is None:
+                return self._reject(
+                    event, author, RejectReason.FORBIDDEN, f"actor {author!r} may not write {event_type}"
+                )
+            if verdict == "require-approval":
+                return self._reject(
+                    event,
+                    author,
+                    RejectReason.APPROVAL_REQUIRED,
+                    f"{event_type} by {author!r} requires approval; resubmit as human",
+                )
         rejection = self._stateful_check(event_type, payload, author)
         if rejection is not None:
             reason, detail = rejection
@@ -241,6 +255,10 @@ class Log:
     def _stateful_check(
         self, event_type: EventType, payload: dict, author: str
     ) -> tuple[RejectReason, str] | None:
+        if author == Actor.SYSTEM:
+            rejection = self._mirror_check(payload)
+            if rejection is not None:
+                return rejection
         if event_type in (EventType.ARTIFACT_ARRIVED, EventType.BELIEF_ADDED):
             digest = payload["sha256"]
             if not self.cas.has(digest):
@@ -368,6 +386,92 @@ class Log:
                 )
         return None
 
+    def _mirror_check(self, payload: dict) -> tuple[RejectReason, str] | None:
+        """The mechanical mirror's entire authority (D81).
+
+        A ``system`` arrival is admitted only for a live-tracked source URI, it
+        may only supersede a version of *that same* document, and a kind it
+        carries must match the document's current kind — the mirror copies
+        bytes, it never restamps or re-parents. Every other ``system`` write is
+        refused before this runs.
+        """
+        uri = payload.get("source_uri")
+        if not uri:
+            return (
+                RejectReason.FORBIDDEN,
+                "a system mirror arrival requires a source_uri",
+            )
+        if uri not in self._tracked:
+            return (RejectReason.FORBIDDEN, f"source is not tracked: {uri!r}")
+        supersedes = payload.get("supersedes")
+        if supersedes is not None and not self._is_version_of(supersedes, uri):
+            return (
+                RejectReason.FORBIDDEN,
+                f"the mirror may only supersede a version of {uri!r}",
+            )
+        if "kind" in payload:
+            current = self._document_kind(uri)
+            if payload["kind"] != current:
+                return (
+                    RejectReason.FORBIDDEN,
+                    (
+                        f"the mirror may not restamp a kind: {uri!r} is "
+                        f"{current!r}, not {payload['kind']!r}"
+                    ),
+                )
+        return None
+
+    def _latest_arrival_digest(self, uri: str) -> str | None:
+        """The digest of the newest live arrival recorded under ``uri``."""
+        dead = self.withdrawn()
+        latest_seq = -1
+        latest_digest = None
+        for event in self.events():
+            if event.hash in dead or event.type != EventType.ARTIFACT_ARRIVED:
+                continue
+            payload = event.payload
+            if payload.get("source_uri") != uri:
+                continue
+            if event.seq > latest_seq:
+                latest_seq = event.seq
+                latest_digest = payload["sha256"]
+        return latest_digest
+
+    def _document_kind(self, uri: str) -> str | None:
+        """The kind of the document's latest live version, per D60.
+
+        The fold's kind is per digest (the latest kind-carrying arrival for that
+        digest). The document's kind is that rule applied to the latest live
+        arrival for the URI — the same inheritance ``sync``/``arrive`` use.
+        """
+        digest = self._latest_arrival_digest(uri)
+        if digest is None:
+            return None
+        dead = self.withdrawn()
+        best_seq = -1
+        best_kind = None
+        for event in self.events():
+            if event.hash in dead or event.type != EventType.ARTIFACT_ARRIVED:
+                continue
+            payload = event.payload
+            if payload.get("sha256") != digest or "kind" not in payload:
+                continue
+            if event.seq > best_seq:
+                best_seq = event.seq
+                best_kind = payload["kind"]
+        return best_kind
+
+    def _is_version_of(self, digest: str, uri: str) -> bool:
+        """Whether ``digest`` has a live arrival recorded under ``uri``."""
+        dead = self.withdrawn()
+        for event in self.events():
+            if event.hash in dead or event.type != EventType.ARTIFACT_ARRIVED:
+                continue
+            payload = event.payload
+            if payload.get("sha256") == digest and payload.get("source_uri") == uri:
+                return True
+        return False
+
     def _span_in_bounds(self, pointer: dict) -> bool:
         try:
             self.cas.read_span(pointer["hash"], pointer["offset"], pointer["length"])
@@ -442,6 +546,7 @@ class Log:
         self._artifacts.clear()
         self._beliefs.clear()
         self._value_facts.clear()
+        self._tracked.clear()
         self._topics.clear()
         self._edges.clear()
         self._approved_proposals.clear()
@@ -457,6 +562,8 @@ class Log:
         elif event.type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
             if payload["kind"] == FactKind.VALUE:
                 self._value_facts.setdefault(claim_id(payload["claim"]), set()).add(event.hash)
+            elif payload["kind"] == FactKind.TRACK:
+                self._tracked.setdefault(payload["claim"], set()).add(event.hash)
         elif event.type == EventType.TOPIC_CREATE:
             self._topics.add(payload["id"])
         elif (
@@ -481,6 +588,8 @@ class Log:
         elif target.type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
             if payload["kind"] == FactKind.VALUE:
                 self._drop(self._value_facts, claim_id(payload["claim"]), target.hash)
+            elif payload["kind"] == FactKind.TRACK:
+                self._drop(self._tracked, payload["claim"], target.hash)
         elif target.type == EventType.TOPIC_CREATE:
             self._topics.discard(payload["id"])
         elif (

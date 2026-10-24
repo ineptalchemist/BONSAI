@@ -62,8 +62,17 @@ model; there is no slot layer to reconcile.)
   withdrawing an artifact moves a belief to *unsubstantiated* without writing
   anything to the belief itself.
 - **Facts are the keyed registry** — `value` / `decision` / `membership` /
-  `name`. Latest wins per `(kind, claim key)`, with replacement history in the
-  log. A `value` fact must cite a live artifact.
+  `name` / `track`. Latest wins per `(kind, claim key)`, with replacement
+  history in the log. A `value` fact must cite a live artifact; `track` is an
+  organizational flag (`value: true`) naming a watched source URI.
+- **Tracking is a fact; mirroring is mechanical.** A live `track` fact marks a
+  source URI as watched; `refresh` copies changed bytes as ordinary
+  `artifact-arrived` events authored by **`system`** — a side-channel actor
+  outside the `root > human > agent` ladder with exactly that one capability.
+  It may not restamp a kind or re-parent another document's version. An agent
+  may *propose* a track through the approval queue, but never mirrors.
+  `untrack` withdraws the tracking fact and leaves every version live; disk
+  staleness is a read-side report (`tracked`), never a fold field.
 - **Withdrawal is one event** — `{target, reason: replaced|false, reasonText?}`
   — reason mandatory, targeting any earlier event, and monotonic: the gate
   rejects a withdraw of a withdraw or of a `rejected-claim` (the audit scar is
@@ -194,6 +203,11 @@ uv run bonsai recall "retrieval quality" --all     # only records with every tok
 uv run bonsai recall compression --kind note --json  # scores, matched terms, corpus size
 
 uv run bonsai --author human sync ~/notes_directory --kind note --exclude "agent_research/*"  # commit note versions
+uv run bonsai roots add notes_directory ~/notes_directory          # a per-Trunk source root
+uv run bonsai --author human track ~/notes_directory/design/x.md   # mark + mirror one note
+uv run bonsai tracked --stale                                      # drift against the disk
+uv run bonsai --author system refresh                              # the timer's command
+uv run bonsai --author human untrack notes_directory/design/x.md --reason false
 uv run bonsai history notes_directory/design/x.md                   # a source's version history
 uv run bonsai show <digest> --out x.md                              # restore any version
 uv run bonsai diff <digest-a> <digest-b>
@@ -376,6 +390,21 @@ agent-authored guidance. A changed version inherits its document's kind, so
 forces a kind across every document in the tree, including a kind-only arrival
 for an unchanged file. `arrive` takes `--kind` per file, where it is explicit
 intent and wins over inheritance; `rekind` remains the per-document verb.
+
+`track <path-or-uri>` marks a source as watched and mirrors its current bytes.
+A per-Trunk `roots` map (`roots add <label> <path>`) turns an absolute path into
+the recorded `<label>/<relpath>` URI and a recorded URI back into a path; a path
+under no registered root is refused with a hint. A `track` fact is
+organizational (`value: true`), so it never enters `misc` or the ranking corpus.
+`refresh` mirrors changed tracked sources only, as `--author system` — a
+mechanical copy, not an agent write. The gate admits it only for a live-tracked
+URI, with a kind inherited from the document and a `supersedes` restricted to
+that same document's versions. `tracked` is the read-only drift report:
+`current` / `behind` / `source-gone` / `moved` (`--deep`) / `unresolvable` /
+`no-version` / `ambiguous`; it never writes. `untrack <uri> --reason ...`
+withdraws every live tracking fact for the URI; the versions stay live and
+citable. The systemd units in `contrib/systemd/` run `refresh` on a timer; they
+are not enabled by this repository.
 
 `withdraw` revokes an earlier event: pass a live artifact or belief digest (it
 resolves to that content's live event) or a raw event hash — `log --full` shows

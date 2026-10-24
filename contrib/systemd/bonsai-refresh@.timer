@@ -1,0 +1,10 @@
+[Unit]
+Description=bonsai tracked-note refresh (%i Trunk)
+
+[Timer]
+OnUnitActiveSec=60
+AccuracySec=15s
+Unit=bonsai-refresh@%i.service
+
+[Install]
+WantedBy=timers.target

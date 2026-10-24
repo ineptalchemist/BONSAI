@@ -102,6 +102,12 @@ def test_membership_facts_are_not_searched(log, cas, contract):
     assert [hit.type for hit in hits] == ["topic"]
 
 
+def test_track_facts_are_not_searched(log, cas, contract):
+    fact(log, "notes_directory/tracked-note.md", "track", True)
+    hits = search(fold(log), contract.resolve, "tracked-note")
+    assert hits == []
+
+
 def test_matches_topic_id_and_name(log, cas, contract):
     topic(log, "topic-mm", "Memory Model")
     by_id = search(fold(log), contract.resolve, "topic-mm")

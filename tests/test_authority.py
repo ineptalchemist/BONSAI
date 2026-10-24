@@ -54,3 +54,19 @@ def test_relationless_lookup_falls_back_to_type_wide_rule():
     assert policy_decision("human", "edge", "subtopic") == "allow"
     assert policy_decision("human", "edge", "see-also") == "allow"
     assert policy_decision("agent", "edge") is None
+
+
+def test_agent_track_facts_are_gated():
+    # Tracking is membership-shaped: an agent may propose, a human approves.
+    assert policy_decision("agent", "fact-added", "track") == "require-approval"
+    assert policy_decision("agent", "fact-replaced", "track") == "require-approval"
+
+
+def test_system_is_outside_the_policy_map():
+    # The mirror's one capability is payload-conditional (a live track fact plus
+    # the kind guard), so it lives in the gate's stateful layer, not this static
+    # map. `may_write` stays the unconditional predicate.
+    assert policy_decision("system", "artifact-arrived") is None
+    assert policy_decision("system", "belief-added") is None
+    assert policy_decision("system", "fact-added", "track") is None
+    assert may_write("system", "artifact-arrived") is False

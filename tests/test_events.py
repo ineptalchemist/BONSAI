@@ -141,3 +141,17 @@ def test_belief_supersedes_is_an_optional_digest():
     assert validate_event("belief-added", {"sha256": H}) == []
     assert validate_event("belief-added", {"sha256": H, "supersedes": H}) == []
     assert validate_event("belief-added", {"sha256": H, "supersedes": "xyz"}) != []
+
+
+def test_track_fact_is_an_ordinary_fact():
+    # A track fact carries a value like any other fact ("a fact is a key's
+    # current value"); the flag is `true`, not an absent field.
+    assert validate_event(
+        "fact-added", {"claim": "notes_directory/x.md", "kind": "track", "value": True}
+    ) == []
+    # The value stays required (no value-less special case).
+    assert validate_event("fact-added", {"claim": "x", "kind": "track"}) != []
+    # Only a `value` fact needs cites; a track fact carries its own provenance.
+    assert validate_event(
+        "fact-added", {"claim": "x", "kind": "track", "value": True}
+    ) == []

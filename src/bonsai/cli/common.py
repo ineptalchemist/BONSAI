@@ -47,7 +47,9 @@ def _author(args) -> str:
     unauthenticated until attestation lands (T3), so the caller states it.
     """
     if args.author is None:
-        raise CliError("a write requires an explicit --author (human, agent, or root)")
+        raise CliError(
+            "a write requires an explicit --author (human, agent, root, or system)"
+        )
     return args.author
 
 

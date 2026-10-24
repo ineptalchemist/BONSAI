@@ -192,6 +192,38 @@ def _head_digest(
     return latest
 
 
+def _live_arrivals_by_uri(log: Log) -> dict[str, list[tuple[int, str]]]:
+    """Every live full arrival, grouped by source URI, oldest first.
+
+    Deduped by digest (the latest arrival of the same bytes wins), so an
+    unchanged re-arrival appears once. Kind-only arrivals carry no
+    ``source_uri`` and are ignored; the fold supplies metadata and currency.
+    Withdrawn arrivals are excluded: a revoked artifact is gone from the fold,
+    so the next `sync` re-arrives its bytes (D19). Grouping the log is the only
+    way to see a second URI carrying an existing digest — the fold keeps one
+    ``Artifact`` per digest and records the first arrival's ``source_uri``.
+    """
+    dead = log.withdrawn()
+    by_uri: dict[str, dict[str, int]] = {}
+    for event in log.events():
+        if event.type == EventType.ARTIFACT_ARRIVED and event.hash not in dead:
+            uri = event.payload.get("source_uri")
+            if uri:
+                by_uri.setdefault(uri, {})[event.payload["sha256"]] = event.seq
+    return {
+        uri: sorted((seq, digest) for digest, seq in digests.items())
+        for uri, digests in by_uri.items()
+    }
+
+
+def _latest_arrivals(log: Log) -> dict[str, str]:
+    """The most recent *live* arrival digest per source_uri (sync's dedupe source)."""
+    return {
+        uri: arrivals[-1][1]
+        for uri, arrivals in _live_arrivals_by_uri(log).items()
+    }
+
+
 def _resolve_item(
     folded: Fold,
     ref: str,
