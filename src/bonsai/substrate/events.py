@@ -103,6 +103,7 @@ class RejectReason(StrEnum):
     RESCINDS_TARGET_MISSING = "rescinds-target-missing"
     RESCINDS_TARGET_NOT_SCARRED = "rescinds-target-not-scarred"
     RESCINDS_CONTENT_MISMATCH = "rescinds-content-mismatch"
+    RESCINDS_NOT_LATEST = "rescinds-not-latest"
     APPROVAL_REQUIRED = "approval-required"
     APPROVAL_PROPOSAL_MISSING = "approval-proposal-missing"
     APPROVAL_PROPOSAL_INVALID = "approval-proposal-invalid"

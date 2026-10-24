@@ -169,6 +169,7 @@ class Log:
         self._scarred_events: set[str] = set()
         self._scarred_content: dict[str, set[str]] = {}
         self._scarred_keys: dict[tuple[str, ...], set[str]] = {}
+        self._scarred_seq: dict[str, int] = {}  # scarred event -> latest verdict seq
         self._rebuild_state()
 
     def close(self) -> None:
@@ -446,6 +447,22 @@ class Log:
                     RejectReason.RESCINDS_CONTENT_MISMATCH,
                     "the rescinding claim does not match the scarred claim",
                 )
+            if not key and digest != target.payload["sha256"]:
+                # A tokenless claim has no bag to compare: only the exact
+                # content can be the same claim.
+                return (
+                    RejectReason.RESCINDS_CONTENT_MISMATCH,
+                    "a tokenless claim can only be rescinded by exact content",
+                )
+            latest = self._latest_scar(digest, key)
+            if latest != rescinds:
+                return (
+                    RejectReason.RESCINDS_NOT_LATEST,
+                    f"a later verdict on this claim stands ({latest}); "
+                    + "rescind that one instead",
+                )
+            return None
+        if not self._scarred_events:
             return None
         if digest in self._scarred_content:
             scarred = min(self._scarred_content[digest])
@@ -470,13 +487,23 @@ class Log:
             return ()
         return claim_key(prose)
 
-    def _record_scar(self, target_hash: str) -> None:
+    def _latest_scar(self, digest: str, key: tuple[str, ...]) -> str | None:
+        """The scarred belief event carrying the newest verdict on this claim."""
+        candidates = set(self._scarred_content.get(digest, ()))
+        if key:
+            candidates |= self._scarred_keys.get(key, set())
+        if not candidates:
+            return None
+        return max(candidates, key=lambda event: self._scarred_seq.get(event, 0))
+
+    def _record_scar(self, target_hash: str, seq: int) -> None:
         """Derive a scar from a ``withdraw {reason: false}`` targeting a belief."""
         target = self.get_by_hash(target_hash)
         if target is None or target.type != EventType.BELIEF_ADDED:
             return
         self._scarred_events.add(target_hash)
         self._scarred_content.setdefault(target.payload["sha256"], set()).add(target_hash)
+        self._scarred_seq[target_hash] = max(seq, self._scarred_seq.get(target_hash, 0))
         key = self._claim_key_for(target.payload["sha256"])
         if key:
             self._scarred_keys.setdefault(key, set()).add(target_hash)
@@ -648,6 +675,7 @@ class Log:
         self._scarred_events.clear()
         self._scarred_content.clear()
         self._scarred_keys.clear()
+        self._scarred_seq.clear()
         for event in self.events():
             self._apply(event)
 
@@ -672,7 +700,7 @@ class Log:
         elif event.type == EventType.WITHDRAW:
             self._unapply(payload["target"])
             if payload.get("reason") == WithdrawReason.FALSE:
-                self._record_scar(payload["target"])
+                self._record_scar(payload["target"], event.seq)
         elif event.type == EventType.APPROVAL:
             self._approved_proposals.add(payload["proposal"])
 

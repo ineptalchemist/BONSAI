@@ -222,7 +222,7 @@ def _parser() -> argparse.ArgumentParser:
         metavar="EVENT",
         help=(
             "the scarred belief's full event hash this claim reverses "
-            "(see `scars --full`); required to re-assert a refuted claim"
+            "(the latest verdict on that claim; see `scars --full`)"
         ),
     )
     believe_parser.set_defaults(handler=_cmd_believe)

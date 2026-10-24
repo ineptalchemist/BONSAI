@@ -432,9 +432,11 @@ refutation cannot be quietly undone. `scars` lists them (`--json` for machines,
 `--full` for full ids); the one declared way back in is
 `believe ... --rescinds <scarred belief event hash>`, which is accepted, shown
 as a reversal on the scar, and does not lift the scar — a later plain
-re-assertion is refused again. Matching is literal (the analyzer's token bag);
-a paraphrase is a new claim deterministically, and judging one is a reader-side
-call, not the fold's.
+re-assertion is refused again. `rescinds` must name the **latest** verdict on
+that claim: if a reversal was itself refuted, the older scar no longer admits
+the claim (`rescinds-not-latest`). Matching is literal (the analyzer's token
+bag); a paraphrase is a new claim deterministically, and judging one is a
+reader-side call, not the fold's.
 
 `mark` records a hash-bound **sensitivity mark** on a content digest (`--level`
 optional). It is human-authored, inherited by the claims resting on the marked

@@ -206,6 +206,58 @@ def test_checkpoint_round_trip_preserves_scars(log, cas):
     assert verify_checkpoint(data, log)
 
 
+def test_rescinds_must_name_the_latest_verdict(log, cas):
+    _digest, first = scar(log, cas, "Friday deploys are safe")
+    _rev, reversal = believe(log, cas, "Friday deploys are safe", rescinds=first)
+    assert isinstance(reversal, Accept)
+    refuted_again = log.append(
+        {
+            "type": "withdraw",
+            "payload": {"target": reversal.event.hash, "reason": "false"},
+        },
+        "human",
+    )
+    assert isinstance(refuted_again, Accept)
+
+    # The older scar is no longer the standing verdict.
+    _stale, stale = believe(log, cas, "Friday deploys are safe", rescinds=first)
+    assert isinstance(stale, Reject)
+    assert stale.reason is RejectReason.RESCINDS_NOT_LATEST
+
+    # Rescinding the newest verdict is the way back in.
+    _current, current = believe(
+        log, cas, "Friday deploys are safe", rescinds=reversal.event.hash
+    )
+    assert isinstance(current, Accept)
+
+
+def test_a_withdrawn_reversal_disappears_but_the_scar_stays(log, cas):
+    _digest, event_hash = scar(log, cas, "Friday deploys are safe")
+    _rev, reversal = believe(log, cas, "Friday deploys are safe", rescinds=event_hash)
+    assert isinstance(reversal, Accept)
+    withdrawn = log.append(
+        {
+            "type": "withdraw",
+            "payload": {"target": reversal.event.hash, "reason": "replaced"},
+        },
+        "human",
+    )
+    assert isinstance(withdrawn, Accept)
+
+    folded = fold(log)
+    assert folded.scars[0].reversals == []
+    _again, blocked = believe(log, cas, "Friday deploys are safe")
+    assert isinstance(blocked, Reject)
+    assert blocked.reason is RejectReason.SCAR_CONFLICT
+
+
+def test_a_tokenless_rescind_requires_exact_content(log, cas):
+    _digest, event_hash = scar(log, cas, "日本語の主張")
+    _other, result = believe(log, cas, "中文的另一个主张", rescinds=event_hash)
+    assert isinstance(result, Reject)
+    assert result.reason is RejectReason.RESCINDS_CONTENT_MISMATCH
+
+
 # ------------------------------------------------------------- fold backstop
 
 
