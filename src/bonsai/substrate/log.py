@@ -193,8 +193,11 @@ class Log:
         A batch checks every event first, then appends only if all pass: the
         checks read the log's state at the batch's start, and appending one
         arrival cannot change another's verdict (policy and resolvability
-        inputs are chain-position independent). The returned ``Reject`` is not
-        recorded; a pre-flight refusal is never a claim in the log.
+        inputs are chain-position independent). The one order-dependent case
+        is a scar: a ``withdraw reason: false`` changes the verdict for a later
+        belief with the same claim, so a mixed batch is not pre-flight-safe.
+        The batches that use this are arrivals only. The returned ``Reject`` is
+        not recorded; a pre-flight refusal is never a claim in the log.
         """
         checked = self._gate(event, author)
         return checked if isinstance(checked, Reject) else None
