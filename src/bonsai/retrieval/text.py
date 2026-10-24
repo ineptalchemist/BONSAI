@@ -1,56 +1,13 @@
-"""The tokenizer: one definition of a term, and the analyzer version.
+"""Compatibility re-export: the analyzer now lives in the substrate.
 
-Search and ranking must agree on what a word is, and a snippet must be able to
-find the word it highlights. Both facts come from one regex and one function:
-``token_spans`` scans the **original** text (so the offsets it returns are valid
-for a snippet window) and casefolds each match. ``tokens`` is a projection of
-it.
-
-Matching on the original text rather than on a casefolded copy is deliberate:
-``str.casefold`` can change length, which would shift every position after the
-first such character and put a snippet in the wrong place. Because the
-character class is ASCII, casefolding here only lowercases, so a token's value
-can never diverge from its shape.
-
-The ASCII class has a cost, stated plainly: a non-ASCII letter separates tokens
-(``Straße`` is ``stra`` + ``e``) and text with no ASCII letters at all (CJK, for
-one) produces no tokens. ``search`` compensates with a phrase fallback when the
-query yields nothing; ``recall`` cannot see such text. A Unicode-aware analyzer
-is a later ``ANALYZER_VERSION``, not a bug fix.
-
-There is no stemming and no stopword list in v1: stopwords would break
-identifier queries (``paper.count``), and idf already discounts common terms.
-Stemming is a real recall improvement and a second variable, so it waits behind
-``ANALYZER_VERSION = 2``.
-
-``ANALYZER_VERSION`` is stored in any derived index and echoed in ``recall``
-output. A change to tokenization changes results with no log event, so it must
-bump the version and force a rebuild.
+The tokenizer moved to :mod:`bonsai.substrate.text` because the write gate needs
+:func:`claim_key` for scar matching, and the substrate cannot import upward.
+This module keeps the historical import path so retrieval code and tests do not
+need to change. It is a re-export, not a second definition.
 """
 
 from __future__ import annotations
 
-import re
+from ..substrate.text import ANALYZER_VERSION, TOKEN, token_spans, tokens
 
 __all__ = ["ANALYZER_VERSION", "TOKEN", "token_spans", "tokens"]
-
-#: Bumped whenever tokenization changes. Part of every index envelope.
-ANALYZER_VERSION = 1
-
-#: Matched against the original text. Underscore is a separator, not a
-#: token character: `snake_case` filenames are common here, and a user searches
-#: "photo automation", not the exact underscored identifier.
-TOKEN = re.compile(r"[A-Za-z0-9]+")
-
-
-def token_spans(text: str) -> list[tuple[int, int, str]]:
-    """``(start, end, token)`` for every token, offsets valid in ``text``."""
-    return [
-        (match.start(), match.end(), match.group(0).casefold())
-        for match in TOKEN.finditer(text)
-    ]
-
-
-def tokens(text: str) -> list[str]:
-    """The token sequence of ``text`` — the analyzer's only public shape."""
-    return [token for _, _, token in token_spans(text)]

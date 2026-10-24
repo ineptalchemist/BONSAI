@@ -275,6 +275,7 @@ def _belief_json(belief, folded: Fold, contract: Contract) -> dict:
         "standing": belief.standing,
         "current": belief.current,
         "supersedes": belief.supersedes,
+        "scarred_by": belief.scarred_by,
         "superseded_by": _superseding(folded, belief.digest),
         "stale_supports": [
             {
@@ -296,6 +297,39 @@ def _belief_json(belief, folded: Fold, contract: Contract) -> dict:
             if link.target.hash == belief.digest
         ],
     }
+
+
+def _scar_for(folded: Fold, target: str):
+    """The scar whose target is ``target`` (there is at most one live withdraw)."""
+    for scar in folded.scars:
+        if scar.target == target:
+            return scar
+    return None
+
+
+def _scar_json(scar) -> dict:
+    return {
+        "event": scar.event,
+        "target": scar.target,
+        "author": scar.author,
+        "event_seq": scar.seq,
+        "reason_text": scar.reason_text,
+        "claim_key": list(scar.claim_key) if scar.claim_key else [],
+        "reversals": scar.reversals,
+    }
+
+
+def _scar_line(scar, *, full: bool) -> str:
+    reason = f'  "{scar.reason_text}"' if scar.reason_text else ""
+    reversals = (
+        "  reversed by " + ", ".join(_short(ref, full) for ref in scar.reversals)
+        if scar.reversals
+        else ""
+    )
+    return (
+        f"  seq {scar.seq:<5} {_short(scar.event, full):<12} -> "
+        f"{_short(scar.target, full):<12} {scar.author:<6}{reason}{reversals}"
+    )
 
 
 def _artifact_json(artifact, folded: Fold, log: Log, contract: Contract) -> dict:
@@ -434,6 +468,12 @@ def _belief_text(belief, folded: Fold, contract: Contract, *, full: bool) -> str
     lines = [f"belief {_short(belief.digest, full)}  (event seq {belief.seq})"]
     lines.append(f"  author: {belief.author}")
     lines.append(f"  standing: {belief.standing}")
+    if belief.scarred_by is not None:
+        scar = _scar_for(folded, belief.scarred_by)
+        reason = f' — "{scar.reason_text}"' if scar and scar.reason_text else ""
+        lines.append(
+            f"  [scar] re-asserts refuted {_short(belief.scarred_by, full)}{reason}"
+        )
     if belief.current:
         lines.append("  current: yes")
     else:
@@ -614,10 +654,17 @@ def _format_fold(folded: Fold, contract: Contract, *, full: bool) -> str:
                 mark = "[current]"
             else:
                 mark = f"[superseded by {_short(superseded_by.get(digest, ''), full)}]"
+            if belief.scarred_by is not None:
+                mark = f"[scar] {mark}"
             lines.append(
                 f'  {belief.standing:<15} {_short(digest, full)}  {mark}  '
                 f'"{_excerpt(contract, digest)}"'
             )
+
+    if folded.scars:
+        lines.append(f"\nscars ({len(folded.scars)})")
+        for scar in folded.scars:
+            lines.append(_scar_line(scar, full=full))
 
     if folded.links:
         lines.append(f"\nlinks ({len(folded.links)})")

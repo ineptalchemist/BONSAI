@@ -99,6 +99,10 @@ class RejectReason(StrEnum):
     WITHDRAW_TARGET_MISSING = "withdraw-target-missing"
     WITHDRAW_TARGET_INVALID = "withdraw-target-invalid"
     WITHDRAW_REASON_REQUIRED = "withdraw-reason-required"
+    SCAR_CONFLICT = "scar-conflict"
+    RESCINDS_TARGET_MISSING = "rescinds-target-missing"
+    RESCINDS_TARGET_NOT_SCARRED = "rescinds-target-not-scarred"
+    RESCINDS_CONTENT_MISMATCH = "rescinds-content-mismatch"
     APPROVAL_REQUIRED = "approval-required"
     APPROVAL_PROPOSAL_MISSING = "approval-proposal-missing"
     APPROVAL_PROPOSAL_INVALID = "approval-proposal-invalid"
@@ -236,6 +240,9 @@ def _validate_belief_added(payload: dict) -> list[ValidationError]:
     errors: list[ValidationError] = []
     _digest_field(payload, "sha256", errors)
     _digest_field(payload, "supersedes", errors, required=False)
+    # A declared reversal of a refuted scar. Structural shape only; whether the
+    # target is scarred and whether the prose matches are stateful gate checks.
+    _digest_field(payload, "rescinds", errors, required=False)
     return errors
 
 

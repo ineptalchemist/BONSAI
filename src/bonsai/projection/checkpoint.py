@@ -14,7 +14,7 @@ import json
 from ..substrate.events import ArtifactKind, FactKind, LinkRelation
 from ..substrate.identity import Span, canonical_json
 from ..substrate.log import Log
-from .fold import Artifact, Belief, Fact, Fold, Link, Topic, fold
+from .fold import Artifact, Belief, Fact, Fold, Link, Scar, Topic, fold
 
 __all__ = ["fold_to_json", "load_checkpoint", "save_checkpoint", "verify_checkpoint"]
 
@@ -55,9 +55,22 @@ def fold_to_json(fold_obj: Fold) -> dict:
                 "standing": belief.standing,
                 "supersedes": belief.supersedes,
                 "current": belief.current,
+                "scarred_by": belief.scarred_by,
             }
             for digest, belief in fold_obj.beliefs.items()
         },
+        "scars": [
+            {
+                "event": scar.event,
+                "target": scar.target,
+                "claim_key": list(scar.claim_key) if scar.claim_key else None,
+                "reason_text": scar.reason_text,
+                "author": scar.author,
+                "seq": scar.seq,
+                "reversals": list(scar.reversals),
+            }
+            for scar in fold_obj.scars
+        ],
         "links": [
             {
                 "claim": link.claim,
@@ -151,9 +164,22 @@ def _fold_from_json(payload: dict) -> Fold:
                 standing=spec["standing"],
                 supersedes=spec["supersedes"],
                 current=spec["current"],
+                scarred_by=spec.get("scarred_by"),
             )
             for digest, spec in payload["beliefs"].items()
         },
+        scars=[
+            Scar(
+                event=spec["event"],
+                target=spec["target"],
+                claim_key=tuple(spec["claim_key"]) if spec.get("claim_key") else None,
+                reason_text=spec["reason_text"],
+                author=spec["author"],
+                seq=spec["seq"],
+                reversals=list(spec.get("reversals", [])),
+            )
+            for spec in payload.get("scars", [])
+        ],
         links=[
             Link(
                 claim=record["claim"],

@@ -77,6 +77,16 @@ model; there is no slot layer to reconcile.)
   — reason mandatory, targeting any earlier event, and monotonic: the gate
   rejects a withdraw of a withdraw or of a `rejected-claim` (the audit scar is
   not revocable); recovery is a fresh add and the scar remains.
+- **A refuted belief leaves a scar.** `withdraw --reason false` on a
+  `belief-added` derives a permanent *refuted scar*: the gate refuses a later
+  assertion of the same content or the same claim key (`scar-conflict`,
+  recorded as a `rejected-claim`), so a refutation cannot be undone by a fresh
+  assertion. The one declared reversal is `belief-added.rescinds: <scarred
+  event>` (CLI: `believe ... --rescinds`); it is accepted and linked from the
+  scar, but the scar stays and a later plain re-assertion is refused again.
+  Scars are beliefs-only (facts follow `fact-replaced`), and matching is
+  literal and deterministic — the analyzer's token bag, not a paraphrase
+  judgement, which stays a reader-side call.
 - **A belief may name what it supersedes.** `belief-added.supersedes` is an
   optional back-pointer to the belief it replaces; the fold marks the **current**
   head — the belief no live belief supersedes — so "what is my current claim
@@ -154,6 +164,8 @@ uv run bonsai --author human rekind <digest> source   # change the kind, keep th
 uv run bonsai --author human believe "mixing tasks hurts retrieval"
 uv run bonsai --author human cite <belief-digest> <artifact-digest> --offset 0 --length 120
 uv run bonsai --author human withdraw <digest> --reason false --text "misread the source"
+uv run bonsai --author human believe "friday deploys are safe" --rescinds <scarred-event>
+uv run bonsai scars                            # refuted claims and their declared reversals
 uv run bonsai --author human mark <digest> --level high
 uv run bonsai --author human topic retrieval --name "Retrieval"
 uv run bonsai fold                            # the picture for eyes; --json for machines
@@ -412,6 +424,17 @@ those, and facts, links, edges, and sensitivity marks have no digest to pass
 instead. `--reason` is mandatory (`false` to refute, `replaced` when a later
 write supersedes); `--text` is the stated reason. A withdraw of a withdraw is
 refused (the scar is not revocable).
+
+A `withdraw --reason false` on a **belief** creates a refuted scar. The gate
+then refuses any later `belief-added` whose content digest or claim key matches
+the scarred claim (`scar-conflict`, recorded as a `rejected-claim`), so a
+refutation cannot be quietly undone. `scars` lists them (`--json` for machines,
+`--full` for full ids); the one declared way back in is
+`believe ... --rescinds <scarred belief event hash>`, which is accepted, shown
+as a reversal on the scar, and does not lift the scar — a later plain
+re-assertion is refused again. Matching is literal (the analyzer's token bag);
+a paraphrase is a new claim deterministically, and judging one is a reader-side
+call, not the fold's.
 
 `mark` records a hash-bound **sensitivity mark** on a content digest (`--level`
 optional). It is human-authored, inherited by the claims resting on the marked
