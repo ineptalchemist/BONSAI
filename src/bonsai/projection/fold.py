@@ -50,6 +50,7 @@ __all__ = [
     "lineage_component",
     "membership_key",
     "parse_membership_key",
+    "tracked_facts",
 ]
 
 
@@ -170,6 +171,21 @@ def parse_membership_key(claim: str) -> tuple[str, str] | None:
     ):
         return pair[0], pair[1]
     return None
+
+
+def tracked_facts(folded: Fold) -> dict[str, Fact]:
+    """The current tracking state: source URI -> its latest live ``track`` fact.
+
+    ``folded.facts`` already holds the latest live fact per ``(kind, claim id)``,
+    so presence means "tracked" and a withdrawn track fact is already absent.
+    ``track`` is organizational, like ``membership`` and ``name``: it never
+    enters ``misc`` or the content pools.
+    """
+    return {
+        fact.claim: fact
+        for (kind, _cid), fact in folded.facts.items()
+        if kind is FactKind.TRACK
+    }
 
 
 def lineage_component(digest: str, superseded_by: dict[str, list[str]]) -> set[str]:
@@ -441,8 +457,8 @@ def fold(log: Log, seq: int | None = None) -> Fold:
                 queue.append(cid)
 
     # misc: the fold's rendering of live content items with zero membership — a
-    # default, not a topic (D9). Organizational facts (membership, name) are
-    # not content: nothing links them, so listing them would put every link's
+    # default, not a topic (D9). Organizational facts (membership, name, track)
+    # are not content: nothing links them, so listing them would put every link's
     # own claim-id in a reader-facing pool. With artifact lineage (D63) the
     # unit is the *document*: filing any version covers its whole lineage, so
     # a living document's head is not reported as unlinked just because the
@@ -454,7 +470,11 @@ def fold(log: Log, seq: int | None = None) -> Fold:
                 linked |= lineage_component(item, superseded_by)
             else:
                 linked.add(item)
-    content = {cid for kind, cid in facts if kind not in (FactKind.MEMBERSHIP, FactKind.NAME)}
+    content = {
+        cid
+        for kind, cid in facts
+        if kind not in (FactKind.MEMBERSHIP, FactKind.NAME, FactKind.TRACK)
+    }
     items = set(artifacts) | set(beliefs) | content
     misc = sorted(items - linked)
 

@@ -10,23 +10,28 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
+import shlex
 import sys
 
 from ..projection.conventions import check, check_topic
-from ..projection.fold import resolved_items
+from ..projection.fold import resolved_items, tracked_facts
 from ..projection.graph import to_dot, to_mermaid, to_tree, topic_graph
 from ..projection.schema import schema_filings
 from ..retrieval.recall import K1, WEIGHTS, B, recall_result
 from ..retrieval.search import search
 from ..retrieval.text import tokens
 from ..substrate.events import EventType
+from ..substrate.identity import sha256_hex
 from ..substrate.log import Event
+from ..substrate.trunk import path_for_uri
 from .common import (
     EXIT_OK,
     EXIT_REFUSED,
     EXIT_USAGE,
     CliError,
     _open,
+    _registry,
     _resolve_blob,
     _short,
     _store_root,
@@ -58,7 +63,9 @@ from .resolve import (
     _artifact_by_uri,
     _embedded_event,
     _embedded_payload,
+    _head_digest,
     _is_hex_prefix,
+    _live_arrivals_by_uri,
     _proposals,
     _resolve_blob_digest,
     _resolve_ref,
@@ -254,6 +261,113 @@ def _cmd_view(args) -> int:
         print(_artifact_text(obj, folded, log, contract, full=args.full))
     else:
         print(_fact_text(obj, folded, log, contract, full=args.full))
+    return EXIT_OK
+
+
+def _find_digest(root, digest: str, *, exclude) -> object | None:
+    """Find a file under ``root`` whose bytes hash to ``digest`` (the `moved` state)."""
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = [name for name in dirnames if not name.startswith(".")]
+        for name in filenames:
+            if name.startswith("."):
+                continue
+            candidate = os.path.join(dirpath, name)
+            try:
+                if os.path.realpath(candidate) == os.path.realpath(exclude):
+                    continue
+                with open(candidate, "rb") as handle:
+                    if sha256_hex(handle.read()) == digest:
+                        return candidate
+            except OSError:
+                continue
+    return None
+
+
+def _cmd_tracked(args) -> int:
+    """The drift report: each tracked source against the disk (read-only).
+
+    Reads the fold and the disk but writes nothing. States: ``current``,
+    ``behind``, ``source-gone``, ``moved`` (``--deep`` only), ``unresolvable``
+    (root label not registered), ``no-version`` (tracked, no live version), and
+    ``ambiguous`` (a forked lineage has no single head).
+    """
+    contract, log = _open(_store_root(args))
+    folded = contract.fold()
+    tracked = tracked_facts(folded)
+    live = _live_arrivals_by_uri(log)
+    registry = _registry()
+    roots = registry.roots_for(
+        args.trunk or os.environ.get("BONSAI_TRUNK") or registry.current or ""
+    )
+
+    rows: list[dict] = []
+    for uri in sorted(tracked):
+        row: dict = {
+            "uri": uri,
+            "state": None,
+            "head": None,
+            "path": None,
+            "date": None,
+        }
+        arrivals = live.get(uri)
+        if not arrivals:
+            row["state"] = "no-version"
+            rows.append(row)
+            continue
+        event = log.event_at(arrivals[-1][0])
+        if event is not None:
+            row["date"] = event.created_at[:10]
+        try:
+            head = _head_digest(folded, live, uri)
+        except CliError:
+            row["state"] = "ambiguous"
+            rows.append(row)
+            continue
+        row["head"] = head
+
+        path = path_for_uri(uri, roots)
+        if path is None:
+            row["state"] = "unresolvable"
+            rows.append(row)
+            continue
+        row["path"] = str(path)
+        if path.is_file():
+            row["state"] = (
+                "current" if sha256_hex(path.read_bytes()) == head else "behind"
+            )
+            rows.append(row)
+            continue
+
+        row["state"] = "source-gone"
+        if args.deep:
+            root = roots.get(uri.partition("/")[0])
+            moved = _find_digest(root, head, exclude=path) if root is not None else None
+            if moved is not None:
+                row["state"] = "moved"
+                row["path"] = moved
+        rows.append(row)
+
+    selected = [row for row in rows if not args.stale or row["state"] != "current"]
+    if args.as_json:
+        print(json.dumps({"tracked": selected}, indent=2, sort_keys=True))
+        return EXIT_OK
+    if not tracked:
+        print("no tracked sources; mark one with `track <path>`")
+        return EXIT_OK
+    if not selected:
+        print("all tracked sources are current")
+        return EXIT_OK
+    print(f"tracked ({len(selected)})")
+    for row in selected:
+        head = row["head"][:12] if row["head"] else "-"
+        date = row["date"] or "-"
+        print(f"  {row['state']:<12} {row['uri']:<40} {date}  {head}")
+        if row["state"] == "moved":
+            print(f"      moved to {row['path']}")
+            print(f"      re-bind: track {shlex.quote(row['path'])}")
+            print(f"      then:    untrack {row['uri']} --reason replaced")
+        elif row["state"] in ("source-gone", "no-version"):
+            print(f"      stop:    untrack {row['uri']} --reason false")
     return EXIT_OK
 
 

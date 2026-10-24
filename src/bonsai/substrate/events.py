@@ -64,6 +64,7 @@ class FactKind(StrEnum):
     DECISION = "decision"
     MEMBERSHIP = "membership"
     NAME = "name"
+    TRACK = "track"
 
 
 class LinkRelation(StrEnum):
@@ -248,7 +249,7 @@ def _validate_fact(payload: dict) -> list[ValidationError]:
         try:
             kind = FactKind(payload["kind"])
         except (TypeError, ValueError):
-            _add(errors, "kind must be one of: value, decision, membership, name")
+            _add(errors, "kind must be one of: value, decision, membership, name, track")
     if "value" not in payload:
         _add(errors, "value is required")
     elif isinstance(payload["value"], float) and not math.isfinite(payload["value"]):

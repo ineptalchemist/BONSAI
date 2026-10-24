@@ -163,8 +163,11 @@ def records(
 
     if "fact" in wanted:
         for (kind, claim_id), fact in folded.facts.items():
-            # Membership facts are organizational plumbing, not content.
-            if kind is FactKind.MEMBERSHIP:
+            # Organizational facts are not content. MEMBERSHIP is skipped here;
+            # TRACK joins it (the `tracked` verb answers "is this tracked").
+            # NAME is deliberately left in for now — a pre-existing asymmetry,
+            # pinned rather than changed by this feature.
+            if kind in (FactKind.MEMBERSHIP, FactKind.TRACK):
                 continue
             value = "" if fact.value is None else str(fact.value)
             yield Record(

@@ -6,7 +6,12 @@ import sys
 from pathlib import Path
 
 from bonsai.projection.checkpoint import fold_to_json
-from bonsai.projection.fold import fold, membership_key, resolved_items
+from bonsai.projection.fold import (
+    fold,
+    membership_key,
+    resolved_items,
+    tracked_facts,
+)
 from bonsai.substrate.cas import CAS
 from bonsai.substrate.events import ArtifactKind, EventType, FactKind, LinkRelation
 from bonsai.substrate.identity import Span, canonical_json, claim_id
@@ -588,6 +593,36 @@ def test_misc_excludes_organizational_facts(log, cas):
     assert filed not in result.misc
     assert claim_id(membership_key("t1", filed)) not in result.misc
     assert claim_id("One") not in result.misc
+
+
+def test_misc_excludes_track_facts(log):
+    """D79: a track fact is organizational ("watched"), not content."""
+    assert isinstance(fact(log, "notes_directory/x.md", "track", True), Accept)
+    result = fold(log)
+    tracked_id = claim_id("notes_directory/x.md")
+    assert tracked_id in {cid for _kind, cid in result.facts}
+    assert tracked_id not in result.misc
+
+
+def test_tracked_facts_are_latest_live_per_uri(log):
+    assert isinstance(fact(log, "a.md", "track", True), Accept)
+    assert isinstance(fact(log, "b.md", "track", True), Accept)
+    replaced = fact(log, "a.md", "track", False)
+    assert isinstance(replaced, Accept)
+
+    tracked = tracked_facts(fold(log))
+    assert set(tracked) == {"a.md", "b.md"}
+    assert tracked["a.md"].value is False  # latest wins under the same key
+    assert tracked["a.md"].seq > tracked["b.md"].seq
+
+    withdrawn = log.append(
+        {"type": "withdraw", "payload": {"target": replaced.event.hash, "reason": "false"}},
+        "human",
+    )
+    assert isinstance(withdrawn, Accept)
+    tracked = tracked_facts(fold(log))
+    assert set(tracked) == {"a.md", "b.md"}
+    assert tracked["a.md"].value is True  # the earlier live fact is current again
 
 
 def test_claim_keys_are_spelling_independent(log):

@@ -534,6 +534,267 @@ def test_fold_stays_monotonic_even_if_an_un_withdraw_is_chained(tmp_path, cas):
     assert digest not in fold(log).artifacts
 
 
+# ------------------------------------------------------------- the mirror
+
+def track(log: Log, uri: str, value=True, author: str = "human"):
+    return log.append(
+        {"type": "fact-added", "payload": {"claim": uri, "kind": "track", "value": value}},
+        author,
+    )
+
+
+def test_agent_track_fact_is_gated(log):
+    result = track(log, "notes_directory/x.md", author="agent")
+    assert isinstance(result, Reject) and result.reason == RejectReason.APPROVAL_REQUIRED
+    assert log.head().type == EventType.REJECTED_CLAIM
+
+
+def test_system_arrival_requires_a_live_track(log, cas):
+    digest = cas.put(b"tracked bytes")
+    assert isinstance(track(log, "notes_directory/x.md"), Accept)
+    result = log.append(
+        {
+            "type": "artifact-arrived",
+            "payload": {"sha256": digest, "source_uri": "notes_directory/x.md"},
+        },
+        "system",
+    )
+    assert isinstance(result, Accept)
+
+
+def test_system_arrival_of_untracked_uri_is_forbidden(log, cas):
+    digest = cas.put(b"unwatched")
+    result = log.append(
+        {
+            "type": "artifact-arrived",
+            "payload": {"sha256": digest, "source_uri": "notes_directory/y.md"},
+        },
+        "system",
+    )
+    assert isinstance(result, Reject) and result.reason == RejectReason.FORBIDDEN
+    assert log.head().type == EventType.REJECTED_CLAIM
+
+
+def test_system_may_write_nothing_but_arrivals(log, cas):
+    digest = cas.put(b"x")
+    for event_type, payload in (
+        ("belief-added", {"sha256": digest}),
+        ("fact-added", {"claim": "k", "kind": "decision", "value": "v"}),
+        ("topic-create", {"id": "t1"}),
+        ("link", {"claim": digest, "target": span(digest), "relation": "supports"}),
+    ):
+        result = log.append({"type": event_type, "payload": payload}, "system")
+        assert isinstance(result, Reject) and result.reason == RejectReason.FORBIDDEN
+
+
+def test_system_arrival_requires_source_uri(log, cas):
+    digest = cas.put(b"x")
+    assert isinstance(track(log, "notes_directory/x.md"), Accept)
+    result = log.append(
+        {"type": "artifact-arrived", "payload": {"sha256": digest}}, "system"
+    )
+    assert isinstance(result, Reject) and result.reason == RejectReason.FORBIDDEN
+
+
+def test_system_may_not_restamp_a_kind(log, cas):
+    first = cas.put(b"first")
+    assert isinstance(
+        log.append(
+            {
+                "type": "artifact-arrived",
+                "payload": {
+                    "sha256": first,
+                    "source_uri": "notes_directory/x.md",
+                    "kind": "note",
+                },
+            },
+            "human",
+        ),
+        Accept,
+    )
+    assert isinstance(track(log, "notes_directory/x.md"), Accept)
+
+    restamp = log.append(
+        {
+            "type": "artifact-arrived",
+            "payload": {
+                "sha256": cas.put(b"second"),
+                "source_uri": "notes_directory/x.md",
+                "kind": "decision",
+            },
+        },
+        "system",
+    )
+    assert isinstance(restamp, Reject) and restamp.reason == RejectReason.FORBIDDEN
+
+    inherit = log.append(
+        {
+            "type": "artifact-arrived",
+            "payload": {
+                "sha256": cas.put(b"third"),
+                "source_uri": "notes_directory/x.md",
+                "kind": "note",
+            },
+        },
+        "system",
+    )
+    assert isinstance(inherit, Accept)
+
+
+def test_system_kind_guard_follows_the_document_head(log, cas):
+    """D1(note) -> D2(no kind): the head is unkinded, so a kind is a restamp."""
+    first = cas.put(b"first")
+    assert isinstance(
+        log.append(
+            {
+                "type": "artifact-arrived",
+                "payload": {
+                    "sha256": first,
+                    "source_uri": "notes_directory/x.md",
+                    "kind": "note",
+                },
+            },
+            "human",
+        ),
+        Accept,
+    )
+    second = cas.put(b"second")
+    assert isinstance(
+        log.append(
+            {
+                "type": "artifact-arrived",
+                "payload": {"sha256": second, "source_uri": "notes_directory/x.md"},
+            },
+            "human",
+        ),
+        Accept,
+    )
+    assert isinstance(track(log, "notes_directory/x.md"), Accept)
+
+    restamp = log.append(
+        {
+            "type": "artifact-arrived",
+            "payload": {
+                "sha256": cas.put(b"third"),
+                "source_uri": "notes_directory/x.md",
+                "kind": "note",
+            },
+        },
+        "system",
+    )
+    assert isinstance(restamp, Reject) and restamp.reason == RejectReason.FORBIDDEN
+
+    plain = log.append(
+        {
+            "type": "artifact-arrived",
+            "payload": {"sha256": cas.put(b"fourth"), "source_uri": "notes_directory/x.md"},
+        },
+        "system",
+    )
+    assert isinstance(plain, Accept)
+
+
+def test_system_may_not_supersede_another_documents_version(log, cas):
+    assert isinstance(track(log, "notes_directory/x.md"), Accept)
+    ours = cas.put(b"ours")
+    assert isinstance(
+        log.append(
+            {
+                "type": "artifact-arrived",
+                "payload": {"sha256": ours, "source_uri": "notes_directory/x.md"},
+            },
+            "human",
+        ),
+        Accept,
+    )
+    theirs = cas.put(b"theirs")
+    assert isinstance(
+        log.append(
+            {
+                "type": "artifact-arrived",
+                "payload": {"sha256": theirs, "source_uri": "notes_directory/y.md"},
+            },
+            "human",
+        ),
+        Accept,
+    )
+
+    cross = log.append(
+        {
+            "type": "artifact-arrived",
+            "payload": {
+                "sha256": cas.put(b"new"),
+                "source_uri": "notes_directory/x.md",
+                "supersedes": theirs,
+            },
+        },
+        "system",
+    )
+    assert isinstance(cross, Reject) and cross.reason == RejectReason.FORBIDDEN
+
+    same = log.append(
+        {
+            "type": "artifact-arrived",
+            "payload": {
+                "sha256": cas.put(b"next"),
+                "source_uri": "notes_directory/x.md",
+                "supersedes": ours,
+            },
+        },
+        "system",
+    )
+    assert isinstance(same, Accept)
+
+
+def test_withdraw_track_untracks_the_source(log, cas):
+    tracked = track(log, "notes_directory/x.md")
+    assert isinstance(tracked, Accept)
+    assert isinstance(
+        log.append(
+            {"type": "withdraw", "payload": {"target": tracked.event.hash, "reason": "false"}},
+            "human",
+        ),
+        Accept,
+    )
+    result = log.append(
+        {
+            "type": "artifact-arrived",
+            "payload": {"sha256": cas.put(b"x"), "source_uri": "notes_directory/x.md"},
+        },
+        "system",
+    )
+    assert isinstance(result, Reject) and result.reason == RejectReason.FORBIDDEN
+
+
+def test_reopen_rebuilds_the_track_ledger(tmp_path, cas):
+    log = Log(tmp_path / "log.db", cas)
+    assert isinstance(track(log, "notes_directory/x.md"), Accept)
+    log.close()
+
+    reopened = Log(tmp_path / "log.db", cas)
+    result = reopened.append(
+        {
+            "type": "artifact-arrived",
+            "payload": {"sha256": cas.put(b"x"), "source_uri": "notes_directory/x.md"},
+        },
+        "system",
+    )
+    assert isinstance(result, Accept)
+
+
+def test_agent_cannot_mirror(log, cas):
+    """The agent still goes through the queue; it has no mirror capability."""
+    assert isinstance(track(log, "notes_directory/x.md"), Accept)
+    result = log.append(
+        {
+            "type": "artifact-arrived",
+            "payload": {"sha256": cas.put(b"x"), "source_uri": "notes_directory/x.md"},
+        },
+        "agent",
+    )
+    assert isinstance(result, Reject) and result.reason == RejectReason.APPROVAL_REQUIRED
+
+
 # ----------------------------------------------------------------- permissions
 
 

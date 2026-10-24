@@ -4,6 +4,11 @@ Actors are ordered root > human > agent. The policy maps ``(actor, event
 type)`` — plus a discriminator for edges (the relation) and facts (the kind) —
 to ``"allow"`` or ``"require-approval"``. A missing key is forbidden.
 
+``system`` is a side-channel identity *outside* that ladder: not a person and
+not a model, with exactly one capability (mirror a tracked source). It has no
+row here because its authority is payload-conditional; the gate's stateful
+layer enforces it (``Log._mirror_check``).
+
 An agent write that maps to ``require-approval`` is rejected and recorded as a
 ``rejected-claim`` proposal (T1). A human or root approves a proposal by
 writing an ``approval`` event that links it to the accepted event; the approval
@@ -23,6 +28,7 @@ class Actor(StrEnum):
     ROOT = "root"
     HUMAN = "human"
     AGENT = "agent"
+    SYSTEM = "system"  # the mechanical mirror; outside the trust ladder
 
 
 # Keys are (actor, event_type) for type-wide rules, or
@@ -67,6 +73,8 @@ DEFAULT_POLICY: Policy = {
     (Actor.AGENT, EventType.EDGE, EdgeRelation.SEE_ALSO.value): "require-approval",
     (Actor.AGENT, EventType.FACT_ADDED, FactKind.MEMBERSHIP.value): "require-approval",
     (Actor.AGENT, EventType.FACT_REPLACED, FactKind.MEMBERSHIP.value): "require-approval",
+    (Actor.AGENT, EventType.FACT_ADDED, FactKind.TRACK.value): "require-approval",
+    (Actor.AGENT, EventType.FACT_REPLACED, FactKind.TRACK.value): "require-approval",
 }
 
 

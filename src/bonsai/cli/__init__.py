@@ -44,6 +44,7 @@ from .read import (
     _cmd_search,
     _cmd_show,
     _cmd_topics,
+    _cmd_tracked,
     _cmd_verify,
     _cmd_view,
 )
@@ -60,12 +61,16 @@ from .write import (
     _cmd_mark,
     _cmd_plant,
     _cmd_put,
+    _cmd_refresh,
     _cmd_rekind,
+    _cmd_roots,
     _cmd_see_also,
     _cmd_subtopic,
     _cmd_sync,
     _cmd_topic,
+    _cmd_track,
     _cmd_unlink,
+    _cmd_untrack,
     _cmd_withdraw,
 )
 
@@ -100,7 +105,10 @@ def _parser() -> argparse.ArgumentParser:
         "--author",
         choices=[member.value for member in Actor],
         default=None,
-        help="who is writing: human, agent, or root — required for a write, ignored by reads",
+        help=(
+            "who is writing: human, agent, root, or system (the mechanical "
+            "mirror) — required for a write, ignored by reads"
+        ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -145,6 +153,18 @@ def _parser() -> argparse.ArgumentParser:
         help="confirm a --delete without an interactive prompt",
     )
     chop_parser.set_defaults(handler=_cmd_chop)
+
+    roots_parser = sub.add_parser(
+        "roots",
+        help="list a Trunk's source roots, or add one (roots add <label> <path>)",
+    )
+    roots_parser.add_argument(
+        "action", nargs="?", choices=["add"], default=None, help="add a root"
+    )
+    roots_parser.add_argument("label", nargs="?", default=None)
+    roots_parser.add_argument("path", nargs="?", default=None)
+    roots_parser.add_argument("--json", action="store_true", dest="as_json")
+    roots_parser.set_defaults(handler=_cmd_roots)
 
     arrive_parser = sub.add_parser("arrive", help="store a file and record it as an artifact")
     arrive_parser.add_argument("file")
@@ -376,6 +396,53 @@ def _parser() -> argparse.ArgumentParser:
         help="do not auto-declare supersedes when a file's bytes changed",
     )
     sync_parser.set_defaults(handler=_cmd_sync)
+
+    track_parser = sub.add_parser(
+        "track", help="mark a source as tracked and mirror it (per-Trunk roots)"
+    )
+    track_parser.add_argument(
+        "ref", help="a path under a registered root, or a recorded source URI"
+    )
+    track_parser.add_argument(
+        "--kind",
+        choices=[member.value for member in ArtifactKind],
+        default=None,
+        help="kind for a new arrival (default: the document's kind, else note)",
+    )
+    track_parser.set_defaults(handler=_cmd_track)
+
+    untrack_parser = sub.add_parser(
+        "untrack", help="stop tracking a source (its versions stay live)"
+    )
+    untrack_parser.add_argument(
+        "uri", help="a tracked source URI (or a unique suffix)"
+    )
+    untrack_parser.add_argument(
+        "--reason",
+        choices=["replaced", "false"],
+        required=True,
+        help="why tracking stops (the withdraw reason is mandatory)",
+    )
+    untrack_parser.add_argument("--text", default=None, help="a stated reason")
+    untrack_parser.set_defaults(handler=_cmd_untrack)
+
+    refresh_parser = sub.add_parser(
+        "refresh", help="mirror changed tracked sources (the timer runs this)"
+    )
+    refresh_parser.add_argument("--dry-run", action="store_true")
+    refresh_parser.set_defaults(handler=_cmd_refresh)
+
+    tracked_parser = sub.add_parser(
+        "tracked", help="report each tracked source's drift against the disk"
+    )
+    tracked_parser.add_argument(
+        "--stale", action="store_true", help="only non-current sources"
+    )
+    tracked_parser.add_argument(
+        "--deep", action="store_true", help="hash the root to detect renames"
+    )
+    tracked_parser.add_argument("--json", action="store_true", dest="as_json")
+    tracked_parser.set_defaults(handler=_cmd_tracked)
 
     topics_parser = sub.add_parser("topics", help="list topics with names and item counts")
     topics_parser.add_argument("--json", action="store_true", dest="as_json")
