@@ -26,7 +26,7 @@ import traceback
 
 from ..retrieval.search import TYPES
 from ..substrate.authority import Actor
-from ..substrate.events import ArtifactKind, EventType
+from ..substrate.events import ArtifactKind, EventType, Preset
 from ..substrate.trunk import TrunkError
 from .common import EXIT_INTERNAL, EXIT_USAGE, CliError
 from .read import (
@@ -61,6 +61,7 @@ from .write import (
     _cmd_link,
     _cmd_mark,
     _cmd_plant,
+    _cmd_policy,
     _cmd_put,
     _cmd_refresh,
     _cmd_rekind,
@@ -770,6 +771,21 @@ def _parser() -> argparse.ArgumentParser:
         "--full", action="store_true", help="show full ids, not truncated ones"
     )
     check_parser.set_defaults(handler=_cmd_check)
+
+    policy_parser = sub.add_parser(
+        "policy",
+        help="show or set the Trunk's agent privilege preset (D85)",
+    )
+    policy_parser.add_argument(
+        "--set",
+        dest="preset",
+        choices=[member.value for member in Preset],
+        default=None,
+        metavar="PRESET",
+        help="adopt this preset for the agent column (forbidden, suggestions, first-party)",
+    )
+    policy_parser.add_argument("--json", action="store_true", dest="as_json")
+    policy_parser.set_defaults(handler=_cmd_policy)
 
     return parser
 

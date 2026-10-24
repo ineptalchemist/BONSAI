@@ -297,10 +297,13 @@ def fold(log: Log, seq: int | None = None) -> Fold:
         if event.type == EventType.WITHDRAW:
             dead.add(event.payload["target"])
 
+    # Mechanism events are excluded from content: a rejected-claim and an
+    # approval are audit records, and a policy-set is gate configuration —
+    # consumed by the gate ledger, never part of the picture.
     live = [
         event
         for event in events
-        if event.type not in (EventType.REJECTED_CLAIM, EventType.APPROVAL)
+        if event.type not in (EventType.REJECTED_CLAIM, EventType.APPROVAL, EventType.POLICY_SET)
         and event.hash not in dead
     ]
 

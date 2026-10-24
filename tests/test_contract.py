@@ -136,6 +136,8 @@ def test_surface_is_the_read_write_split(contract):
         "fold",
         "fold_json",
         "head_hash",
+        "may_write",
+        "policy",
         "put",
         "recall",
         "resolve",

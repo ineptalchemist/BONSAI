@@ -25,13 +25,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .authority import Actor, policy_decision
+from .authority import Actor, effective_policy, policy_decision
 from .cas import CAS
 from .events import (
     EdgeRelation,
     EventType,
     FactKind,
     LinkRelation,
+    Preset,
     RejectReason,
     WithdrawReason,
     primary_reason,
@@ -170,6 +171,12 @@ class Log:
         self._scarred_content: dict[str, set[str]] = {}
         self._scarred_keys: dict[tuple[str, ...], set[str]] = {}
         self._scarred_seq: dict[str, int] = {}  # scarred event -> latest verdict seq
+        # Per-Trunk authority (D85): the agent preset and the effective policy
+        # derived from it. ``_rebuild_state`` re-derives both from the log's
+        # policy-set events, so the latest such event is the standing policy.
+        self._preset = "suggestions"
+        self._policy = effective_policy("suggestions")
+        self._policy_seq = 0  # seq of the latest policy-set this instance saw
         self._rebuild_state()
 
     def close(self) -> None:
@@ -193,12 +200,13 @@ class Log:
         Runs the same structural, authority, and stateful tiers as ``append``.
         A batch checks every event first, then appends only if all pass: the
         checks read the log's state at the batch's start, and appending one
-        arrival cannot change another's verdict (policy and resolvability
-        inputs are chain-position independent). The one order-dependent case
-        is a scar: a ``withdraw reason: false`` changes the verdict for a later
-        belief with the same claim, so a mixed batch is not pre-flight-safe.
-        The batches that use this are arrivals only. The returned ``Reject`` is
-        not recorded; a pre-flight refusal is never a claim in the log.
+        arrival cannot change another's verdict (resolvability inputs are
+        chain-position independent). Two cases are order-dependent and make a
+        mixed batch unsafe: a scar (a ``withdraw reason: false`` changes the
+        verdict for a later belief with the same claim), and a ``policy-set``
+        (it changes the authority verdict for every later event). The batches
+        that use this are arrivals only. The returned ``Reject`` is not
+        recorded; a pre-flight refusal is never a claim in the log.
         """
         checked = self._gate(event, author)
         return checked if isinstance(checked, Reject) else None
@@ -246,6 +254,7 @@ class Log:
             )
 
         # Tier 2 — authority, then resolvability against the gate ledger.
+        self._refresh_policy()
         relation = None
         if event_type == EventType.EDGE:
             relation = payload.get("relation")
@@ -262,7 +271,7 @@ class Log:
                     f"actor {author!r} may only write {EventType.ARTIFACT_ARRIVED}",
                 )
         else:
-            verdict = policy_decision(author, event_type, relation)
+            verdict = policy_decision(self._policy, author, event_type, relation)
             if verdict is None:
                 return Reject(
                     RejectReason.FORBIDDEN,
@@ -302,6 +311,21 @@ class Log:
                 return (
                     RejectReason.SUPERSEDES_SELF,
                     f"a {event_type} cannot supersede itself: {digest}",
+                )
+            supersedes = payload.get("supersedes")
+            if (
+                author == Actor.AGENT
+                and supersedes is not None
+                and self._supersedes_not_owned(
+                    supersedes, belief=event_type == EventType.BELIEF_ADDED
+                )
+            ):
+                return (
+                    RejectReason.TARGET_NOT_OWNED,
+                    (
+                        "an agent may supersede only its own content: "
+                        f"{supersedes[:12]} is not agent-authored"
+                    ),
                 )
             if event_type == EventType.BELIEF_ADDED:
                 rejection = self._scar_check(payload)
@@ -365,12 +389,21 @@ class Log:
                 EventType.WITHDRAW,
                 EventType.REJECTED_CLAIM,
                 EventType.APPROVAL,
+                EventType.POLICY_SET,
             ):
                 return (
                     RejectReason.WITHDRAW_TARGET_INVALID,
                     (
                         f"a {target.type} is not revocable: withdrawal is "
                         "monotonic, and the audit scar stays"
+                    ),
+                )
+            if author == Actor.AGENT and target.author != Actor.AGENT:
+                return (
+                    RejectReason.TARGET_NOT_OWNED,
+                    (
+                        "an agent may withdraw only its own writes: "
+                        f"{target.hash[:12]} is {target.author!r}"
                     ),
                 )
             if target.type == EventType.SENSITIVITY_MARK and author != Actor.ROOT:
@@ -507,6 +540,67 @@ class Log:
         key = self._claim_key_for(target.payload["sha256"])
         if key:
             self._scarred_keys.setdefault(key, set()).add(target_hash)
+
+    def _refresh_policy(self) -> None:
+        """Adopt the latest policy-set when the log moved under this instance.
+
+        The other derived ledgers fail closed when stale (a missing artifact
+        refuses a cite); a stale *policy* fails open, so a long-lived Log
+        (taproot holding the store) must not keep granting a preset a human has
+        since changed in another process. One small lookup per gate check.
+        """
+        row = self._conn.execute(
+            "SELECT seq, author, payload FROM events WHERE type = ?"
+            " ORDER BY seq DESC LIMIT 1",
+            (str(EventType.POLICY_SET),),
+        ).fetchone()
+        seq = row[0] if row is not None else 0
+        if seq == self._policy_seq:
+            return
+        self._policy_seq = seq
+        if row is None:
+            self._preset = Preset.SUGGESTIONS.value
+            self._policy = effective_policy(Preset.SUGGESTIONS)
+        else:
+            _seq, author, payload_text = row
+            self._adopt_policy(author, json.loads(payload_text))
+
+    def _adopt_policy(self, author: str, payload: dict) -> None:
+        """Adopt one policy-set payload, with replay-side defences (D85).
+
+        The live gate already refuses an agent-authored policy-set and an
+        unknown preset; replay must not honour either, so an unauthorised or
+        unrecognised event fails closed to the most restrictive preset.
+        """
+        name = payload.get("agent")
+        if (
+            author not in (Actor.ROOT.value, Actor.HUMAN.value)
+            or not isinstance(name, str)
+            or name not in {member.value for member in Preset}
+        ):
+            self._preset = Preset.FORBIDDEN.value
+            self._policy = effective_policy(Preset.FORBIDDEN)
+            return
+        self._preset = name
+        self._policy = effective_policy(name)
+
+    def _supersedes_not_owned(self, digest: str, *, belief: bool) -> bool:
+        """Whether a live ``digest`` has an arrival/belief not authored by an agent.
+
+        Lineage is deliberately not resolvability-gated (D34/D62), so a target
+        with no live event is not ownership-checked — a dangling declaration
+        stays a reported anomaly, not a refusal. A target wholly authored by
+        agents passes.
+        """
+        pool = self._beliefs if belief else self._artifacts
+        hashes = pool.get(digest)
+        if not hashes:
+            return False
+        for event_hash in hashes:
+            event = self.get_by_hash(event_hash)
+            if event is not None and event.author != Actor.AGENT:
+                return True
+        return False
 
     def _mirror_check(self, payload: dict) -> tuple[RejectReason, str] | None:
         """The mechanical mirror's entire authority (D81).
@@ -676,6 +770,9 @@ class Log:
         self._scarred_content.clear()
         self._scarred_keys.clear()
         self._scarred_seq.clear()
+        self._preset = "suggestions"
+        self._policy = effective_policy("suggestions")
+        self._policy_seq = 0
         for event in self.events():
             self._apply(event)
 
@@ -703,6 +800,9 @@ class Log:
                 self._record_scar(payload["target"], event.seq)
         elif event.type == EventType.APPROVAL:
             self._approved_proposals.add(payload["proposal"])
+        elif event.type == EventType.POLICY_SET:
+            self._policy_seq = event.seq
+            self._adopt_policy(event.author, payload)
 
     def _unapply(self, target_hash: str) -> None:
         target = self.get_by_hash(target_hash)
@@ -822,6 +922,16 @@ class Log:
             for event in self.events()
             if event.type == EventType.WITHDRAW
         }
+
+    def policy_preset(self) -> str:
+        """The Trunk's current agent privilege preset (derived from the log)."""
+        self._refresh_policy()
+        return self._preset
+
+    def may_write(self, author: str, type_: str, relation: str | None = None) -> bool:
+        """Whether ``author`` may write this event under the current policy."""
+        self._refresh_policy()
+        return policy_decision(self._policy, author, type_, relation) == "allow"
 
     def head(self) -> Event | None:
         """The latest chained event, or None on an empty log."""

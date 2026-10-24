@@ -947,6 +947,32 @@ def _cmd_mark(args) -> int:
     return _write(contract, {"type": "sensitivity-mark", "payload": payload}, author, log=log)
 
 
+def _cmd_policy(args) -> int:
+    """Show the current agent preset, or adopt one (a ``policy-set`` event).
+
+    Show is read-only and ignores ``--author``. ``--set`` is a write, so it
+    requires ``--author``: a human or root sets the preset directly, and an
+    agent's attempt is refused and queued for approval like any proposal.
+    """
+    contract, log = _open(_store_root(args))
+    if args.preset is None:
+        if args.as_json:
+            print(json.dumps({"agent": contract.policy()}))
+        else:
+            print(f"agent: {contract.policy()}")
+        return EXIT_OK
+    author = _author(args)
+    code = _write(
+        contract,
+        {"type": "policy-set", "payload": {"agent": args.preset}},
+        author,
+        log=log,
+    )
+    if code == EXIT_OK:
+        print(f"policy: agent -> {args.preset}")
+    return code
+
+
 # --- a directory as artifacts -------------------------------------------------
 def _scan(root: Path, include: list[str], exclude: list[str]) -> list[Path]:
     """Files under ``root`` matching the include/exclude globs, in path order.

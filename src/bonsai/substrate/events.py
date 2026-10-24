@@ -1,4 +1,4 @@
-"""The eleven-event vocabulary and its structural validation.
+"""The twelve-event vocabulary and its structural validation.
 
 Every event is a dict ``{"type": ..., "payload": {...}}``; ``author`` travels
 separately (an argument to ``log.append``, and a log column — not payload
@@ -30,6 +30,7 @@ __all__ = [
     "EventType",
     "FactKind",
     "LinkRelation",
+    "Preset",
     "RejectReason",
     "ValidationError",
     "WithdrawReason",
@@ -50,6 +51,7 @@ class EventType(StrEnum):
     REJECTED_CLAIM = "rejected-claim"
     SENSITIVITY_MARK = "sensitivity-mark"
     TOPIC_CREATE = "topic-create"
+    POLICY_SET = "policy-set"
 
 
 class ArtifactKind(StrEnum):
@@ -82,6 +84,19 @@ class WithdrawReason(StrEnum):
     FALSE = "false"
 
 
+class Preset(StrEnum):
+    """A named agent privilege level a Trunk may adopt (D85).
+
+    The vocabulary is a closed, register-defined set: a policy event can only
+    *name* a preset; the gate's code and the decision register own what each one
+    means. ``forbidden`` < ``suggestions`` < ``first-party``.
+    """
+
+    FORBIDDEN = "forbidden"
+    SUGGESTIONS = "suggestions"
+    FIRST_PARTY = "first-party"
+
+
 class RejectReason(StrEnum):
     """Why the gate refused a write (the stable, recorded code)."""
 
@@ -99,6 +114,7 @@ class RejectReason(StrEnum):
     WITHDRAW_TARGET_MISSING = "withdraw-target-missing"
     WITHDRAW_TARGET_INVALID = "withdraw-target-invalid"
     WITHDRAW_REASON_REQUIRED = "withdraw-reason-required"
+    TARGET_NOT_OWNED = "target-not-owned"
     SCAR_CONFLICT = "scar-conflict"
     RESCINDS_TARGET_MISSING = "rescinds-target-missing"
     RESCINDS_TARGET_NOT_SCARRED = "rescinds-target-not-scarred"
@@ -344,6 +360,20 @@ def _validate_topic_create(payload: dict) -> list[ValidationError]:
     return errors
 
 
+def _validate_policy_set(payload: dict) -> list[ValidationError]:
+    # Unlike the other payloads, an authority event refuses extra keys: there is
+    # no smuggling a note or reason into the record of who may write what.
+    errors: list[ValidationError] = []
+    extra = set(payload) - {"agent"}
+    if extra:
+        _add(errors, f"payload has unexpected key(s): {', '.join(sorted(extra))}")
+    if "agent" not in payload:
+        _add(errors, "agent is required")
+    else:
+        _enum_field(payload, "agent", Preset, errors)
+    return errors
+
+
 def _add_pointer_errors(
     errors: list[ValidationError], obj: object, prefix: str
 ) -> None:
@@ -363,6 +393,7 @@ _VALIDATORS: dict[EventType, Callable[[dict], list[ValidationError]]] = {
     EventType.REJECTED_CLAIM: _validate_rejected_claim,
     EventType.SENSITIVITY_MARK: _validate_sensitivity_mark,
     EventType.TOPIC_CREATE: _validate_topic_create,
+    EventType.POLICY_SET: _validate_policy_set,
 }
 
 

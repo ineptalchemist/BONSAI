@@ -16,9 +16,10 @@ browsing and shaping a store need no second reader or program. The agent-write
 gate now has its approval queue (`queue`/`approve`), deterministic `search` plus
 BM25F `recall` make the store usable on its own, and several independent stores —
 **Trunks** — can be named and switched (`plant`/`climb`/`chop`), each with a
-`check` audit of its schema conventions. Deferred deliberately:
-packing/compression, tenant namespacing, per-Trunk write policy (so an agent
-store still needs approval), author attestation, and the taproot integration.
+`check` audit of its schema conventions, and a per-Trunk agent authority preset
+(`policy --set forbidden|suggestions|first-party`) decides what an agent may
+write there. Deferred deliberately: packing/compression, tenant namespacing,
+author attestation, and the taproot integration.
 (`reconcile` is not deferred — it was retired with the 2026-10-05 content
 model; there is no slot layer to reconcile.)
 
@@ -27,10 +28,10 @@ model; there is no slot layer to reconcile.)
 - **Identity is content.** `sha256(bytes)`, never a path; a pointer is a
   `{hash, offset, length}` span, and the span is the atomic unit. Topic ids are
   the one deliberate exception: opaque, permanent, and not name-derived.
-- **The log is authoritative; the fold is a disposable projection.** Eleven event
+- **The log is authoritative; the fold is a disposable projection.** Twelve event
   types: `artifact-arrived`, `approval`, `belief-added`, `fact-added`,
   `fact-replaced`, `link`, `edge`, `withdraw`, `rejected-claim`,
-  `sensitivity-mark`, `topic-create`. Nothing is edited or deleted; every
+  `sensitivity-mark`, `topic-create`, `policy-set`. Nothing is edited or deleted; every
   correction is an append, and every refused write is recorded as a
   `rejected-claim`, never dropped.
 - **Artifacts carry a provenance kind** — `source` (primary material), `note`
@@ -130,8 +131,8 @@ substrate -> projection -> retrieval -> contract -> cli
 | **`substrate/`** | what a memory is made of on disk |
 | `src/bonsai/substrate/identity.py` | sha256, canonical JSON, `Span`, claim ids |
 | `src/bonsai/substrate/cas.py` | content-addressed blob store (pluggable backend seam) |
-| `src/bonsai/substrate/events.py` | the eleven-event model and structural validation |
-| `src/bonsai/substrate/authority.py` | the authority ladder and default write policy |
+| `src/bonsai/substrate/events.py` | the twelve-event model and structural validation |
+| `src/bonsai/substrate/authority.py` | the authority ladder, default write policy, and presets |
 | `src/bonsai/substrate/log.py` | the hash-chained log and the write-gate |
 | `src/bonsai/substrate/trunk.py` | named, fully independent stores (the registry + switching) |
 | **`projection/`** | `view = fold(log)` and what is derived from it |
@@ -175,6 +176,10 @@ uv run bonsai graph --format tree             # plain-text tree, no renderer nee
 uv run bonsai log --tail 20
 uv run bonsai verify
 uv run bonsai check                            # audit schema conventions
+uv run bonsai policy                           # show the Trunk's agent preset
+uv run bonsai --author human policy --set first-party   # agent scratch: no queue
+uv run bonsai --author human policy --set suggestions   # the default (agent proposals)
+uv run bonsai --author human policy --set forbidden     # refuse agent writes outright
 
 uv run bonsai topics                              # topic list: names, counts, parents
 uv run bonsai view Retrieval                      # one topic: parents, subtopics, linked items
@@ -226,9 +231,12 @@ uv run bonsai diff <digest-a> <digest-b>
 ```
 
 A write states who is writing — `--author human|agent|root`, given *before* the
-subcommand. There is no default, so authority is never assumed silently: an
-agent driving the shell cannot inherit first-party rights by accident. Reads
-ignore it. (The author is unauthenticated until attestation lands, T3.)
+subcommand. There is no default, so authority is never assumed silently. Reads
+ignore it. (The author is unauthenticated until attestation lands, T3.) What an
+agent may write is per Trunk: `policy` selects `forbidden`, `suggestions` (the
+default — agent writes are proposals), or `first-party` (agent writes land
+directly). Even under `first-party`, an agent may withdraw or supersede only its
+own writes; `approval`, `sensitivity-mark`, and `policy-set` stay human/root.
 
 A write the gate refuses prints `rejected: <reason>` to stderr and exits `1` — a
 normal, recorded outcome, not an error. Exit codes: `0` ok; `1` a refused write
@@ -388,6 +396,14 @@ wins over the switch; use `--trunk` to reach a Trunk past an ambient
 deleting one cannot touch another. Resolution refuses a missing Trunk rather than silently
 creating it. This is deliberately *not* multi-tenancy, and cross-Trunk search is
 out of scope — that is a reader's job.
+
+A Trunk's agent authority is independent too. `policy` shows the current preset;
+`policy --set <forbidden|suggestions|first-party>` records a `policy-set` event
+(root/human only; an agent's attempt is queued). A preset moves only the agent's
+own write rows — never `approval`, `sensitivity-mark`, the `system` mirror, or
+any human/root row — and an agent may withdraw or supersede only content it
+authored. `suggestions` is the default, `forbidden` refuses agent writes, and
+`first-party` is agent scratch.
 
 `sync` walks a directory and records every changed file byte-for-byte as
 artifacts (dotfiles skipped; default glob `*.md`; dedupe comes from the log, so

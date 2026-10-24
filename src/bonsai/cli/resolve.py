@@ -486,6 +486,9 @@ def _proposal_label(proposal: Event) -> str:
     kind = payload.get("kind")
     if kind:
         bits.append(str(kind))
+    preset = payload.get("agent")
+    if preset:
+        bits.append(str(preset))
     uri = payload.get("source_uri")
     if uri:
         bits.append(str(uri))

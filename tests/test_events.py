@@ -1,4 +1,4 @@
-"""Tests for bonsai.events — the eleven-event model and structural validation."""
+"""Tests for bonsai.events — the twelve-event model and structural validation."""
 
 from bonsai.substrate.events import EventType, validate_event
 from bonsai.substrate.identity import sha256_hex
@@ -32,6 +32,7 @@ VALID: dict[str, dict] = {
     },
     "sensitivity-mark": {"target": H, "level": "high"},
     "topic-create": {"id": "topic-a", "name": "Topic A"},
+    "policy-set": {"agent": "first-party"},
 }
 
 
@@ -40,7 +41,7 @@ def test_valid_event_validation():
         assert validate_event(type_, payload) == []
 
 
-def test_model_covers_all_eleven_types():
+def test_model_covers_all_types():
     assert set(VALID) == {member.value for member in EventType}
 
 
@@ -155,3 +156,12 @@ def test_track_fact_is_an_ordinary_fact():
     assert validate_event(
         "fact-added", {"claim": "x", "kind": "track", "value": True}
     ) == []
+
+
+def test_policy_set_validation():
+    for preset in ("forbidden", "suggestions", "first-party"):
+        assert validate_event("policy-set", {"agent": preset}) == []
+    assert validate_event("policy-set", {}) != []
+    assert validate_event("policy-set", {"agent": "bogus"}) != []
+    assert validate_event("policy-set", {"agent": "first-party", "human": "x"}) != []
+    assert validate_event("policy-set", {"human": "first-party"}) != []

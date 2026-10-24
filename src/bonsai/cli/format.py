@@ -808,6 +808,8 @@ def _summarize_event(type_, payload: dict, full: bool) -> str:
             f"approves {_short(payload['proposal'], full)}"
             f" -> {_short(payload['event'], full)}"
         )
+    elif type_ == EventType.POLICY_SET:
+        summary = f"agent -> {payload.get('agent', '?')}"
     elif type_ == EventType.FACT_ADDED or type_ == EventType.FACT_REPLACED:
         summary = f"{payload['kind']}  {payload['claim']} = {payload['value']!r}"
         if payload["kind"] == "membership":

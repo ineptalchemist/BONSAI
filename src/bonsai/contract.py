@@ -109,6 +109,25 @@ class Contract:
         """Whether a checkpoint matches a fresh re-fold of this log."""
         return validate_checkpoint(data, self._log)
 
+    def policy(self) -> str:
+        """The Trunk's current agent privilege preset (D85).
+
+        One of ``forbidden`` / ``suggestions`` / ``first-party``, derived from
+        the log's ``policy-set`` events (latest wins; ``suggestions`` when
+        none). A consumer can surface it to explain whether a write lands
+        directly or is queued for human approval.
+        """
+        return self._log.policy_preset()
+
+    def may_write(self, actor: str, type_: str, relation: str | None = None) -> bool:
+        """Whether ``actor`` may author this event under the current policy.
+
+        The consumer-facing yes/no the gate itself does not need (it must tell
+        *forbidden* from *require-approval*); a relay answers "may I write this
+        here?" before attempting a write.
+        """
+        return self._log.may_write(actor, type_, relation)
+
     def search(
         self,
         query: str,

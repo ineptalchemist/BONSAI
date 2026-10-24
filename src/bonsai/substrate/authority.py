@@ -13,15 +13,36 @@ An agent write that maps to ``require-approval`` is rejected and recorded as a
 ``rejected-claim`` proposal (T1). A human or root approves a proposal by
 writing an ``approval`` event that links it to the accepted event; the approval
 is audit-only and never enters the fold.
+
+Per-Trunk policy (D85): a ``policy-set`` event, authored root/human (an agent's
+is ``require-approval``), names an agent **preset** for the Trunk. The gate
+derives its effective policy from the log — the latest ``policy-set`` wins, the
+absence of one is ``suggestions`` (today's behavior) — and re-reads it, so a
+long-lived consumer never runs on a stale, more-permissive policy. A preset is a
+closed, register-defined transform of :data:`DEFAULT_POLICY`: it moves only the
+``RELAXABLE_KEYS`` agent rows (``forbidden`` clears them, ``first-party`` allows
+them), never the pinned rows — ``approval``, ``sensitivity-mark``, the
+root-only sensitivity withdraw, and ``policy-set`` itself — and never any
+``human``/``root`` row or the ``system`` mirror. ``first-party`` is sovereignty
+over the agent's *own* writes: the gate refuses an agent ``withdraw`` or
+``supersedes`` whose target was authored by anyone else (``target-not-owned``).
 """
 
 from __future__ import annotations
 
 from enum import StrEnum
 
-from .events import EdgeRelation, EventType, FactKind
+from .events import EdgeRelation, EventType, FactKind, Preset
 
-__all__ = ["DEFAULT_POLICY", "Actor", "Policy", "may_write", "policy_decision"]
+__all__ = [
+    "DEFAULT_POLICY",
+    "RELAXABLE_KEYS",
+    "Actor",
+    "Policy",
+    "effective_policy",
+    "may_write",
+    "policy_decision",
+]
 
 
 class Actor(StrEnum):
@@ -51,6 +72,7 @@ DEFAULT_POLICY: Policy = {
     (Actor.ROOT, EventType.SENSITIVITY_MARK): "allow",
     (Actor.ROOT, EventType.TOPIC_CREATE): "allow",
     (Actor.ROOT, EventType.WITHDRAW): "allow",
+    (Actor.ROOT, EventType.POLICY_SET): "allow",
     # human — the full first-party set
     (Actor.HUMAN, EventType.BELIEF_ADDED): "allow",
     (Actor.HUMAN, EventType.APPROVAL): "allow",
@@ -62,6 +84,7 @@ DEFAULT_POLICY: Policy = {
     (Actor.HUMAN, EventType.SENSITIVITY_MARK): "allow",
     (Actor.HUMAN, EventType.TOPIC_CREATE): "allow",
     (Actor.HUMAN, EventType.WITHDRAW): "allow",
+    (Actor.HUMAN, EventType.POLICY_SET): "allow",
     # agent — suggestions only, and every one is gated in v1 (reject and
     # record). An agent may propose an artifact of any kind and have it
     # reviewed like any other suggestion. Subtopic edges and all other agent
@@ -75,29 +98,84 @@ DEFAULT_POLICY: Policy = {
     (Actor.AGENT, EventType.FACT_REPLACED, FactKind.MEMBERSHIP.value): "require-approval",
     (Actor.AGENT, EventType.FACT_ADDED, FactKind.TRACK.value): "require-approval",
     (Actor.AGENT, EventType.FACT_REPLACED, FactKind.TRACK.value): "require-approval",
+    (Actor.AGENT, EventType.POLICY_SET): "require-approval",
 }
 
+# The agent rows a preset may move. Everything else in DEFAULT_POLICY is pinned:
+# a preset never touches ``human``/``root`` rows, the ``policy-set`` row, or the
+# ``system`` mirror (which has no row — its authority is payload-conditional).
+#
+# This is the D68 relaxable set: the eight suggestion-shaped rows (which default
+# to ``require-approval``) plus ``subtopic`` edges and ``withdraw`` (which
+# default to forbidden). ``first-party`` lifts them to ``allow``; it does *not*
+# hand an agent the registry (value/decision/name facts) or topic creation, and
+# the gate's ownership checks confine ``withdraw``/``supersedes`` to the agent's
+# own writes.
+RELAXABLE_KEYS: tuple[tuple, ...] = (
+    (Actor.AGENT, EventType.ARTIFACT_ARRIVED),
+    (Actor.AGENT, EventType.BELIEF_ADDED),
+    (Actor.AGENT, EventType.LINK),
+    (Actor.AGENT, EventType.EDGE, EdgeRelation.SEE_ALSO.value),
+    (Actor.AGENT, EventType.EDGE, EdgeRelation.SUBTOPIC.value),
+    (Actor.AGENT, EventType.FACT_ADDED, FactKind.MEMBERSHIP.value),
+    (Actor.AGENT, EventType.FACT_REPLACED, FactKind.MEMBERSHIP.value),
+    (Actor.AGENT, EventType.FACT_ADDED, FactKind.TRACK.value),
+    (Actor.AGENT, EventType.FACT_REPLACED, FactKind.TRACK.value),
+    (Actor.AGENT, EventType.WITHDRAW),
+)
 
-def policy_decision(actor: str, type_: str, relation: str | None = None) -> str | None:
-    """The policy verdict: ``"allow"``, ``"require-approval"``, or None (forbidden)."""
+
+def effective_policy(preset: str) -> Policy:
+    """The effective policy under a named agent preset.
+
+    ``suggestions`` is :data:`DEFAULT_POLICY` verbatim (the eight agent content
+    rows stay ``require-approval``); ``first-party`` lifts them to ``allow``;
+    ``forbidden`` clears them. The pinned rows — ``policy-set`` by an agent,
+    ``approval``, ``sensitivity-mark``, and every human/root row — are
+    untouched by construction, because they are outside ``RELAXABLE_KEYS``.
+    """
+    if preset not in (member.value for member in Preset):
+        raise ValueError(f"unknown preset: {preset!r}")
+    policy = dict(DEFAULT_POLICY)
+    if preset == Preset.FORBIDDEN:
+        for key in RELAXABLE_KEYS:
+            policy.pop(key, None)
+    elif preset == Preset.FIRST_PARTY:
+        for key in RELAXABLE_KEYS:
+            policy[key] = "allow"
+    # suggestions: leave the relaxable rows exactly as DEFAULT_POLICY sets them
+    return policy
+
+
+def policy_decision(
+    policy: Policy, actor: str, type_: str, relation: str | None = None
+) -> str | None:
+    """The verdict under ``policy``: ``"allow"``, ``"require-approval"``, or None.
+
+    None means forbidden — a missing key, an unknown actor, or an unknown event
+    type. The gate passes its derived effective policy; callers that want the
+    default ask for :data:`effective_policy` of ``"suggestions"``.
+    """
     try:
         actor_ = Actor(actor)
         event_type = EventType(type_)
     except (TypeError, ValueError):
         return None
     if relation is not None:
-        specific = DEFAULT_POLICY.get((actor_, event_type, str(relation)))
+        specific = policy.get((actor_, event_type, str(relation)))
         if specific is not None:
             return specific
-    return DEFAULT_POLICY.get((actor_, event_type))
+    return policy.get((actor_, event_type))
 
 
-def may_write(actor: str, type_: str, relation: str | None = None) -> bool:
-    """True if the actor may author this event under the default policy.
+def may_write(
+    policy: Policy, actor: str, type_: str, relation: str | None = None
+) -> bool:
+    """True if the actor may author this event under ``policy``.
 
     The consumer-facing predicate for a caller that wants a yes/no answer. The
     gate itself calls :func:`policy_decision` instead, because it must tell
     *forbidden* from *require-approval* — an agent suggestion and a write no one
     may make are refused for different reasons.
     """
-    return policy_decision(actor, type_, relation) == "allow"
+    return policy_decision(policy, actor, type_, relation) == "allow"
