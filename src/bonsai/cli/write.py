@@ -37,6 +37,7 @@ from ..substrate.trunk import (
     valid_root_label,
 )
 from .common import (
+    EXIT_INTERNAL,
     EXIT_OK,
     EXIT_REFUSED,
     CliError,
@@ -491,19 +492,30 @@ def _cmd_refresh(args) -> int:
         print(f"{len(would)} would refresh; dry run, nothing committed")
         return EXIT_OK
 
-    for index, (uri, payload) in enumerate(would):
-        result = contract.append(
-            {"type": "artifact-arrived", "payload": payload}, author
-        )
+    events = [
+        ({"type": "artifact-arrived", "payload": payload}, uri)
+        for uri, payload in would
+    ]
+    for event, uri in events:
+        refusal = log.preflight(event, author)
+        if refusal is not None:
+            _print_reject(refusal, log=log, context=f" for {uri}")
+            print(
+                "nothing committed; pre-flight refused the batch",
+                file=sys.stderr,
+            )
+            return EXIT_REFUSED
+
+    for event, uri in events:
+        result = contract.append(event, author)
         if isinstance(result, Reject):
             _print_reject(result, log=log, context=f" for {uri}")
-            if index:
-                print(
-                    f"stopped after {index} committed arrival(s); "
-                    "the batch is not atomic",
-                    file=sys.stderr,
-                )
-            return EXIT_REFUSED
+            print(
+                "internal: a pre-flighted arrival was refused; "
+                "earlier arrivals are committed",
+                file=sys.stderr,
+            )
+            return EXIT_INTERNAL
 
     print(
         f"{len(would)} refreshed, {current} current, "
@@ -1057,6 +1069,7 @@ def _cmd_sync(args) -> int:
     seqs: list[int] = []
     if not args.dry_run:
         author = _author(args)
+        events: list[tuple[dict, str]] = []
         for _status, uri, digest, size, mime, supersedes, kind in arrivals:
             payload: dict = {"sha256": digest, "size": size}
             if mime:
@@ -1066,27 +1079,45 @@ def _cmd_sync(args) -> int:
             if supersedes is not None:
                 payload["supersedes"] = supersedes
             payload["source_uri"] = uri
-            result = contract.append(
-                {"type": "artifact-arrived", "payload": payload}, author
-            )
-            if isinstance(result, Reject):
-                _print_reject(result, log=log, context=f" for {uri}")
-                return EXIT_REFUSED
-            seqs.append(result.event.seq)
-
+            events.append(({"type": "artifact-arrived", "payload": payload}, uri))
         for digest in sorted(rekinds):
             _prior, uris = rekinds[digest]
             label = ", ".join(sorted(uris))
-            result = contract.append(
-                {
-                    "type": "artifact-arrived",
-                    "payload": {"sha256": digest, "kind": args.kind_all},
-                },
-                author,
+            events.append(
+                (
+                    {
+                        "type": "artifact-arrived",
+                        "payload": {"sha256": digest, "kind": args.kind_all},
+                    },
+                    label,
+                )
             )
-            if isinstance(result, Reject):
-                _print_reject(result, log=log, context=f" for {label}")
+
+        # Pre-flight the whole batch before the first append. The gate reads
+        # the log's state at the batch start, and one arrival cannot change
+        # another's verdict, so a refusal means nothing should be committed.
+        for event, label in events:
+            refusal = log.preflight(event, author)
+            if refusal is not None:
+                _print_reject(refusal, log=log, context=f" for {label}")
+                print(
+                    "nothing committed; pre-flight refused the batch",
+                    file=sys.stderr,
+                )
                 return EXIT_REFUSED
+
+        for event, label in events:
+            result = contract.append(event, author)
+            if isinstance(result, Reject):
+                # Pre-flight passed, so this is an unexpected mid-flight
+                # failure; say plainly that earlier arrivals are committed.
+                _print_reject(result, log=log, context=f" for {label}")
+                print(
+                    "internal: a pre-flighted arrival was refused; "
+                    "earlier arrivals are committed",
+                    file=sys.stderr,
+                )
+                return EXIT_INTERNAL
             seqs.append(result.event.seq)
 
     new_count = sum(1 for status, *_ in arrivals if status == "new")
