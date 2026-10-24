@@ -795,6 +795,40 @@ def test_agent_cannot_mirror(log, cas):
     assert isinstance(result, Reject) and result.reason == RejectReason.APPROVAL_REQUIRED
 
 
+# --------------------------------------------------------------- pre-flight
+
+def test_preflight_does_not_append(log, cas):
+    digest = cas.put(b"x")
+    event = {"type": "artifact-arrived", "payload": {"sha256": digest}}
+    assert log.preflight(event, "human") is None
+    assert log.head() is None  # nothing chained
+
+
+def test_preflight_refusal_is_not_recorded(log):
+    event = {"type": "belief-added", "payload": {"sha256": "a" * 64}}
+    refusal = log.preflight(event, "agent")
+    assert isinstance(refusal, Reject)
+    assert refusal.reason == RejectReason.APPROVAL_REQUIRED
+    assert log.head() is None  # no rejected-claim either
+
+
+def test_preflight_refuses_a_bad_event_without_recording(log):
+    refusal = log.preflight({"type": "bogus", "payload": {}}, "human")
+    assert refusal is not None and refusal.reason == RejectReason.UNKNOWN_TYPE
+    assert log.head() is None
+
+
+def test_preflight_matches_append_for_the_mirror(log, cas):
+    assert isinstance(track(log, "notes_directory/x.md"), Accept)
+    digest = cas.put(b"x")
+    event = {
+        "type": "artifact-arrived",
+        "payload": {"sha256": digest, "source_uri": "notes_directory/x.md"},
+    }
+    assert log.preflight(event, "system") is None
+    assert isinstance(log.append(event, "system"), Accept)
+
+
 # ----------------------------------------------------------------- permissions
 
 

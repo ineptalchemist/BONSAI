@@ -314,10 +314,11 @@ def _resolve_ref(
                 add("artifact", artifact)
     if kind_hint in (None, "fact"):
         for (fkind, _cid), fact in folded.facts.items():
-            # Name facts are organizational records; a name resolves to its
-            # topic (or through `names`), never to the registry fact itself.
-            # `--type fact` can still reach one deliberately.
-            if kind_hint is None and fkind == FactKind.NAME:
+            # Name and track facts are organizational records: a name resolves
+            # to its topic, and a source URI resolves to its artifact, never to
+            # the metadata fact itself. `--type fact` can still reach one
+            # deliberately.
+            if kind_hint is None and fkind in (FactKind.NAME, FactKind.TRACK):
                 continue
             if fact_kind is not None and fkind != FactKind(fact_kind):
                 continue

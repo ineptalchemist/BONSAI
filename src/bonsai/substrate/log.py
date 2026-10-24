@@ -169,20 +169,46 @@ class Log:
 
     def append(self, event: dict, author: str) -> Accept | Reject:
         """Validate, chain, and record — or refuse and record the refusal."""
+        checked = self._gate(event, author)
+        if isinstance(checked, Reject):
+            return self._reject(event, author, checked.reason, checked.detail)
+        event_type, payload = checked
+        chained = self._chain(event_type, payload, author)
+        self._apply(chained)
+        return Accept(chained)
+
+    def preflight(self, event: object, author: object) -> Reject | None:
+        """Whether a write would be accepted, without appending or recording.
+
+        Runs the same structural, authority, and stateful tiers as ``append``.
+        A batch checks every event first, then appends only if all pass: the
+        checks read the log's state at the batch's start, and appending one
+        arrival cannot change another's verdict (policy and resolvability
+        inputs are chain-position independent). The returned ``Reject`` is not
+        recorded; a pre-flight refusal is never a claim in the log.
+        """
+        checked = self._gate(event, author)
+        return checked if isinstance(checked, Reject) else None
+
+    def _gate(self, event: object, author: object) -> tuple[EventType, dict] | Reject:
+        """The gate's checks, without chaining or recording a refusal."""
         # Tier 1 — structural, payload-only.
         if not isinstance(event, dict):
-            return self._reject(event, author, RejectReason.INVALID_PAYLOAD, "event must be a dict")
+            return Reject(RejectReason.INVALID_PAYLOAD, "event must be a dict")
         try:
             event_type = EventType(event.get("type"))
         except (TypeError, ValueError):
-            return self._reject(
-                event, author, RejectReason.UNKNOWN_TYPE, f"unknown event type: {event.get('type')!r}"
+            return Reject(
+                RejectReason.UNKNOWN_TYPE,
+                f"unknown event type: {event.get('type')!r}",
             )
         if not isinstance(author, str) or not author:
-            return self._reject(event, author, RejectReason.MISSING_AUTHOR, "author must be a non-empty string")
+            return Reject(
+                RejectReason.MISSING_AUTHOR, "author must be a non-empty string"
+            )
         payload = event.get("payload")
         if not isinstance(payload, dict):
-            return self._reject(event, author, RejectReason.INVALID_PAYLOAD, "payload must be a dict")
+            return Reject(RejectReason.INVALID_PAYLOAD, "payload must be a dict")
         # Normalize once, before any gate check: identity is spelling-independent
         # (NFC), and the stateful tier compares payload strings against the
         # derived ledger, so both sides must be normalized or a topic id spelled
@@ -190,22 +216,18 @@ class Log:
         try:
             payload = normalize_json(payload)
         except (TypeError, ValueError) as error:
-            return self._reject(
-                event,
-                author,
+            return Reject(
                 RejectReason.INVALID_PAYLOAD,
                 f"payload cannot be canonicalized: {error}",
             )
         errors = validate_event(event_type, payload)
         if errors:
             detail = "; ".join(error.message for error in errors)
-            return self._reject(event, author, primary_reason(errors), detail)
+            return Reject(primary_reason(errors), detail)
         try:
             canonical_json(payload)
         except (TypeError, ValueError) as error:
-            return self._reject(
-                event,
-                author,
+            return Reject(
                 RejectReason.INVALID_PAYLOAD,
                 f"payload is not JSON-serializable: {error}",
             )
@@ -222,33 +244,26 @@ class Log:
             # policy map; the stateful check below is its entire authority
             # (tracked source + kind guard, plus the regular CAS checks).
             if event_type != EventType.ARTIFACT_ARRIVED:
-                return self._reject(
-                    event,
-                    author,
+                return Reject(
                     RejectReason.FORBIDDEN,
                     f"actor {author!r} may only write {EventType.ARTIFACT_ARRIVED}",
                 )
         else:
             verdict = policy_decision(author, event_type, relation)
             if verdict is None:
-                return self._reject(
-                    event, author, RejectReason.FORBIDDEN, f"actor {author!r} may not write {event_type}"
+                return Reject(
+                    RejectReason.FORBIDDEN,
+                    f"actor {author!r} may not write {event_type}",
                 )
             if verdict == "require-approval":
-                return self._reject(
-                    event,
-                    author,
+                return Reject(
                     RejectReason.APPROVAL_REQUIRED,
                     f"{event_type} by {author!r} requires approval; resubmit as human",
                 )
         rejection = self._stateful_check(event_type, payload, author)
         if rejection is not None:
-            reason, detail = rejection
-            return self._reject(event, author, reason, detail)
-
-        chained = self._chain(event_type, payload, author)
-        self._apply(chained)
-        return Accept(chained)
+            return Reject(*rejection)
+        return event_type, payload
 
     # ------------------------------------------------------------- gate details
 
