@@ -24,6 +24,7 @@ from ..retrieval.text import tokens
 from ..substrate.events import EventType
 from ..substrate.identity import sha256_hex
 from ..substrate.log import Event
+from ..substrate.text import SCAR_KEY_VERSION
 from ..substrate.trunk import path_for_uri
 from .common import (
     EXIT_OK,
@@ -49,6 +50,8 @@ from .format import (
     _link_target_label,
     _recall_hit_json,
     _recall_line,
+    _scar_json,
+    _scar_line,
     _search_hit_json,
     _search_line,
     _span_text,
@@ -175,6 +178,27 @@ def _cmd_edges(args) -> int:
             f"{row['relation']:<9} {row['from']} -> {row['to']}  "
             f"{row['author']}{orphan}"
         )
+    return EXIT_OK
+
+
+def _cmd_scars(args) -> int:
+    """List refuted claims (withdraw reason: false) and their declared reversals."""
+    contract, _ = _open(_store_root(args))
+    folded = contract.fold()
+    if args.as_json:
+        payload = {
+            "seq": folded.seq,
+            "scar_key_version": SCAR_KEY_VERSION,
+            "scars": [_scar_json(scar) for scar in folded.scars],
+        }
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return EXIT_OK
+    if not folded.scars:
+        print("no scars: nothing has been withdrawn as false")
+        return EXIT_OK
+    print(f"scars ({len(folded.scars)})")
+    for scar in folded.scars:
+        print(_scar_line(scar, full=args.full))
     return EXIT_OK
 
 

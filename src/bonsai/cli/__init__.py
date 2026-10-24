@@ -41,6 +41,7 @@ from .read import (
     _cmd_names,
     _cmd_queue,
     _cmd_recall,
+    _cmd_scars,
     _cmd_search,
     _cmd_show,
     _cmd_topics,
@@ -214,6 +215,15 @@ def _parser() -> argparse.ArgumentParser:
         default=None,
         metavar="DIGEST",
         help="digest of the belief this one replaces (a lineage back-pointer)",
+    )
+    believe_parser.add_argument(
+        "--rescinds",
+        default=None,
+        metavar="EVENT",
+        help=(
+            "the scarred belief's full event hash this claim reverses "
+            "(the latest verdict on that claim; see `scars --full`)"
+        ),
     )
     believe_parser.set_defaults(handler=_cmd_believe)
 
@@ -465,6 +475,16 @@ def _parser() -> argparse.ArgumentParser:
         "--full", action="store_true", help="show full ids, not truncated ones"
     )
     edges_parser.set_defaults(handler=_cmd_edges)
+
+    scars_parser = sub.add_parser(
+        "scars",
+        help="list refuted claims (withdraw reason: false) and declared reversals",
+    )
+    scars_parser.add_argument("--json", action="store_true", dest="as_json")
+    scars_parser.add_argument(
+        "--full", action="store_true", help="show full ids, not truncated ones"
+    )
+    scars_parser.set_defaults(handler=_cmd_scars)
 
     queue_parser = sub.add_parser(
         "queue", help="list agent proposals awaiting approval"

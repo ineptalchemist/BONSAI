@@ -615,6 +615,8 @@ def _cmd_believe(args) -> int:
     payload: dict = {"sha256": digest}
     if args.supersedes is not None:
         payload["supersedes"] = args.supersedes
+    if args.rescinds is not None:
+        payload["rescinds"] = args.rescinds
     return _write(contract, {"type": "belief-added", "payload": payload}, author, log=log)
 
 

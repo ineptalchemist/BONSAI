@@ -33,10 +33,12 @@ from .events import (
     FactKind,
     LinkRelation,
     RejectReason,
+    WithdrawReason,
     primary_reason,
     validate_event,
 )
 from .identity import canonical_json, claim_id, normalize_json, sha256_hex
+from .text import claim_key
 
 __all__ = ["Accept", "Event", "Log", "Reject"]
 
@@ -160,6 +162,14 @@ class Log:
         self._topics: set[str] = set()
         self._edges: set[tuple[str, str]] = set()
         self._approved_proposals: set[str] = set()
+        # Refuted scars (D-SCAR): beliefs withdrawn as false. Three derived
+        # indexes: the scarred belief events (rescinds targets), their content
+        # digests (exact resubmission), and their claim keys (literal
+        # re-assertion in another spelling). Rebuilt on open.
+        self._scarred_events: set[str] = set()
+        self._scarred_content: dict[str, set[str]] = {}
+        self._scarred_keys: dict[tuple[str, ...], set[str]] = {}
+        self._scarred_seq: dict[str, int] = {}  # scarred event -> latest verdict seq
         self._rebuild_state()
 
     def close(self) -> None:
@@ -184,8 +194,11 @@ class Log:
         A batch checks every event first, then appends only if all pass: the
         checks read the log's state at the batch's start, and appending one
         arrival cannot change another's verdict (policy and resolvability
-        inputs are chain-position independent). The returned ``Reject`` is not
-        recorded; a pre-flight refusal is never a claim in the log.
+        inputs are chain-position independent). The one order-dependent case
+        is a scar: a ``withdraw reason: false`` changes the verdict for a later
+        belief with the same claim, so a mixed batch is not pre-flight-safe.
+        The batches that use this are arrivals only. The returned ``Reject`` is
+        not recorded; a pre-flight refusal is never a claim in the log.
         """
         checked = self._gate(event, author)
         return checked if isinstance(checked, Reject) else None
@@ -290,6 +303,10 @@ class Log:
                     RejectReason.SUPERSEDES_SELF,
                     f"a {event_type} cannot supersede itself: {digest}",
                 )
+            if event_type == EventType.BELIEF_ADDED:
+                rejection = self._scar_check(payload)
+                if rejection is not None:
+                    return rejection
         elif event_type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
             if FactKind(payload["kind"]) == FactKind.VALUE:
                 for pointer in payload["cites"]:
@@ -400,6 +417,96 @@ class Log:
                     "the accepted event does not match the proposal's embedded event",
                 )
         return None
+
+    def _scar_check(self, payload: dict) -> tuple[RejectReason, str] | None:
+        """Refuse a re-assertion of a claim withdrawn as false, unless declared.
+
+        A scar binds two keys: the scarred belief's event digest (an exact
+        resubmission) and its claim key (a literal re-assertion in another
+        spelling). A ``rescinds`` field names the scarred event and must match
+        its claim key — that is the one declared reversal path. An empty claim
+        key is treated as absent, never as a key.
+        """
+        digest = payload["sha256"]
+        key = self._claim_key_for(digest)
+        rescinds = payload.get("rescinds")
+        if rescinds is not None:
+            target = self.get_by_hash(rescinds)
+            if target is None:
+                return (
+                    RejectReason.RESCINDS_TARGET_MISSING,
+                    f"no such event: {rescinds}",
+                )
+            if rescinds not in self._scarred_events:
+                return (
+                    RejectReason.RESCINDS_TARGET_NOT_SCARRED,
+                    f"{rescinds} was not withdrawn as false",
+                )
+            if key != self._claim_key_for(target.payload["sha256"]):
+                return (
+                    RejectReason.RESCINDS_CONTENT_MISMATCH,
+                    "the rescinding claim does not match the scarred claim",
+                )
+            if not key and digest != target.payload["sha256"]:
+                # A tokenless claim has no bag to compare: only the exact
+                # content can be the same claim.
+                return (
+                    RejectReason.RESCINDS_CONTENT_MISMATCH,
+                    "a tokenless claim can only be rescinded by exact content",
+                )
+            latest = self._latest_scar(digest, key)
+            if latest != rescinds:
+                return (
+                    RejectReason.RESCINDS_NOT_LATEST,
+                    f"a later verdict on this claim stands ({latest}); "
+                    + "rescind that one instead",
+                )
+            return None
+        if not self._scarred_events:
+            return None
+        if digest in self._scarred_content:
+            scarred = min(self._scarred_content[digest])
+            return (
+                RejectReason.SCAR_CONFLICT,
+                f"this content was withdrawn as false ({scarred}); "
+                + "add `rescinds` to reverse it",
+            )
+        if key and key in self._scarred_keys:
+            scarred = min(self._scarred_keys[key])
+            return (
+                RejectReason.SCAR_CONFLICT,
+                f"matches the scarred claim {scarred}; add `rescinds` to reverse it",
+            )
+        return None
+
+    def _claim_key_for(self, digest: str) -> tuple[str, ...]:
+        """The claim key of a belief's prose; empty when unresolvable or tokenless."""
+        try:
+            prose = self.cas.get(digest).decode("utf-8", errors="replace")
+        except (KeyError, ValueError):
+            return ()
+        return claim_key(prose)
+
+    def _latest_scar(self, digest: str, key: tuple[str, ...]) -> str | None:
+        """The scarred belief event carrying the newest verdict on this claim."""
+        candidates = set(self._scarred_content.get(digest, ()))
+        if key:
+            candidates |= self._scarred_keys.get(key, set())
+        if not candidates:
+            return None
+        return max(candidates, key=lambda event: self._scarred_seq.get(event, 0))
+
+    def _record_scar(self, target_hash: str, seq: int) -> None:
+        """Derive a scar from a ``withdraw {reason: false}`` targeting a belief."""
+        target = self.get_by_hash(target_hash)
+        if target is None or target.type != EventType.BELIEF_ADDED:
+            return
+        self._scarred_events.add(target_hash)
+        self._scarred_content.setdefault(target.payload["sha256"], set()).add(target_hash)
+        self._scarred_seq[target_hash] = max(seq, self._scarred_seq.get(target_hash, 0))
+        key = self._claim_key_for(target.payload["sha256"])
+        if key:
+            self._scarred_keys.setdefault(key, set()).add(target_hash)
 
     def _mirror_check(self, payload: dict) -> tuple[RejectReason, str] | None:
         """The mechanical mirror's entire authority (D81).
@@ -565,6 +672,10 @@ class Log:
         self._topics.clear()
         self._edges.clear()
         self._approved_proposals.clear()
+        self._scarred_events.clear()
+        self._scarred_content.clear()
+        self._scarred_keys.clear()
+        self._scarred_seq.clear()
         for event in self.events():
             self._apply(event)
 
@@ -588,6 +699,8 @@ class Log:
             self._edges.add((payload["from"], payload["to"]))
         elif event.type == EventType.WITHDRAW:
             self._unapply(payload["target"])
+            if payload.get("reason") == WithdrawReason.FALSE:
+                self._record_scar(payload["target"], event.seq)
         elif event.type == EventType.APPROVAL:
             self._approved_proposals.add(payload["proposal"])
 

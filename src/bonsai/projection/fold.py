@@ -35,9 +35,11 @@ from ..substrate.events import (
     EventType,
     FactKind,
     LinkRelation,
+    WithdrawReason,
 )
 from ..substrate.identity import Span, canonical_json, claim_id
 from ..substrate.log import Event, Log
+from ..substrate.text import claim_key
 
 __all__ = [
     "Artifact",
@@ -45,6 +47,7 @@ __all__ = [
     "Fact",
     "Fold",
     "Link",
+    "Scar",
     "Topic",
     "fold",
     "lineage_component",
@@ -106,6 +109,25 @@ class Belief:
     standing: str  # "substantiated" | "hypothesis" | "unsubstantiated" (derived)
     supersedes: str | None = None  # the belief this one replaces (D34; author-declared)
     current: bool = True  # derived: no live belief supersedes it (D34)
+    scarred_by: str | None = None  # derived: the withdrawn-as-false belief it re-asserts
+
+
+@dataclass
+class Scar:
+    """A refuted claim: a belief withdrawn with ``reason: false`` (D-SCAR).
+
+    Derived from the log on every fold, never stored. ``claim_key`` is the
+    deterministic token bag used for literal re-assertion matching; it is
+    ``None`` when the prose has no analyzable tokens (digest-only scar).
+    """
+
+    event: str  # the withdraw event hash
+    target: str  # the scarred belief event hash
+    claim_key: tuple[str, ...] | None
+    reason_text: str | None
+    author: str
+    seq: int
+    reversals: list[str] = field(default_factory=list)  # live rescinding belief events
 
 
 @dataclass
@@ -142,6 +164,7 @@ class Fold:
     sensitivity: dict[str, str | None]  # hash -> level (inherited closure)
     misc: list[str]  # item ids with zero live membership (rendering)
     superseded_by: dict[str, list[str]] = field(default_factory=dict)  # digest -> live successors (D62)
+    scars: list[Scar] = field(default_factory=list)  # refuted claims, in log order
 
 
 def membership_key(topic_id: str, item_id: str) -> str:
@@ -249,6 +272,15 @@ def resolved_items(folded: Fold, topic_id: str) -> dict[str, set[str]]:
         else:
             resolved.setdefault(item, set()).add(item)
     return resolved
+
+
+def _claim_key_of(log: Log, digest: str) -> tuple[str, ...]:
+    """The claim key of a belief's prose; empty when unresolvable or tokenless."""
+    try:
+        prose = log.cas.get(digest).decode("utf-8", errors="replace")
+    except (KeyError, ValueError):
+        return ()
+    return claim_key(prose)
 
 
 def fold(log: Log, seq: int | None = None) -> Fold:
@@ -495,6 +527,52 @@ def fold(log: Log, seq: int | None = None) -> Fold:
         for claim, target, relation, author, seq in links
     ]
 
+    # Refuted scars (D-SCAR): a belief withdrawn as false leaves a permanent,
+    # derived mark — no decay and no promotion apply. The mark binds two keys:
+    # the target event digest (exact resubmission) and the target's claim key
+    # (a literal re-assertion in another spelling). A live `rescinds` add is the
+    # one declared reversal; it links to the scar but never lifts it.
+    events_by_hash = {event.hash: event for event in events}
+    scars: list[Scar] = []
+    scar_keys: dict[tuple[str, ...], str] = {}
+    scarred_targets: set[str] = set()
+    for event in events:
+        if event.type != EventType.WITHDRAW:
+            continue
+        if event.payload.get("reason") != WithdrawReason.FALSE:
+            continue
+        target = events_by_hash.get(event.payload["target"])
+        if target is None or target.type != EventType.BELIEF_ADDED:
+            continue
+        key = _claim_key_of(log, target.payload["sha256"])
+        scars.append(
+            Scar(
+                event=event.hash,
+                target=target.hash,
+                claim_key=key or None,
+                reason_text=event.payload.get("reasonText"),
+                author=event.author,
+                seq=event.seq,
+            )
+        )
+        scarred_targets.add(target.hash)
+        if key:
+            scar_keys.setdefault(key, target.hash)
+    reversals: dict[str, list[str]] = {}
+    for event in live:
+        if (
+            event.type == EventType.BELIEF_ADDED
+            and event.payload.get("rescinds") in scarred_targets
+        ):
+            reversals.setdefault(event.payload["rescinds"], []).append(event.hash)
+    for scar in scars:
+        scar.reversals = reversals.get(scar.target, [])
+    if scar_keys:
+        for digest, belief in beliefs.items():
+            key = _claim_key_of(log, digest)
+            if key:
+                belief.scarred_by = scar_keys.get(key)
+
     return Fold(
         seq=covered,
         topics=topics,
@@ -507,4 +585,5 @@ def fold(log: Log, seq: int | None = None) -> Fold:
         sensitivity=sensitivity,
         misc=misc,
         superseded_by=superseded_by,
+        scars=scars,
     )
