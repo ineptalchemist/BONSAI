@@ -260,6 +260,67 @@ def test_tracked_with_nothing_tracked(vault, capsys):
     assert "no tracked sources" in capsys.readouterr().out
 
 
+def test_sync_preflight_commits_nothing_on_refusal(vault, capsys):
+    (vault / "b.md").write_text("untracked")
+    assert main(["--author", "human", "track", str(vault / "x.md")]) == 0
+    (vault / "x.md").write_text("changed")
+    capsys.readouterr()
+
+    # `system` may mirror only the tracked file. The untracked one is refused,
+    # so pre-flight must stop the whole batch before the first append.
+    assert (
+        main(
+            [
+                "--author",
+                "system",
+                "sync",
+                str(vault),
+                "--uri-prefix",
+                "vault",
+            ]
+        )
+        == 1
+    )
+    captured = capsys.readouterr()
+    assert "nothing committed" in captured.err
+    folded, _log = _folded()
+    assert len(folded.artifacts) == 1  # x.md's original version only
+
+
+def test_view_marks_a_tracked_artifact(vault, capsys):
+    assert main(["--author", "human", "track", str(vault / "x.md")]) == 0
+    capsys.readouterr()
+    assert main(["view", "vault/x.md"]) == 0
+    assert "tracked: yes" in capsys.readouterr().out
+
+    assert main(["view", "vault/x.md", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["tracked"] is True
+
+
+def test_view_does_not_mark_an_untracked_artifact(vault, capsys):
+    assert (
+        main(
+            [
+                "--author",
+                "human",
+                "arrive",
+                str(vault / "x.md"),
+                "--uri",
+                "vault/x.md",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert main(["view", "vault/x.md"]) == 0
+    assert "tracked: yes" not in capsys.readouterr().out
+
+    assert main(["view", "vault/x.md", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["tracked"] is False
+
+
 def test_untrack_requires_a_reason(vault):
     assert main(["--author", "human", "track", str(vault / "x.md")]) == 0
     with pytest.raises(SystemExit) as exit_info:

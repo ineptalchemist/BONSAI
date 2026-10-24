@@ -266,6 +266,13 @@ def _cmd_view(args) -> int:
     contract, log = _open(_store_root(args))
     folded = contract.fold()
     kind, obj = _resolve_ref(folded, args.ref, args.type, args.fact_kind)
+    # A state hint, computed CLI-side: it must never enter the fold or a
+    # checkpoint (C2), so the format helpers stay fold-only.
+    is_tracked = (
+        kind == "artifact"
+        and obj.source_uri is not None
+        and obj.source_uri in tracked_facts(folded)
+    )
     if args.as_json:
         if kind == "topic":
             payload = _topic_json(obj, folded, contract)
@@ -273,6 +280,7 @@ def _cmd_view(args) -> int:
             payload = _belief_json(obj, folded, contract)
         elif kind == "artifact":
             payload = _artifact_json(obj, folded, log, contract)
+            payload["tracked"] = is_tracked
         else:
             payload = _fact_json(obj, folded, log, contract)
         print(json.dumps(payload, indent=2, sort_keys=True))
@@ -283,6 +291,8 @@ def _cmd_view(args) -> int:
         print(_belief_text(obj, folded, contract, full=args.full))
     elif kind == "artifact":
         print(_artifact_text(obj, folded, log, contract, full=args.full))
+        if is_tracked:
+            print("  tracked: yes")
     else:
         print(_fact_text(obj, folded, log, contract, full=args.full))
     return EXIT_OK
