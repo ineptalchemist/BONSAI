@@ -283,6 +283,35 @@ def test_cli_fact_choice_requires_a_reason(tmp_path, capsys):
     assert "reason: 'simpler for UEFI-only'" in out
 
 
+def test_cli_choice_history_keeps_each_reason(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    for value, reason in (
+        ("systemd-boot", "UEFI-only, no config regen"),
+        ("grub", "needed legacy MBR support after all"),
+    ):
+        assert main([
+            "--root", root, "--author", "human", "fact", "boot.loader",
+            "choice", value, "--reason", reason,
+        ]) == 0
+    capsys.readouterr()
+
+    assert main(["--root", root, "view", "boot.loader", "--fact-kind", "choice"]) == 0
+    out = capsys.readouterr().out
+    assert "history (2)" in out
+    # the reversal trail keeps the "why" of every step, not just the value
+    assert "'UEFI-only, no config regen'" in out
+    assert "'needed legacy MBR support after all'" in out
+
+    assert main([
+        "--root", root, "view", "boot.loader", "--fact-kind", "choice", "--json",
+    ]) == 0
+    history = json.loads(capsys.readouterr().out)["history"]
+    assert [row["reasonText"] for row in history] == [
+        "UEFI-only, no config regen",
+        "needed legacy MBR support after all",
+    ]
+
+
 def test_cli_forks_derives_open_and_closed(tmp_path, capsys):
     root = str(tmp_path / "store")
     assert main(["--root", root, "--author", "human", "topic", "t0", "--name", "forks"]) == 0

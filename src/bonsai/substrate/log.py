@@ -6,10 +6,10 @@ and author — so history is tamper-evident and writes are serialized into one
 total order. The gate validates *before* chaining; a refused write is recorded
 as a ``rejected-claim`` event, never silently dropped.
 
-The gate keeps a small derived ledger — live artifacts, beliefs, value facts,
-topics, subtopic edges — rebuilt from the log on open. It is disposable,
-used only to answer resolvability and cycle questions at append time; the
-fold recomputes everything authoritative.
+The gate keeps a small derived ledger — live artifacts, beliefs, content
+facts (value/choice), topics, subtopic edges — rebuilt from the log on open.
+It is disposable, used only to answer resolvability and cycle questions at
+append time; the fold recomputes everything authoritative.
 """
 
 from __future__ import annotations

@@ -149,6 +149,9 @@ def _fact_history(log: Log, fact) -> list[dict]:
                 "seq": event.seq,
                 "type": str(event.type),
                 "value": payload["value"],
+                # The per-step "why" (D87): a choice's reversal trail is the
+                # point, so each step keeps the reason it was written with.
+                "reasonText": payload.get("reasonText"),
                 "author": event.author,
                 "created_at": event.created_at,
                 "live": event.hash not in withdrawn,
@@ -620,10 +623,13 @@ def _fact_text(fact, folded: Fold, log: Log, contract: Contract, *, full: bool) 
         lines.append(f"  history ({len(history)})")
         for row in history:
             status = "" if row["live"] else "  (withdrawn)"
-            lines.append(
+            line = (
                 f'    seq {row["seq"]:<5} {row["type"]:<14} '
                 f'{row["value"]!r}  {row["author"]}{status}'
             )
+            if row["reasonText"]:
+                line += f'  -- {row["reasonText"]!r}'
+            lines.append(line)
     return "\n".join(lines)
 
 
