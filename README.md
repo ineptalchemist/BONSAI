@@ -37,8 +37,9 @@ model; there is no slot layer to reconcile.)
   correction is an append, and every refused write is recorded as a
   `rejected-claim`, never dropped.
 - **Artifacts carry a provenance kind** — `source` (primary material), `note`
-  (human commentary), `decision` (an authored act), `schema` (agent-authored
-  reader guidance) — optional, per arrival. The kind is what keeps "the paper"
+  (human commentary), `decision` (records a choice and its reasoning),
+  `schema` (agent-authored reader guidance) — optional, per arrival. The kind
+  is what keeps "the paper"
   and "your notes about it" distinguishable without splitting tiers. A kind can
   be changed without touching identity: `rekind` appends a kind-carrying arrival
   and the fold takes the latest one (D60), leaving the bytes, digest, links, and
@@ -433,7 +434,7 @@ which case the bytes are re-arrived, a fresh add that leaves the withdraw and
 its scar in the log). It is manual by design — run it at
 checkpoints; the same command on a timer would make it automatic. `--kind`
 classifies new or unclassified documents: `source` for primary material,
-`note` for your own commentary, `decision` for authored acts, `schema` for
+`note` for your own commentary, `decision` for choices and their reasoning, `schema` for
 agent-authored guidance. A changed version inherits its document's kind, so
 `--kind` no longer re-stamps an already-classified document; `--kind-all`
 forces a kind across every document in the tree, including a kind-only arrival
