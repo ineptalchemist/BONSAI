@@ -132,6 +132,15 @@ RELAXABLE_KEYS: tuple[tuple, ...] = (
     (Actor.AGENT, EventType.WITHDRAW),
 )
 
+#: The rows that move in one direction only: no preset lifts a choice to
+#: ``allow`` (D87), but ``forbidden`` clears it all the same. A forbidden Trunk
+#: promises no approvable agent content proposals (D85); leaving these pinned
+#: would make a choice the one content proposal it still queues.
+PROPOSAL_ONLY_KEYS: tuple[tuple, ...] = (
+    (Actor.AGENT, EventType.FACT_ADDED, FactKind.CHOICE.value),
+    (Actor.AGENT, EventType.FACT_REPLACED, FactKind.CHOICE.value),
+)
+
 
 def effective_policy(preset: str) -> Policy:
     """The effective policy under a named agent preset.
@@ -139,14 +148,15 @@ def effective_policy(preset: str) -> Policy:
     ``suggestions`` is :data:`DEFAULT_POLICY` verbatim (the eight agent content
     rows stay ``require-approval``); ``first-party`` lifts them to ``allow``;
     ``forbidden`` clears them. The pinned rows — ``policy-set`` by an agent,
-    ``approval``, ``sensitivity-mark``, and every human/root row — are
-    untouched by construction, because they are outside ``RELAXABLE_KEYS``.
+    ``approval``, ``sensitivity-mark``, and every human/root row — are outside
+    both sets, so no preset moves them. :data:`PROPOSAL_ONLY_KEYS` moves one way
+    only: ``forbidden`` clears it, no preset lifts it.
     """
     if preset not in (member.value for member in Preset):
         raise ValueError(f"unknown preset: {preset!r}")
     policy = dict(DEFAULT_POLICY)
     if preset == Preset.FORBIDDEN:
-        for key in RELAXABLE_KEYS:
+        for key in (*RELAXABLE_KEYS, *PROPOSAL_ONLY_KEYS):
             policy.pop(key, None)
     elif preset == Preset.FIRST_PARTY:
         for key in RELAXABLE_KEYS:

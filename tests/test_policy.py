@@ -15,6 +15,7 @@ import pytest
 from bonsai.cli import main
 from bonsai.projection.fold import membership_key
 from bonsai.substrate.authority import (
+    PROPOSAL_ONLY_KEYS,
     RELAXABLE_KEYS,
     Actor,
     effective_policy,
@@ -52,6 +53,31 @@ def test_forbidden_clears_every_relaxable_row():
     policy = effective_policy(Preset.FORBIDDEN)
     for key in RELAXABLE_KEYS:
         assert policy_decision(policy, *key) is None, key
+
+
+def test_forbidden_clears_choice_proposals_too():
+    """`forbidden` promises no approvable agent proposals, choices included.
+
+    A choice is never lifted (D87), but leaving its rows pinned would make it
+    the one content proposal a forbidden Trunk still queues for approval (D85).
+    """
+    policy = effective_policy(Preset.FORBIDDEN)
+    for key in PROPOSAL_ONLY_KEYS:
+        assert policy_decision(policy, *key) is None, key
+
+
+def test_forbidden_refuses_an_agent_choice_outright(log):
+    assert isinstance(_set(log, "forbidden"), Accept)
+    result = log.append(
+        {
+            "type": "fact-added",
+            "payload": {"claim": "k", "kind": "choice", "value": "v", "reasonText": "r"},
+        },
+        "agent",
+    )
+    assert isinstance(result, Reject)
+    # refused, not queued: `queue` lists approval-required refusals only
+    assert result.reason is RejectReason.FORBIDDEN
 
 
 def test_suggestions_keeps_the_default_verdicts():
