@@ -192,11 +192,12 @@ def _cmd_forks(args) -> int:
         return EXIT_OK
     if len(roots) > 1:
         listed = ", ".join(_short(root, args.full) for root in roots)
-        print(
+        # An ambiguous root is an unresolvable reference: report it on stderr
+        # with the usage exit code, so `--json` never emits prose on stdout.
+        raise CliError(
             f"{len(roots)} topics are named `{FORK_ROOT_NAME}` ({listed}); "
             "rename or withdraw all but one"
         )
-        return EXIT_REFUSED
     items = forks(folded)
     if args.as_json:
         print(

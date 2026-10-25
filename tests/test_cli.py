@@ -312,6 +312,22 @@ def test_cli_choice_history_keeps_each_reason(tmp_path, capsys):
     ]
 
 
+def test_cli_forks_refuses_an_ambiguous_root(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    for topic_id in ("t0", "t1"):
+        assert main([
+            "--root", root, "--author", "human", "topic", topic_id, "--name", "forks",
+        ]) == 0
+    capsys.readouterr()
+
+    # refused as an unresolvable reference: stderr and exit 2, and `--json`
+    # never emits prose on stdout
+    assert main(["--root", root, "forks", "--json"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "named `forks`" in captured.err
+
+
 def test_cli_forks_derives_open_and_closed(tmp_path, capsys):
     root = str(tmp_path / "store")
     assert main(["--root", root, "--author", "human", "topic", "t0", "--name", "forks"]) == 0
