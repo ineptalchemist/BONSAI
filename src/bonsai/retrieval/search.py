@@ -28,8 +28,9 @@ ever demands one, it slots behind ``recall`` rather than here, so search results
 can never depend on whether an index exists.
 
 A hit names the *field* that matched (``prose``, ``source_uri``, ``claim``,
-``value``, ``id``, ``name``) and carries a clipped snippet around the first
-match for prose, or the matched value itself for short fields. Sensitivity is
+``value``, ``reasonText``, ``id``, ``name``) and carries a clipped snippet
+around the first match for prose, or the matched value itself for short
+fields. Sensitivity is
 surfaced, never filtered: withholding is the policy layer's job (taproot), not a
 search concern.
 """

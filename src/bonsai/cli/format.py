@@ -789,7 +789,9 @@ def _search_line(hit, full: bool) -> str:
             f'  "{hit.snippet}"{_sensitivity_suffix(hit.sensitivity)}'
         )
     if hit.type == "fact":
-        detail = f'  "{hit.snippet}"' if hit.snippet else ""
+        # The snippet adds information only when the reason matched; for a
+        # claim or value match it would just repeat what the line already says.
+        detail = f'  "{hit.snippet}"' if hit.matched_field == "reasonText" else ""
         return (
             f"fact      {hit.claim} = {hit.value!r}{detail}"
             f"{_sensitivity_suffix(hit.sensitivity)}"
