@@ -11,9 +11,10 @@ otherwise it is open. Only a **decision artifact** closes a fork — a keyed
 choice with its reasoning in a document.
 
 Filings follow the same lineage rule the rest of the projection uses (D63): the
-filed version resolves to its live head, so filing a superseded version still
-closes the fork and reports the head. Each closing decision carries its author,
-so a reader can tell a human-committed closure from an agent-authored one.
+filed version resolves to its live head — even when that filed version was
+later withdrawn — so filing a superseded version still closes the fork and
+reports the head. Each closing decision carries its author, so a reader can
+tell a human-committed closure from an agent-authored one.
 
 Nothing is stored — the status is a pure function of the fold, so "what's still
 open" is a query, never a hand-maintained table.
@@ -24,7 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..substrate.events import ArtifactKind
-from .fold import Fold, resolved_items
+from .fold import Fold, artifact_heads
 
 __all__ = ["FORK_ROOT_NAME", "Fork", "ForkDecision", "fork_root", "fork_roots", "forks"]
 
@@ -69,6 +70,22 @@ def fork_root(folded: Fold) -> str | None:
     return roots[0] if len(roots) == 1 else None
 
 
+def _filed_heads(folded: Fold, topic_id: str) -> dict[str, set[str]]:
+    """A fork topic's filings resolved to their live lineage heads (D63).
+
+    The walk starts from the filed digest even when that version was later
+    withdrawn: a version belongs to its document, so a live successor still
+    means the document is filed. The value is the set of digests that were
+    *filed*, kept as provenance. A non-artifact filing resolves to itself and
+    is dropped by the kind check downstream.
+    """
+    resolved: dict[str, set[str]] = {}
+    for item in folded.membership.get(topic_id, ()):
+        for head in artifact_heads(folded, item):
+            resolved.setdefault(head, set()).add(item)
+    return resolved
+
+
 def forks(folded: Fold) -> list[Fork]:
     """Every fork as ``(topic, name, closing decisions)``, ordered by name then id."""
     root = fork_root(folded)
@@ -85,7 +102,7 @@ def forks(folded: Fold) -> list[Fork]:
                 author=folded.artifacts[head].author,
                 filed=tuple(sorted(filed)),
             )
-            for head, filed in sorted(resolved_items(folded, topic_id).items())
+            for head, filed in sorted(_filed_heads(folded, topic_id).items())
             if head in folded.artifacts
             and folded.artifacts[head].kind is ArtifactKind.DECISION
         )

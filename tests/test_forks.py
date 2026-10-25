@@ -135,6 +135,35 @@ def test_a_filed_version_resolves_to_its_head(log, cas):
     assert item.decisions[0].filed == (v1,)  # the filing is kept as provenance
 
 
+def test_a_withdrawn_filed_version_still_closes_through_its_head(log, cas):
+    """D63: a filing follows the document, so a live successor still counts."""
+    topic(log, "t0", FORK_ROOT_NAME)
+    topic(log, "D1", "storage format")
+    subtopic(log, "t0", "D1")
+
+    v1 = arrive(log, cas, b"decision v1", "decision", uri="d.md")
+    v2 = arrive(log, cas, b"decision v2", "decision", uri="d.md", supersedes=v1)
+    file_under(log, "D1", v1)
+
+    arrival = next(
+        event
+        for event in log.events()
+        if event.type.value == "artifact-arrived" and event.payload["sha256"] == v1
+    )
+    assert isinstance(
+        log.append(
+            {"type": "withdraw", "payload": {"target": arrival.hash, "reason": "replaced"}},
+            "human",
+        ),
+        Accept,
+    )
+
+    item = {i.topic_id: i for i in forks(fold(log))}["D1"]
+    assert item.closed
+    assert [entry.digest for entry in item.decisions] == [v2]
+    assert item.decisions[0].filed == (v1,)
+
+
 def test_a_choice_fact_does_not_close_a_fork(log, cas):
     """A fork is closed by a decision *document*; an inline choice is not one."""
     topic(log, "t0", FORK_ROOT_NAME)
