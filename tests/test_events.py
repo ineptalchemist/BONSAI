@@ -20,7 +20,7 @@ VALID: dict[str, dict] = {
     },
     "approval": {"proposal": H, "event": H},
     "belief-added": {"sha256": H},
-    "fact-added": {"claim": "some.key", "kind": "decision", "value": "chose X"},
+    "fact-added": {"claim": "some.key", "kind": "name", "value": "chose X"},
     "fact-replaced": {"claim": "some.key", "kind": "value", "value": 1, "cites": [_pointer()]},
     "link": {"claim": H, "target": _pointer(), "relation": "supports"},
     "edge": {"from": "topic-a", "to": "topic-b", "relation": "subtopic"},
@@ -55,7 +55,7 @@ def test_non_dict_payload_rejected():
 
 def test_missing_required_fields():
     assert validate_event("belief-added", {}) != []
-    assert validate_event("fact-added", {"kind": "decision", "value": 1}) != []
+    assert validate_event("fact-added", {"kind": "name", "value": 1}) != []
     assert validate_event("edge", {"from": "a", "relation": "subtopic"}) != []
     assert validate_event("topic-create", {}) != []
     assert validate_event("topic-create", {"id": ""}) != []
@@ -100,18 +100,45 @@ def test_topic_id_differs_from_name():
 
 
 def test_value_must_be_scalar():
-    assert validate_event("fact-added", {"claim": "k", "kind": "decision", "value": ["list"]}) != []
-    assert validate_event("fact-added", {"claim": "k", "kind": "decision", "value": None}) == []
+    assert validate_event("fact-added", {"claim": "k", "kind": "name", "value": ["list"]}) != []
+    assert validate_event("fact-added", {"claim": "k", "kind": "name", "value": None}) == []
 
 
 def test_value_must_be_finite():
     for bad in (float("nan"), float("inf"), float("-inf")):
-        errors = validate_event("fact-added", {"claim": "k", "kind": "decision", "value": bad})
+        errors = validate_event("fact-added", {"claim": "k", "kind": "name", "value": bad})
         assert errors, bad
         assert any("finite" in error.message for error in errors)
     # a finite float and an integer are still accepted
-    assert validate_event("fact-added", {"claim": "k", "kind": "decision", "value": 1.5}) == []
-    assert validate_event("fact-added", {"claim": "k", "kind": "decision", "value": 2}) == []
+    assert validate_event("fact-added", {"claim": "k", "kind": "name", "value": 1.5}) == []
+    assert validate_event("fact-added", {"claim": "k", "kind": "name", "value": 2}) == []
+
+
+def test_decision_fact_kind_is_retired():
+    """D86: `decision` stays readable but is refused as a new write."""
+    errors = validate_event("fact-added", {"claim": "k", "kind": "decision", "value": "x"})
+    assert errors
+    assert any(error.reason.value == "fact-kind-retired" for error in errors)
+
+
+def test_choice_fact_requires_a_reason():
+    """D87: a choice is keyed chosen state; the reasoning is mandatory."""
+    ok = {"claim": "k", "kind": "choice", "value": "x", "reasonText": "because y"}
+    assert validate_event("fact-added", ok) == []
+    assert validate_event("fact-added", {**ok, "cites": [_pointer()]}) == []
+    assert validate_event("fact-replaced", ok) == []
+
+    missing = {key: value for key, value in ok.items() if key != "reasonText"}
+    errors = validate_event("fact-added", missing)
+    assert errors
+    assert any(e.reason.value == "fact-choice-requires-reason" for e in errors)
+
+    assert validate_event("fact-added", {**ok, "reasonText": ""}) != []
+    assert validate_event("fact-added", {**ok, "reasonText": None}) != []
+    # inline reasoning belongs only to a choice
+    assert validate_event(
+        "fact-added", {"claim": "k", "kind": "name", "value": "x", "reasonText": "y"}
+    ) != []
 
 
 def test_specific_reject_reasons_surface():

@@ -98,6 +98,11 @@ DEFAULT_POLICY: Policy = {
     (Actor.AGENT, EventType.FACT_REPLACED, FactKind.MEMBERSHIP.value): "require-approval",
     (Actor.AGENT, EventType.FACT_ADDED, FactKind.TRACK.value): "require-approval",
     (Actor.AGENT, EventType.FACT_REPLACED, FactKind.TRACK.value): "require-approval",
+    # A choice is a commitment: an agent may *propose* one (queued), never
+    # write it, and no preset lifts it (it is deliberately outside
+    # RELAXABLE_KEYS below) — D87.
+    (Actor.AGENT, EventType.FACT_ADDED, FactKind.CHOICE.value): "require-approval",
+    (Actor.AGENT, EventType.FACT_REPLACED, FactKind.CHOICE.value): "require-approval",
     (Actor.AGENT, EventType.POLICY_SET): "require-approval",
 }
 
@@ -108,9 +113,12 @@ DEFAULT_POLICY: Policy = {
 # This is the D68 relaxable set: the eight suggestion-shaped rows (which default
 # to ``require-approval``) plus ``subtopic`` edges and ``withdraw`` (which
 # default to forbidden). ``first-party`` lifts them to ``allow``; it does *not*
-# hand an agent the registry (value/decision/name facts) or topic creation, and
+# hand an agent the registry (value/choice/name facts) or topic creation, and
 # the gate's ownership checks confine ``withdraw``/``supersedes`` to the agent's
 # own writes.
+#
+# ``choice`` is deliberately **not** here (D87): an agent may propose one via the
+# queue, but a commitment stays human, even in a first-party Trunk.
 RELAXABLE_KEYS: tuple[tuple, ...] = (
     (Actor.AGENT, EventType.ARTIFACT_ARRIVED),
     (Actor.AGENT, EventType.BELIEF_ADDED),

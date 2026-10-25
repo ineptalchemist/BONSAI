@@ -128,9 +128,9 @@ def _artifact_by_uri(folded: Fold, ref: str):
 def _live_item_ids(folded: Fold, *, artifacts_only: bool) -> set[str]:
     """The content ids a membership item or artifact ref may name.
 
-    ``link`` accepts artifacts, beliefs, and content facts (value/decision);
-    ``rekind`` accepts artifacts only. Membership and name claim ids are
-    organizational records, never items.
+    ``link`` accepts artifacts, beliefs, and content facts (value/choice, plus a
+    legacy decision); ``rekind`` accepts artifacts only. Membership, name, and
+    track claim ids are organizational records, never items.
     """
     ids = set(folded.artifacts)
     if not artifacts_only:
@@ -138,7 +138,7 @@ def _live_item_ids(folded: Fold, *, artifacts_only: bool) -> set[str]:
         ids.update(
             claim
             for kind, claim in folded.facts
-            if kind in (FactKind.VALUE, FactKind.DECISION)
+            if kind in (FactKind.VALUE, FactKind.CHOICE, FactKind.DECISION)
         )
     return ids
 
@@ -235,7 +235,8 @@ def _resolve_item(
 
     Order: an exact live id, a unique hex prefix, then a source URI. Identity
     wins over a path label. A full digest is validated for liveness; it is
-    never prefix-guessed. Facts are content facts only (value/decision).
+    never prefix-guessed. Facts are content facts only (value/choice, plus a
+    legacy decision).
     ``live_by_uri`` is the live-arrival map (``_live_arrivals_by_uri``); it is
     the only URI index that sees a second URI carrying an existing digest.
     """
@@ -336,7 +337,7 @@ def _resolve_ref(
         lines.extend(f"  {_match_label(kind, obj)}" for kind, obj in matches)
         hint = "--type topic|artifact|belief|fact"
         if any(kind == "fact" for kind, _ in matches):
-            hint += " --fact-kind value|decision|membership|name"
+            hint += " --fact-kind value|choice|decision|membership|name"
         lines.append(f"narrow it with {hint}")
         raise CliError("\n".join(lines))
     if not matches:

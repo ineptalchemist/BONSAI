@@ -47,15 +47,21 @@ def test_fold_prefix_equals_the_prefix_folded_on_its_own(tmp_path):
     contract = Contract(cas, log)
 
     contract.append({"type": "topic-create", "payload": {"id": "t1", "name": "One"}}, "human")
+    digest = contract.put(b"evidence")
+    assert isinstance(
+        contract.append({"type": "artifact-arrived", "payload": {"sha256": digest}}, "human"),
+        Accept,
+    )
+    cite = [{"hash": digest, "offset": 0, "length": 1}]
     cut_event = contract.append(
-        {"type": "fact-added", "payload": {"claim": "k", "kind": "decision", "value": "first"}},
+        {"type": "fact-added", "payload": {"claim": "k", "kind": "value", "value": "first", "cites": cite}},
         "human",
     )
     assert isinstance(cut_event, Accept)
     cut = cut_event.event.seq
     # a *mutating* later write, so truncation has to matter
     contract.append(
-        {"type": "fact-added", "payload": {"claim": "k", "kind": "decision", "value": "second"}},
+        {"type": "fact-added", "payload": {"claim": "k", "kind": "value", "value": "second", "cites": cite}},
         "human",
     )
 
@@ -70,8 +76,8 @@ def test_fold_prefix_equals_the_prefix_folded_on_its_own(tmp_path):
     truncated = contract.fold(cut)
     assert truncated.seq == cut
     assert truncated == fold(prefix_log)  # the criterion, for real
-    assert truncated.facts[(FactKind.DECISION, claim_id("k"))].value == "first"
-    assert contract.fold().facts[(FactKind.DECISION, claim_id("k"))].value == "second"
+    assert truncated.facts[(FactKind.VALUE, claim_id("k"))].value == "first"
+    assert contract.fold().facts[(FactKind.VALUE, claim_id("k"))].value == "second"
 
 
 def test_put_and_append_through_contract(contract):

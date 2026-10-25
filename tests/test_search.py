@@ -78,7 +78,7 @@ def test_matches_artifact_source_uri(log, cas, contract):
 
 
 def test_matches_fact_claim(log, cas, contract):
-    fact(log, "paper.count", "decision", "three")
+    fact(log, "paper.count", "name", "three")
     hits = search(fold(log), contract.resolve, "count")
     assert len(hits) == 1
     assert hits[0].type == "fact"
@@ -87,7 +87,7 @@ def test_matches_fact_claim(log, cas, contract):
 
 
 def test_matches_fact_value(log, cas, contract):
-    fact(log, "paper.count", "decision", "three")
+    fact(log, "paper.count", "name", "three")
     hits = search(fold(log), contract.resolve, "three")
     assert len(hits) == 1
     assert hits[0].matched_field == "value"

@@ -71,6 +71,9 @@ def test_pinned_rows_survive_first_party():
     assert policy_decision(policy, "agent", "fact-added", "value") is None
     assert policy_decision(policy, "agent", "fact-added", "decision") is None
     assert policy_decision(policy, "agent", "fact-added", "name") is None
+    # A choice is proposal-only at every preset (D87): never lifted to allow.
+    assert policy_decision(policy, "agent", "fact-added", "choice") == "require-approval"
+    assert policy_decision(policy, "agent", "fact-replaced", "choice") == "require-approval"
     assert policy_decision(policy, "agent", "topic-create") is None
     # Human/root rows are untouched by construction.
     assert policy_decision(policy, "human", "withdraw") == "allow"

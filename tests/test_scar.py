@@ -79,7 +79,7 @@ def test_withdraw_false_on_a_fact_does_not_scar(log, cas):
     result = log.append(
         {
             "type": "fact-added",
-            "payload": {"claim": "deploy-day", "kind": "decision", "value": "Friday"},
+            "payload": {"claim": "deploy-day", "kind": "name", "value": "Friday"},
         },
         "human",
     )

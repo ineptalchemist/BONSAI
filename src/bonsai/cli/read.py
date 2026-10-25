@@ -16,6 +16,7 @@ import sys
 
 from ..projection.conventions import check, check_topic
 from ..projection.fold import resolved_items, tracked_facts
+from ..projection.forks import FORK_ROOT_NAME, fork_roots, forks
 from ..projection.graph import to_dot, to_mermaid, to_tree, topic_graph
 from ..projection.schema import schema_filings
 from ..retrieval.recall import K1, WEIGHTS, B, recall_result
@@ -178,6 +179,67 @@ def _cmd_edges(args) -> int:
             f"{row['relation']:<9} {row['from']} -> {row['to']}  "
             f"{row['author']}{orphan}"
         )
+    return EXIT_OK
+
+
+def _cmd_forks(args) -> int:
+    """List open and closed design forks, derived from the topic DAG (D89)."""
+    contract, _ = _open(_store_root(args))
+    folded = contract.fold()
+    roots = fork_roots(folded)
+    if not roots:
+        print(f"no `{FORK_ROOT_NAME}` topic; nothing to derive")
+        return EXIT_OK
+    if len(roots) > 1:
+        listed = ", ".join(_short(root, args.full) for root in roots)
+        print(
+            f"{len(roots)} topics are named `{FORK_ROOT_NAME}` ({listed}); "
+            "rename or withdraw all but one"
+        )
+        return EXIT_REFUSED
+    items = forks(folded)
+    if args.as_json:
+        print(
+            json.dumps(
+                {
+                    "seq": folded.seq,
+                    "forks": [
+                        {
+                            "id": item.topic_id,
+                            "name": item.name,
+                            "closed": item.closed,
+                            "decisions": [
+                                {
+                                    "digest": decision.digest,
+                                    "author": decision.author,
+                                    "filed": list(decision.filed),
+                                }
+                                for decision in item.decisions
+                            ],
+                        }
+                        for item in items
+                    ],
+                },
+                indent=2,
+                sort_keys=True,
+            )
+        )
+        return EXIT_OK
+
+    if not items:
+        print("no forks")
+        return EXIT_OK
+    open_forks = [item for item in items if not item.closed]
+    closed = [item for item in items if item.closed]
+    print(f"forks ({len(items)}): {len(open_forks)} open, {len(closed)} closed")
+    for item in open_forks:
+        print(f"  open    {item.topic_id:<8} {item.name or ''}".rstrip())
+    for item in closed:
+        decisions = ", ".join(
+            f"{_short(decision.digest, args.full)} ({decision.author})"
+            for decision in item.decisions
+        )
+        print(f"  closed  {item.topic_id:<8} {item.name or ''}  <- {decisions}".rstrip())
     return EXIT_OK
 
 

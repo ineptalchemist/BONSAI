@@ -12,8 +12,8 @@ from bonsai.projection.checkpoint import (
 )
 from bonsai.projection.fold import fold, membership_key
 from bonsai.substrate.cas import CAS
-from bonsai.substrate.events import ArtifactKind
-from bonsai.substrate.identity import sha256_hex
+from bonsai.substrate.events import ArtifactKind, FactKind
+from bonsai.substrate.identity import canonical_json, claim_id, sha256_hex
 from bonsai.substrate.log import Accept, Log
 
 
@@ -198,3 +198,73 @@ def test_checkpoint_round_trips_schema_kind(log, cas):
     restored = load_checkpoint(data)
     assert restored == folded
     assert restored.artifacts[digest].kind is ArtifactKind.SCHEMA
+
+
+def test_choice_reason_round_trips(log, cas):
+    assert isinstance(
+        log.append(
+            {
+                "type": "fact-added",
+                "payload": {
+                    "claim": "boot",
+                    "kind": "choice",
+                    "value": "systemd-boot",
+                    "reasonText": "simpler for UEFI-only",
+                },
+            },
+            "human",
+        ),
+        Accept,
+    )
+    folded = fold(log)
+    data = save_checkpoint(folded, log.head().hash)
+    restored = load_checkpoint(data)
+    assert restored.facts[(FactKind.CHOICE, claim_id("boot"))].reason_text == (
+        "simpler for UEFI-only"
+    )
+    assert verify_checkpoint(data, log) is True
+
+
+def test_a_checkpoint_written_before_reason_text_loads(log, cas):
+    assert isinstance(
+        log.append(
+            {
+                "type": "fact-added",
+                "payload": {
+                    "claim": "boot",
+                    "kind": "choice",
+                    "value": "systemd-boot",
+                    "reasonText": "simpler for UEFI-only",
+                },
+            },
+            "human",
+        ),
+        Accept,
+    )
+    document = json.loads(save_checkpoint(fold(log), log.head().hash))
+    for record in document["fold"]["facts"]:
+        record.pop("reason_text", None)
+    restored = load_checkpoint(canonical_json(document))
+    assert restored.facts[(FactKind.CHOICE, claim_id("boot"))].reason_text is None
+
+
+def test_a_non_string_reason_text_is_malformed(log, cas):
+    assert isinstance(
+        log.append(
+            {
+                "type": "fact-added",
+                "payload": {
+                    "claim": "boot",
+                    "kind": "choice",
+                    "value": "systemd-boot",
+                    "reasonText": "simpler for UEFI-only",
+                },
+            },
+            "human",
+        ),
+        Accept,
+    )
+    document = json.loads(save_checkpoint(fold(log), log.head().hash))
+    document["fold"]["facts"][0]["reason_text"] = ["not", "a", "string"]
+    with pytest.raises(ValueError):
+        load_checkpoint(canonical_json(document))

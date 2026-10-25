@@ -18,8 +18,10 @@ BM25F `recall` make the store usable on its own, and several independent stores 
 **Trunks** — can be named and switched (`plant`/`climb`/`chop`), each with a
 `check` audit of its schema conventions, and a per-Trunk agent authority preset
 (`policy --set forbidden|suggestions|first-party`) decides what an agent may
-write there. Deferred deliberately: packing/compression, tenant namespacing,
-author attestation, and the taproot integration.
+write there. A reasoned `choice` fact records keyed *chosen* state with a
+mandatory `reasonText`, and `forks` derives the open/closed design questions
+from the topic DAG. Deferred deliberately: packing/compression, tenant
+namespacing, author attestation, and the taproot integration.
 (`reconcile` is not deferred — it was retired with the 2026-10-05 content
 model; there is no slot layer to reconcile.)
 
@@ -62,10 +64,13 @@ model; there is no slot layer to reconcile.)
   *hypothesis*; links but no live support → *unsubstantiated*. Refuting or
   withdrawing an artifact moves a belief to *unsubstantiated* without writing
   anything to the belief itself.
-- **Facts are the keyed registry** — `value` / `decision` / `membership` /
+- **Facts are the keyed registry** — `value` / `choice` / `membership` /
   `name` / `track`. Latest wins per `(kind, claim key)`, with replacement
-  history in the log. A `value` fact must cite a live artifact; `track` is an
-  organizational flag (`value: true`) naming a watched source URI.
+  history in the log. A `value` fact records *observed* state and must cite a
+  live artifact; a `choice` fact records *chosen* state and must carry a
+  non-empty `reasonText` (cites optional); `track` is an organizational flag
+  (`value: true`) naming a watched source URI. `decision` is retired from the
+  fact kinds (D86) and kept only as a read alias; a decision is an artifact.
 - **Tracking is a fact; mirroring is mechanical.** A live `track` fact marks a
   source URI as watched; `refresh` copies changed bytes as ordinary
   `artifact-arrived` events authored by **`system`** — a side-channel actor
@@ -141,6 +146,7 @@ substrate -> projection -> retrieval -> contract -> cli
 | `src/bonsai/projection/schema.py` | derives a topic's schema document from its filings (lineage-head aware) |
 | `src/bonsai/projection/conventions.py` | the read-only schema-convention and lineage audit behind `check` |
 | `src/bonsai/projection/graph.py` | the topic DAG rendered as Mermaid or Graphviz DOT |
+| `src/bonsai/projection/forks.py` | the derived open/closed design-fork view (D89) |
 | **`retrieval/`** | terms in, candidates out |
 | `src/bonsai/retrieval/text.py` | the tokenizer and `ANALYZER_VERSION` — one definition of a term |
 | `src/bonsai/retrieval/corpus.py` | one record walker, the field vocabulary, corpus statistics |
@@ -173,6 +179,8 @@ uv run bonsai fold                            # the picture for eyes; --json for
 uv run bonsai graph                           # the topic DAG as Mermaid (Obsidian renders it)
 uv run bonsai graph --format dot              # Graphviz DOT, for `dot -Tsvg`
 uv run bonsai graph --format tree             # plain-text tree, no renderer needed
+uv run bonsai --author human fact boot.loader choice systemd-boot --reason "UEFI-only, no config regen"
+uv run bonsai forks                           # open/closed design questions, derived from `forks`
 uv run bonsai log --tail 20
 uv run bonsai verify
 uv run bonsai check                            # audit schema conventions
@@ -277,9 +285,20 @@ edge events with their event hashes — removal is
 An edge whose topic was withdrawn is marked `(orphaned)`. Re-adding an edge is
 allowed: the fold shows one relationship, `edges` shows every event.
 
+`forks` derives the design register's open questions from the same DAG: the
+**subtopics of the topic named `forks`** are the forks, and a fork is **closed**
+when a decision artifact is filed under it (membership), **open** otherwise. Only
+a `decision` *document* closes a fork — a `choice` fact does not, because a fork
+is closed by a recorded choice with its reasoning in a document. Status is
+computed from the fold and never stored, so the ledger's open-fork list can be a
+generated view instead of a hand-edited table. Each closing decision reports its
+author (a human commitment reads differently from an agent-authored one). An
+ambiguous `forks` name is refused, not guessed; `--json` for a machine reader and
+`--full` for whole digests.
+
 `link <topic> <item>` records membership. The item resolves like a read
 reference — an artifact or belief digest, a unique prefix, a source URI, or a
-`value`/`decision` fact claim id. A full digest is checked against the live
+`value`/`choice` fact claim id (or a legacy `decision`). A full digest is checked against the live
 fold, so a dead or unknown handle is refused rather than filed. `unlink <topic>
 <item> --reason replaced|false` withdraws **every** live membership event for
 the pair; withdrawing only the newest would let an older duplicate resurrect
@@ -302,7 +321,7 @@ because one command would queue N proposals.
 
 The evidence relation is the separate `cite` verb: `cite <claim> <artifact>
 --offset N --length M [--relation supports|contradicts]` appends a `link` event
-grounding a belief or value-fact claim in a span of an artifact. The vocabulary
+grounding a belief, value-fact, or choice-fact claim in a span of an artifact. The vocabulary
 is deliberate — an item is *linked into* a topic (a membership fact), while a
 claim *cites* a span (a `link` event).
 
@@ -313,7 +332,8 @@ version is filed. A citation stays bound to the version it cites — the fold
 reports `stale supports` when that version is no longer current.
 
 An agent write the policy gates — an artifact arrival (of any kind), a belief,
-a link, a `see-also` edge, a membership fact — is refused (`approval-required`)
+a link, a `see-also` edge, a membership fact, or a `choice` fact (proposal-only
+at every preset, including `first-party`) — is refused (`approval-required`)
 and **recorded** as a
 `rejected-claim` proposal carrying the event and its submitter. The refusal
 names the proposal and the command that resolves it, so no `queue` lookup is
@@ -334,7 +354,8 @@ accepted event. Approval is not a bypass: a proposal whose target was withdrawn
 in the meantime fails when the gate re-runs and stays queued.
 
 `search <query>` finds records whose text matches the query — belief prose,
-artifact prose and source URIs, fact claims and values, topic ids and names —
+artifact prose and source URIs, fact claims, values, and choice reasons, topic
+ids and names —
 and reports each hit with the field that matched and a snippet. It is still a
 **filter, not a ranker**: results come back in a fixed order (type, then most
 recent first), and nothing on the read path calls a model.

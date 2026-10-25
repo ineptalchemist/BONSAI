@@ -68,7 +68,7 @@ def fact(log: Log, claim: str, kind: str, value, cites=None) -> None:
 def test_records_cover_every_pool(log, cas, contract):
     believe(log, cas, "belief prose")
     arrive(log, cas, b"artifact prose", "papers/x.txt", "source")
-    fact(log, "paper.count", "decision", "three")
+    fact(log, "paper.count", "name", "three")
     topic(log, "retrieval", "Retrieval")
     folded = fold(log)
 
@@ -79,7 +79,7 @@ def test_records_cover_every_pool(log, cas, contract):
 def test_field_mapping(log, cas, contract):
     believe(log, cas, "belief prose")
     arrive(log, cas, b"artifact prose", "papers/x.txt", "source")
-    fact(log, "paper.count", "decision", "three")
+    fact(log, "paper.count", "name", "three")
     topic(log, "retrieval", "Retrieval")
     folded = fold(log)
 
@@ -108,6 +108,29 @@ def test_topic_record_carries_the_name_edits(log, cas, contract):
     assert record.fields["name"] == ["Gamma", "Beta"]
 
 
+def test_choice_fact_exposes_its_reason_to_search(log, cas, contract):
+    assert isinstance(
+        log.append(
+            {
+                "type": "fact-added",
+                "payload": {
+                    "claim": "boot",
+                    "kind": "choice",
+                    "value": "systemd-boot",
+                    "reasonText": "simpler for UEFI-only",
+                },
+            },
+            "human",
+        ),
+        Accept,
+    )
+    record = next(r for r in records(fold(log), contract.resolve) if r.type == "fact")
+    assert record.key.startswith("choice:")
+    assert record.fields["claim"] == ["boot"]
+    assert record.fields["value"] == ["systemd-boot"]
+    assert record.fields["reasonText"] == ["simpler for UEFI-only"]
+
+
 def test_membership_facts_are_not_records(log, cas, contract):
     topic(log, "retrieval")
     fact(log, '["retrieval", "abc"]', "membership", "abc")
@@ -118,7 +141,8 @@ def test_membership_facts_are_not_records(log, cas, contract):
 
 
 def test_facts_of_different_kinds_get_distinct_keys(log, cas, contract):
-    fact(log, "same.claim", "decision", "one")
+    digest = arrive(log, cas, b"evidence")
+    fact(log, "same.claim", "value", "one", cites=[{"hash": digest, "offset": 0, "length": 1}])
     fact(log, "same.claim", "name", "two")
     folded = fold(log)
 
@@ -126,7 +150,7 @@ def test_facts_of_different_kinds_get_distinct_keys(log, cas, contract):
     assert len(facts) == 2
     assert len({record.key for record in facts}) == 2
     assert {record.key.split(":", 1)[0] for record in facts} == {
-        "decision",
+        "value",
         "name",
     }
 
@@ -214,12 +238,19 @@ def test_scan_corpus_keeps_only_query_terms():
     assert postings[0].lengths == {"prose": 3}
 
 
+def test_weights_cover_every_field():
+    from bonsai.retrieval.recall import WEIGHTS
+
+    assert set(WEIGHTS) >= set(FIELD_ORDER)
+
+
 def test_field_order_covers_every_mapped_field():
     assert set(FIELD_ORDER) == {
         "prose",
         "source_uri",
         "claim",
         "value",
+        "reasonText",
         "name",
         "id",
     }

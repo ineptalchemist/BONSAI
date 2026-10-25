@@ -45,7 +45,7 @@ TYPES = ("belief", "artifact", "fact", "topic")
 
 #: Field precedence for a tie between fields. Terms matching and ranking both
 #: use it; the legacy phrase path keeps its own historical order instead.
-FIELD_ORDER = ("prose", "source_uri", "claim", "value", "name", "id")
+FIELD_ORDER = ("prose", "source_uri", "claim", "value", "reasonText", "name", "id")
 
 
 @dataclass(frozen=True)
@@ -170,11 +170,15 @@ def records(
             if kind in (FactKind.MEMBERSHIP, FactKind.TRACK):
                 continue
             value = "" if fact.value is None else str(fact.value)
+            fields: dict[str, list[str]] = {"claim": [fact.claim], "value": [value]}
+            if fact.reason_text:
+                # A choice's reasoning is content too: make the "why" findable.
+                fields["reasonText"] = [fact.reason_text]
             yield Record(
                 "fact",
                 f"{kind.value}:{claim_id}",
                 fact.seq,
-                {"claim": [fact.claim], "value": [value]},
+                fields,
             )
 
     if "topic" in wanted:

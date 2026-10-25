@@ -63,6 +63,13 @@ class ArtifactKind(StrEnum):
 
 class FactKind(StrEnum):
     VALUE = "value"
+    #: Keyed *chosen* state (D87): a commitment we made, with its reasoning
+    #: inline. Unlike ``value`` (observed state, cite-required), a choice
+    #: requires ``reasonText`` and takes optional cites.
+    CHOICE = "choice"
+    #: Retired from the write vocabulary (D86). Kept as a **read alias** so a
+    #: historical log still folds; the validator refuses a new write naming it.
+    #: Decisions are artifacts (documents); an inline keyed choice is ``choice``.
     DECISION = "decision"
     MEMBERSHIP = "membership"
     NAME = "name"
@@ -106,6 +113,8 @@ class RejectReason(StrEnum):
     CONTENT_MISSING = "content-missing"
     SUPERSEDES_SELF = "supersedes-self"
     FACT_VALUE_REQUIRES_CITES = "fact-value-requires-cites"
+    FACT_KIND_RETIRED = "fact-kind-retired"
+    FACT_CHOICE_REQUIRES_REASON = "fact-choice-requires-reason"
     CITES_UNRESOLVABLE = "cites-unresolvable"
     CLAIM_UNRESOLVABLE = "claim-unresolvable"
     TARGET_UNRESOLVABLE = "target-unresolvable"
@@ -273,7 +282,14 @@ def _validate_fact(payload: dict) -> list[ValidationError]:
         try:
             kind = FactKind(payload["kind"])
         except (TypeError, ValueError):
-            _add(errors, "kind must be one of: value, decision, membership, name, track")
+            _add(errors, "kind must be one of: value, choice, membership, name, track")
+        if kind is FactKind.DECISION:
+            _add(
+                errors,
+                "decision is retired (D86): use a decision artifact, or a "
+                "choice fact with a reason",
+                RejectReason.FACT_KIND_RETIRED,
+            )
     if "value" not in payload:
         _add(errors, "value is required")
     elif isinstance(payload["value"], float) and not math.isfinite(payload["value"]):
@@ -286,6 +302,17 @@ def _validate_fact(payload: dict) -> list[ValidationError]:
             "cites is required (non-empty) for a value fact",
             RejectReason.FACT_VALUE_REQUIRES_CITES,
         )
+    if kind is FactKind.CHOICE:
+        reason = payload.get("reasonText")
+        if not isinstance(reason, str) or not reason.strip():
+            _add(
+                errors,
+                "reasonText is required (non-empty) for a choice fact",
+                RejectReason.FACT_CHOICE_REQUIRES_REASON,
+            )
+    elif "reasonText" in payload:
+        # Inline reasoning belongs to a choice; a value's "why" is its cites.
+        _add(errors, "reasonText is only valid on a choice fact")
     if "cites" in payload:
         cites = payload["cites"]
         if not isinstance(cites, list):

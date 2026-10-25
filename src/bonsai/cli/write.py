@@ -51,6 +51,7 @@ from .common import (
     _store_root,
     _write,
 )
+from .format import _summarize_event
 from .resolve import (
     _approved_proposals,
     _latest_arrivals,
@@ -651,6 +652,8 @@ def _cmd_fact(args) -> int:
         "kind": args.kind,
         "value": _parse_scalar(args.value),
     }
+    if getattr(args, "reason", None) is not None:
+        payload["reasonText"] = args.reason
     cites = [_parse_cite(contract, spec) for spec in args.cite or []]
     if cites:
         payload["cites"] = cites
@@ -1235,6 +1238,13 @@ def _cmd_approve(args) -> int:
     embedded = proposal.payload.get("event")
     if not isinstance(embedded, dict):
         raise CliError(f"proposal {proposal_hash[:12]} carries no embedded event")
+
+    # Show the proposal in full before committing it: the approver must see the
+    # payload's defining fields (for a choice, the mandatory reason).
+    print(
+        f"proposal {proposal_hash[:12]}: "
+        f"{_summarize_event(embedded.get('type'), embedded.get('payload') or {}, True)}"
+    )
 
     result = contract.append(embedded, author)
     if isinstance(result, Reject):

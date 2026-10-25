@@ -225,10 +225,13 @@ def _phrase_hits(
         elif record.type == "fact":
             claim = fields["claim"][0]
             value = fields["value"][0]
+            reasons = fields.get("reasonText", [])
             if _contains(claim, query, case_sensitive) >= 0:
                 matched = "claim", clip(claim)
             elif _contains(value, query, case_sensitive) >= 0:
                 matched = "value", clip(value)
+            elif reasons and _contains(reasons[0], query, case_sensitive) >= 0:
+                matched = "reasonText", _snippet(reasons[0], query, case_sensitive)
         else:
             if _contains(record.key, query, case_sensitive) >= 0:
                 matched = "id", clip(record.key)

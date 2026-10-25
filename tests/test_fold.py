@@ -52,7 +52,8 @@ add("link", {"claim": b1, "target": pointer(e1), "relation": "supports"})
 add("link", {"claim": b2, "target": pointer(e2), "relation": "contradicts"})
 add("fact-added", {"claim": "deploy.hash", "kind": "value", "value": "aaa",
                    "cites": [pointer(e1)]})
-add("fact-added", {"claim": "chosen.x", "kind": "decision", "value": "we chose X"})
+add("fact-added", {"claim": "chosen.x", "kind": "value", "value": "we chose X",
+                   "cites": [pointer(e1)]})
 add("fact-added", {"claim": membership_key("t1", b1), "kind": "membership", "value": b1})
 add("fact-added", {"claim": membership_key("t2", b2), "kind": "membership", "value": b2})
 add("fact-added", {"claim": "New Alpha", "kind": "name", "value": "t1"})
@@ -86,10 +87,12 @@ def edge(log: Log, frm: str, to: str, relation: str = "subtopic"):
     )
 
 
-def fact(log: Log, claim: str, kind: str, value, cites=None):
+def fact(log: Log, claim: str, kind: str, value, cites=None, reason=None):
     payload: dict = {"claim": claim, "kind": kind, "value": value}
     if cites is not None:
         payload["cites"] = cites
+    if reason is not None:
+        payload["reasonText"] = reason
     return log.append({"type": "fact-added", "payload": payload}, "human")
 
 
@@ -151,12 +154,83 @@ def test_belief_unsubstantiated_after_refutation(log, cas):
     assert len(belief_events) == 1
 
 
-def test_latest_wins_on_claim(log):
-    assert isinstance(fact(log, "k", "decision", "first"), Accept)
-    assert isinstance(fact(log, "k", "decision", "second"), Accept)
+def test_choice_fact_is_content_with_reason(log, cas):
+    assert isinstance(
+        log.append(
+            {
+                "type": "fact-added",
+                "payload": {
+                    "claim": "boot",
+                    "kind": "choice",
+                    "value": "systemd-boot",
+                    "reasonText": "simpler for UEFI-only",
+                },
+            },
+            "human",
+        ),
+        Accept,
+    )
+    result = fold(log)
+    entry = result.facts[(FactKind.CHOICE, claim_id("boot"))]
+    assert entry.value == "systemd-boot"
+    assert entry.reason_text == "simpler for UEFI-only"
+    # a choice is content: unfiled, it renders in `misc` (unlike membership/track)
+    assert claim_id("boot") in result.misc
+
+
+def test_a_historical_decision_fact_still_folds(log, cas):
+    """D86 retired the kind from writes; a historical log must still fold.
+
+    The gate now refuses a new decision fact, so the event is chained directly
+    to stand in for a log written before the retirement.
+    """
+    event = log._chain(
+        EventType.FACT_ADDED,
+        {"claim": "legacy", "kind": "decision", "value": "kept"},
+        "human",
+    )
+    log._apply(event)
+    entry = fold(log).facts[(FactKind.DECISION, claim_id("legacy"))]
+    assert entry.value == "kept"
+    assert entry.reason_text is None
+
+
+def test_sensitivity_inherits_through_a_choice_cite(log, cas):
+    artifact, _ = arrive(log, cas, b"secret bytes")
+    assert isinstance(
+        log.append(
+            {"type": "sensitivity-mark", "payload": {"target": artifact, "level": "high"}},
+            "human",
+        ),
+        Accept,
+    )
+    assert isinstance(
+        fact(
+            log,
+            "chosen",
+            "choice",
+            "x",
+            cites=[span(artifact, 0, 3)],
+            reason="the evidence says so",
+        ),
+        Accept,
+    )
+    result = fold(log)
+    assert artifact in result.sensitivity
+    assert claim_id("chosen") in result.sensitivity
+
+
+def test_latest_wins_on_claim(log, cas):
+    artifact, _ = arrive(log, cas)
+    assert isinstance(
+        fact(log, "k", "value", "first", cites=[span(artifact, 0, 3)]), Accept
+    )
+    assert isinstance(
+        fact(log, "k", "value", "second", cites=[span(artifact, 0, 3)]), Accept
+    )
     result = fold(log)
     assert len(result.facts) == 1
-    assert result.facts[(FactKind.DECISION, claim_id("k"))].value == "second"
+    assert result.facts[(FactKind.VALUE, claim_id("k"))].value == "second"
 
 
 def test_fact_replaced_supersedes(log, cas):
@@ -411,7 +485,9 @@ def test_golden_log_fold(tmp_path, cas):
         ),
         Accept,
     )
-    assert isinstance(fact(log, "chosen.x", "decision", "we chose X"), Accept)
+    assert isinstance(
+        fact(log, "chosen.x", "value", "we chose X", cites=[span(e1, 0, 3)]), Accept
+    )
     assert isinstance(fact(log, membership_key("t1", b1), "membership", b1), Accept)
     assert isinstance(fact(log, "New Alpha", "name", "t1"), Accept)
     assert isinstance(edge(log, "t1", "t2"), Accept)
@@ -455,7 +531,7 @@ def test_golden_log_fold(tmp_path, cas):
     value_fact = result.facts[(FactKind.VALUE, claim_id("deploy.hash"))]
     assert value_fact.value == "bbb"
     assert value_fact.claim == "deploy.hash"
-    assert result.facts[(FactKind.DECISION, claim_id("chosen.x"))].value == "we chose X"
+    assert result.facts[(FactKind.VALUE, claim_id("chosen.x"))].value == "we chose X"
     assert result.membership == {"t1": {b1}}
     assert result.names == {"New Alpha": "t1"}
 
@@ -465,7 +541,7 @@ def test_golden_log_fold(tmp_path, cas):
     assert result.sensitivity[value_cid] is None
 
     # misc is content with zero membership: e1 and b2 are unlinked, b1 is linked
-    # into t1, and the value/decision facts are content. Membership and name
+    # into t1, and the value facts are content. Membership and name
     # facts are organizational and excluded.
     assert set(result.misc) == {e1, b2, value_cid, claim_id("chosen.x")}
     assert ghost not in result.beliefs
@@ -582,7 +658,9 @@ def test_misc_excludes_organizational_facts(log, cas):
     filed, _ = arrive(log, cas, b"filed artifact")
     topic(log, "t1")
     assert isinstance(fact(log, membership_key("t1", filed), "membership", filed), Accept)
-    assert isinstance(fact(log, "chosen.x", "decision", "we chose X"), Accept)
+    assert isinstance(
+        fact(log, "chosen.x", "value", "we chose X", cites=[span(unlinked, 0, 3)]), Accept
+    )
     assert isinstance(fact(log, "One", "name", "t1"), Accept)
 
     result = fold(log)
@@ -625,19 +703,21 @@ def test_tracked_facts_are_latest_live_per_uri(log):
     assert tracked["a.md"].value is True  # the earlier live fact is current again
 
 
-def test_claim_keys_are_spelling_independent(log):
+def test_claim_keys_are_spelling_independent(log, cas):
     """NFC and NFD spellings of one key are one identity, not two facts."""
     nfc, nfd = "caf\u00e9", "cafe\u0301"
     assert nfc != nfd
-    assert isinstance(fact(log, nfd, "decision", "first"), Accept)
-    assert isinstance(fact(log, nfc, "decision", "second"), Accept)
+    artifact, _ = arrive(log, cas)
+    cite = [span(artifact, 0, 3)]
+    assert isinstance(fact(log, nfd, "value", "first", cites=cite), Accept)
+    assert isinstance(fact(log, nfc, "value", "second", cites=cite), Accept)
 
-    decisions = [
+    values = [
         entry for (kind, _cid), entry in fold(log).facts.items()
-        if kind == FactKind.DECISION
+        if kind == FactKind.VALUE
     ]
-    assert len(decisions) == 1  # one identity, latest wins
-    assert decisions[0].value == "second"
+    assert len(values) == 1  # one identity, latest wins
+    assert values[0].value == "second"
 
 
 def test_topic_ids_are_spelling_independent(log):

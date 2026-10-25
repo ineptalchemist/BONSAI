@@ -99,6 +99,8 @@ def test_default_agent_column_is_frozen():
         (Actor.AGENT, EventType.FACT_REPLACED, "membership"): "require-approval",
         (Actor.AGENT, EventType.FACT_ADDED, "track"): "require-approval",
         (Actor.AGENT, EventType.FACT_REPLACED, "track"): "require-approval",
+        (Actor.AGENT, EventType.FACT_ADDED, "choice"): "require-approval",
+        (Actor.AGENT, EventType.FACT_REPLACED, "choice"): "require-approval",
         (Actor.AGENT, EventType.POLICY_SET): "require-approval",
     }
     actual = {key: value for key, value in DEFAULT_POLICY.items() if key[0] is Actor.AGENT}

@@ -132,7 +132,7 @@ class Scar:
 
 @dataclass
 class Link:
-    claim: str  # belief digest or value-fact claim id
+    claim: str  # belief digest or value/choice-fact claim id
     target: Span
     relation: LinkRelation
     author: str
@@ -149,6 +149,7 @@ class Fact:
     cites: list[Span] | None
     author: str
     seq: int  # latest seq (latest-wins)
+    reason_text: str | None = None  # inline reasoning, only on a `choice` (D87)
 
 
 @dataclass
@@ -390,6 +391,7 @@ def fold(log: Log, seq: int | None = None) -> Fold:
             cites=[Span.from_pointer(p) for p in raw_cites] or None,
             author=author,
             seq=event_seq,
+            reason_text=payload.get("reasonText"),
         )
 
     # Names: the registry maps name-string -> id; a topic's display name is
@@ -470,8 +472,8 @@ def fold(log: Log, seq: int | None = None) -> Fold:
     for digest, belief in beliefs.items():
         belief.current = digest not in superseded
 
-    # Sensitivity: hash-bound, inherited along supports links and value-fact
-    # cites edges, recomputed from live events each fold.
+    # Sensitivity: hash-bound, inherited along supports links and value/choice
+    # fact cites edges, recomputed from live events each fold.
     sensitivity: dict[str, str | None] = dict(marks)
     queue = list(marks)
     while queue:
@@ -485,7 +487,7 @@ def fold(log: Log, seq: int | None = None) -> Fold:
                 sensitivity[claim] = None
                 queue.append(claim)
         for (kind, cid), (payload, _author, _seq) in fact_events.items():
-            if kind != FactKind.VALUE or cid in sensitivity:
+            if kind not in (FactKind.VALUE, FactKind.CHOICE) or cid in sensitivity:
                 continue
             if any(p["hash"] == digest for p in payload.get("cites") or []):
                 sensitivity[cid] = None

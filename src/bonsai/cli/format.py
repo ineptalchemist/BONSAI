@@ -373,6 +373,7 @@ def _fact_json(fact, folded: Fold, log: Log, contract: Contract) -> dict:
         "claim": fact.claim,
         "kind": str(fact.kind),
         "value": fact.value,
+        "reasonText": fact.reason_text,
         "membership": {"topic": pair[0], "item": pair[1]} if pair else None,
         "author": fact.author,
         "event_seq": fact.seq,
@@ -586,6 +587,8 @@ def _fact_text(fact, folded: Fold, log: Log, contract: Contract, *, full: bool) 
         title = f"fact {fact.kind}  {fact.claim}"
     lines = [f"{title}  (event seq {fact.seq})"]
     lines.append(f"  value: {fact.value!r}")
+    if fact.reason_text:
+        lines.append(f"  reason: {fact.reason_text!r}")
     lines.append(f"  author: {fact.author}")
     mark = _sensitivity_label(folded, fact.claim_id)
     if mark:
@@ -710,7 +713,13 @@ def _format_fold(folded: Fold, contract: Contract, *, full: bool) -> str:
                 if pair is not None:
                     lines.append(f"  membership {pair[0]} <- {_short(pair[1], full)}")
                     continue
-            lines.append(f"  {kind!s:<10} {label} = {fact.value!r}")
+            line = f"  {kind!s:<10} {label} = {fact.value!r}"
+            if fact.reason_text:
+                reason = fact.reason_text
+                if len(reason) > 100:
+                    reason = reason[:97] + "..."
+                line += f"  -- {reason}"
+            lines.append(line)
 
     if folded.membership:
         lines.append("\nmembership")
@@ -774,8 +783,9 @@ def _search_line(hit, full: bool) -> str:
             f'  "{hit.snippet}"{_sensitivity_suffix(hit.sensitivity)}'
         )
     if hit.type == "fact":
+        detail = f'  "{hit.snippet}"' if hit.snippet else ""
         return (
-            f"fact      {hit.claim} = {hit.value!r}"
+            f"fact      {hit.claim} = {hit.value!r}{detail}"
             f"{_sensitivity_suffix(hit.sensitivity)}"
         )
     name = f'"{hit.name}"' if hit.name else ""
@@ -812,6 +822,8 @@ def _summarize_event(type_, payload: dict, full: bool) -> str:
         summary = f"agent -> {payload.get('agent', '?')}"
     elif type_ == EventType.FACT_ADDED or type_ == EventType.FACT_REPLACED:
         summary = f"{payload['kind']}  {payload['claim']} = {payload['value']!r}"
+        if payload.get("reasonText"):
+            summary += f"  -- {payload['reasonText']!r}"
         if payload["kind"] == "membership":
             pair = parse_membership_key(payload["claim"])
             if pair is not None:

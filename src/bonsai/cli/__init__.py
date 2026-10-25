@@ -34,6 +34,7 @@ from .read import (
     _cmd_diff,
     _cmd_edges,
     _cmd_fold,
+    _cmd_forks,
     _cmd_graph,
     _cmd_history,
     _cmd_links,
@@ -231,7 +232,7 @@ def _parser() -> argparse.ArgumentParser:
     cite_parser = sub.add_parser(
         "cite", help="cite a span of an artifact as evidence for a claim"
     )
-    cite_parser.add_argument("claim", help="belief digest or value-fact claim id")
+    cite_parser.add_argument("claim", help="belief digest or value/choice-fact claim id")
     cite_parser.add_argument("target", help="digest of the artifact blob")
     cite_parser.add_argument("--offset", type=int, default=0)
     cite_parser.add_argument(
@@ -263,15 +264,20 @@ def _parser() -> argparse.ArgumentParser:
     see_also_parser.add_argument("b", help="the other topic (an id, or a unique name)")
     see_also_parser.set_defaults(handler=_cmd_see_also)
 
-    fact_parser = sub.add_parser("fact", help="record a value/decision/name fact")
+    fact_parser = sub.add_parser("fact", help="record a value/choice/name fact")
     fact_parser.add_argument("claim", help="the opaque claim key")
-    fact_parser.add_argument("kind", choices=["value", "decision", "name"])
+    fact_parser.add_argument("kind", choices=["value", "choice", "name"])
     fact_parser.add_argument("value", help="parsed as a JSON scalar when possible, else kept as a string")
     fact_parser.add_argument(
         "--cite",
         action="append",
         metavar="HASH[:OFFSET[:LENGTH]]",
-        help="value facts require at least one (repeatable)",
+        help="evidence for a value fact (required) or a choice fact (optional); repeatable",
+    )
+    fact_parser.add_argument(
+        "--reason",
+        metavar="TEXT",
+        help="the inline reasoning for a choice fact (required for choice)",
     )
     fact_parser.set_defaults(handler=_cmd_fact)
 
@@ -285,7 +291,7 @@ def _parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "artifact/belief digest, unique prefix, source URI, or "
-            "value/decision fact claim id"
+            "value/choice fact claim id (or a legacy decision)"
         ),
     )
     link_parser.add_argument(
@@ -477,6 +483,16 @@ def _parser() -> argparse.ArgumentParser:
     )
     edges_parser.set_defaults(handler=_cmd_edges)
 
+    forks_parser = sub.add_parser(
+        "forks",
+        help="list open and closed design forks, derived from the topic DAG",
+    )
+    forks_parser.add_argument("--json", action="store_true", dest="as_json")
+    forks_parser.add_argument(
+        "--full", action="store_true", help="show full ids, not truncated ones"
+    )
+    forks_parser.set_defaults(handler=_cmd_forks)
+
     scars_parser = sub.add_parser(
         "scars",
         help="list refuted claims (withdraw reason: false) and declared reversals",
@@ -572,7 +588,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     view_parser.add_argument(
         "--fact-kind",
-        choices=["value", "decision", "membership", "name"],
+        choices=["value", "choice", "decision", "membership", "name"],
         default=None,
         help="pin a fact's kind when one claim key is used by more than one kind",
     )
@@ -586,7 +602,7 @@ def _parser() -> argparse.ArgumentParser:
         "links", help="list the live links into and out of a belief, artifact, or fact"
     )
     links_parser.add_argument(
-        "ref", help="a digest (a unique prefix works) or a value-fact claim"
+        "ref", help="a digest (a unique prefix works) or a value/choice-fact claim"
     )
     links_parser.add_argument(
         "--type",

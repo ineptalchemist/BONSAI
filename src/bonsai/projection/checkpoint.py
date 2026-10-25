@@ -93,6 +93,7 @@ def fold_to_json(fold_obj: Fold) -> dict:
                 "cites": [citation.to_pointer() for citation in fact.cites or []],
                 "author": fact.author,
                 "seq": fact.seq,
+                "reason_text": fact.reason_text,
             }
             for (kind, key_claim_id), fact in sorted(
                 fold_obj.facts.items(), key=lambda item: (item[0][0].value, item[0][1])
@@ -102,6 +103,19 @@ def fold_to_json(fold_obj: Fold) -> dict:
         "sensitivity": dict(fold_obj.sensitivity),
         "misc": list(fold_obj.misc),
     }
+
+
+def _reason_text(record: dict) -> str | None:
+    """The inline reasoning, when present and well-typed.
+
+    ``None`` for a checkpoint written before the field existed (forward
+    compatibility); a non-string value is malformed checkpoint data and is
+    refused rather than carried into the fold.
+    """
+    value = record.get("reason_text")
+    if value is not None and not isinstance(value, str):
+        raise ValueError("reason_text must be a string or null")
+    return value
 
 
 def _fold_from_json(payload: dict) -> Fold:
@@ -123,6 +137,7 @@ def _fold_from_json(payload: dict) -> Fold:
             cites=[Span.from_pointer(pointer) for pointer in record["cites"]] or None,
             author=record["author"],
             seq=record["seq"],
+            reason_text=_reason_text(record),
         )
         for record in payload["facts"]
     }
@@ -173,7 +188,7 @@ def _fold_from_json(payload: dict) -> Fold:
                 event=spec["event"],
                 target=spec["target"],
                 claim_key=tuple(spec["claim_key"]) if spec.get("claim_key") else None,
-                reason_text=spec["reason_text"],
+                reason_text=spec.get("reason_text"),
                 author=spec["author"],
                 seq=spec["seq"],
                 reversals=list(spec.get("reversals", [])),

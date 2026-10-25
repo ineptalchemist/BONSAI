@@ -8,7 +8,7 @@ import pytest
 from bonsai.projection.fold import fold
 from bonsai.substrate.cas import CAS
 from bonsai.substrate.events import EventType, RejectReason
-from bonsai.substrate.identity import sha256_hex
+from bonsai.substrate.identity import claim_id, sha256_hex
 from bonsai.substrate.log import Accept, Log, Reject
 
 
@@ -200,17 +200,78 @@ def test_withdrawn_lists_every_withdraw_target(log, cas):
     assert log.withdrawn() == {first.hash, second.hash}
 
 
+def test_choice_requires_a_reason_and_agent_may_only_propose(log, cas):
+    choice = {
+        "type": "fact-added",
+        "payload": {"claim": "k", "kind": "choice", "value": "x", "reasonText": "y"},
+    }
+    # an agent may *propose* a choice (queued), never write one
+    result = log.append(choice, "agent")
+    assert isinstance(result, Reject) and result.reason == RejectReason.APPROVAL_REQUIRED
+    # a human may write it directly
+    assert isinstance(log.append(choice, "human"), Accept)
+
+
+def test_choice_cites_must_resolve(log, cas):
+    digest = cas.put(b"evidence")
+    result = log.append(
+        {
+            "type": "fact-added",
+            "payload": {
+                "claim": "k",
+                "kind": "choice",
+                "value": "x",
+                "reasonText": "y",
+                "cites": [span(digest)],
+            },
+        },
+        "human",
+    )
+    assert isinstance(result, Reject) and result.reason == RejectReason.CITES_UNRESOLVABLE
+
+
+def test_a_choice_fact_can_be_a_link_subject(log, cas):
+    assert isinstance(
+        log.append(
+            {
+                "type": "fact-added",
+                "payload": {
+                    "claim": "k",
+                    "kind": "choice",
+                    "value": "v",
+                    "reasonText": "r",
+                },
+            },
+            "human",
+        ),
+        Accept,
+    )
+    digest, _ = arrive(log, cas, b"evidence")
+    result = log.append(
+        {
+            "type": "link",
+            "payload": {
+                "claim": claim_id("k"),
+                "target": span(digest),
+                "relation": "supports",
+            },
+        },
+        "human",
+    )
+    assert isinstance(result, Accept)
+
+
 def test_reject_non_finite_fact_value(tmp_path, cas):
     log = Log(tmp_path / "log.db", cas)
-    result = fact(log, "k", "decision", float("nan"))
+    result = fact(log, "k", "name", float("nan"))
     assert isinstance(result, Reject) and result.reason == RejectReason.INVALID_PAYLOAD
     assert log.verify()
     # the refusal is recorded, its non-JSON value repr'd rather than dropped
     record = [e for e in log.events() if e.type == EventType.REJECTED_CLAIM][-1]
     assert record.payload["event"]["payload"]["value"] == "nan"
     # a finite float and an integer are still accepted
-    assert isinstance(fact(log, "k2", "decision", 1.5), Accept)
-    assert isinstance(fact(log, "k3", "decision", 2), Accept)
+    assert isinstance(fact(log, "k2", "name", 1.5), Accept)
+    assert isinstance(fact(log, "k3", "name", 2), Accept)
 
 
 def test_reject_non_json_payload_is_recorded(log):
@@ -362,7 +423,7 @@ def test_authority_agent_membership_link(log):
     assert isinstance(log.append(event, "human"), Accept)
 
     forbidden = log.append(
-        {"type": "fact-added", "payload": {"claim": "chose", "kind": "decision", "value": "yes"}},
+        {"type": "fact-added", "payload": {"claim": "chose", "kind": "name", "value": "yes"}},
         "agent",
     )
     assert isinstance(forbidden, Reject) and forbidden.reason == RejectReason.FORBIDDEN
@@ -579,7 +640,7 @@ def test_system_may_write_nothing_but_arrivals(log, cas):
     digest = cas.put(b"x")
     for event_type, payload in (
         ("belief-added", {"sha256": digest}),
-        ("fact-added", {"claim": "k", "kind": "decision", "value": "v"}),
+        ("fact-added", {"claim": "k", "kind": "name", "value": "v"}),
         ("topic-create", {"id": "t1"}),
         ("link", {"claim": digest, "target": span(digest), "relation": "supports"}),
     ):

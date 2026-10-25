@@ -158,7 +158,7 @@ class Log:
         # Derived gate state — disposable, rebuilt from the log.
         self._artifacts: dict[str, set[str]] = {}
         self._beliefs: dict[str, set[str]] = {}
-        self._value_facts: dict[str, set[str]] = {}
+        self._content_facts: dict[str, set[str]] = {}
         self._tracked: dict[str, set[str]] = {}  # track-fact claim (URI) -> live events
         self._topics: set[str] = set()
         self._edges: set[tuple[str, str]] = set()
@@ -332,8 +332,8 @@ class Log:
                 if rejection is not None:
                     return rejection
         elif event_type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
-            if FactKind(payload["kind"]) == FactKind.VALUE:
-                for pointer in payload["cites"]:
+            if FactKind(payload["kind"]) in (FactKind.VALUE, FactKind.CHOICE):
+                for pointer in payload.get("cites") or []:
                     if pointer["hash"] not in self._artifacts:
                         return (
                             RejectReason.CITES_UNRESOLVABLE,
@@ -346,10 +346,10 @@ class Log:
                         )
         elif event_type == EventType.LINK:
             claim = payload["claim"]
-            if claim not in self._beliefs and claim not in self._value_facts:
+            if claim not in self._beliefs and claim not in self._content_facts:
                 return (
                     RejectReason.CLAIM_UNRESOLVABLE,
-                    f"link subject does not resolve to a live belief or value fact: {claim}",
+                    f"link subject does not resolve to a live belief, value, or choice fact: {claim}",
                 )
             target = payload["target"]
             if payload["relation"] == LinkRelation.SUPPORTS:
@@ -761,7 +761,7 @@ class Log:
     def _rebuild_state(self) -> None:
         self._artifacts.clear()
         self._beliefs.clear()
-        self._value_facts.clear()
+        self._content_facts.clear()
         self._tracked.clear()
         self._topics.clear()
         self._edges.clear()
@@ -783,8 +783,8 @@ class Log:
         elif event.type == EventType.BELIEF_ADDED:
             self._beliefs.setdefault(payload["sha256"], set()).add(event.hash)
         elif event.type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
-            if payload["kind"] == FactKind.VALUE:
-                self._value_facts.setdefault(claim_id(payload["claim"]), set()).add(event.hash)
+            if payload["kind"] in (FactKind.VALUE, FactKind.CHOICE):
+                self._content_facts.setdefault(claim_id(payload["claim"]), set()).add(event.hash)
             elif payload["kind"] == FactKind.TRACK:
                 self._tracked.setdefault(payload["claim"], set()).add(event.hash)
         elif event.type == EventType.TOPIC_CREATE:
@@ -814,8 +814,8 @@ class Log:
         elif target.type == EventType.BELIEF_ADDED:
             self._drop(self._beliefs, payload["sha256"], target.hash)
         elif target.type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
-            if payload["kind"] == FactKind.VALUE:
-                self._drop(self._value_facts, claim_id(payload["claim"]), target.hash)
+            if payload["kind"] in (FactKind.VALUE, FactKind.CHOICE):
+                self._drop(self._content_facts, claim_id(payload["claim"]), target.hash)
             elif payload["kind"] == FactKind.TRACK:
                 self._drop(self._tracked, payload["claim"], target.hash)
         elif target.type == EventType.TOPIC_CREATE:

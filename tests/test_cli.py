@@ -262,10 +262,55 @@ def test_cli_sync_rearrives_a_withdrawn_file(tmp_path, capsys):
     assert digest in json.loads(capsys.readouterr().out)["artifacts"]
 
 
+def test_cli_fact_choice_requires_a_reason(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    # a choice without --reason is refused by the gate (exit 1: recorded refusal)
+    assert main([
+        "--root", root, "--author", "human", "fact", "boot", "choice", "systemd-boot",
+    ]) == 1
+    assert "reason" in capsys.readouterr().err.lower()
+
+    # with a reason it lands, and `view` shows it
+    assert main([
+        "--root", root, "--author", "human", "fact", "boot", "choice",
+        "systemd-boot", "--reason", "simpler for UEFI-only",
+    ]) == 0
+    capsys.readouterr()
+
+    assert main(["--root", root, "view", "boot", "--fact-kind", "choice"]) == 0
+    out = capsys.readouterr().out
+    assert "value: 'systemd-boot'" in out
+    assert "reason: 'simpler for UEFI-only'" in out
+
+
+def test_cli_forks_derives_open_and_closed(tmp_path, capsys):
+    root = str(tmp_path / "store")
+    assert main(["--root", root, "--author", "human", "topic", "t0", "--name", "forks"]) == 0
+    assert main(["--root", root, "--author", "human", "topic", "T2", "--name", "slot layer"]) == 0
+    assert main(["--root", root, "--author", "human", "subtopic", "t0", "T2"]) == 0
+    capsys.readouterr()
+
+    assert main(["--root", root, "forks"]) == 0
+    assert "1 open, 0 closed" in capsys.readouterr().out
+
+    doc = tmp_path / "decision.md"
+    doc.write_text("# decision\n\nWe chose topics.\n", encoding="utf-8")
+    assert main([
+        "--root", root, "--author", "human", "arrive", str(doc), "--kind", "decision",
+    ]) == 0
+    assert main(["--root", root, "--author", "human", "link", "T2", str(doc)]) == 0
+    capsys.readouterr()
+
+    assert main(["--root", root, "forks", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["forks"][0]["closed"] is True
+    assert payload["forks"][0]["decisions"][0]["author"] == "human"
+
+
 def test_cli_fact_refuses_non_finite_value(tmp_path, capsys):
     root = str(tmp_path / "store")
     for bad in ("NaN", "Infinity", "1e999"):
-        assert main(["--root", root, "--author", "human", "fact", "k", "decision", bad]) == 2
+        assert main(["--root", root, "--author", "human", "fact", "k", "name", bad]) == 2
         assert "not a finite JSON number" in capsys.readouterr().err
 
     # the earlier catch means no event was authored at all
@@ -273,7 +318,7 @@ def test_cli_fact_refuses_non_finite_value(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["seq"] == 0
 
     # lowercase stays a plain string (the escape hatch for the literal text)
-    assert main(["--root", root, "--author", "human", "fact", "k", "decision", "nan"]) == 0
+    assert main(["--root", root, "--author", "human", "fact", "k", "name", "nan"]) == 0
     assert "accepted" in capsys.readouterr().out
 
 
@@ -702,19 +747,20 @@ def test_cli_view_fact_value_cites_and_history(tmp_path, capsys):
     assert "cites (1)" in out
     assert '"Retrieval"' in out
 
-    # a second kind under the same claim key: a bare ref is ambiguous
+    # a second kind under the same claim key: with --type fact the ref is
+    # ambiguous, and --fact-kind narrows it
     assert main([
-        "--root", root, "--author", "human", "fact", "paper.count", "decision",
+        "--root", root, "--author", "human", "fact", "paper.count", "name",
         "keep both",
     ]) == 0
     capsys.readouterr()
-    code = main(["--root", root, "view", "paper.count"])
+    code = main(["--root", root, "view", "paper.count", "--type", "fact"])
     err = capsys.readouterr().err
     assert code == 2
     assert "ambiguous" in err and "--fact-kind" in err
 
     assert main([
-        "--root", root, "view", "paper.count", "--fact-kind", "decision",
+        "--root", root, "view", "paper.count", "--fact-kind", "name",
     ]) == 0
     assert "value: 'keep both'" in capsys.readouterr().out
 

@@ -57,6 +57,7 @@ WEIGHTS = {
     "source_uri": 2.0,
     "claim": 2.0,
     "value": 1.5,
+    "reasonText": 1.5,
     "name": 2.0,
     "id": 2.0,
 }
