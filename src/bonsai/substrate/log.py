@@ -7,9 +7,10 @@ total order. The gate validates *before* chaining; a refused write is recorded
 as a ``rejected-claim`` event, never silently dropped.
 
 The gate keeps a small derived ledger — live artifacts, beliefs, content
-facts (value/choice), topics, subtopic edges — rebuilt from the log on open.
-It is disposable, used only to answer resolvability and cycle questions at
-append time; the fold recomputes everything authoritative.
+facts (value/choice), topics, subtopic edges, and live lineage successors —
+rebuilt from the log on open. It is disposable, used only to answer
+resolvability, cycle, ownership, and lineage-currency questions at append
+time; the fold recomputes everything authoritative.
 """
 
 from __future__ import annotations
@@ -28,6 +29,8 @@ from pathlib import Path
 from .authority import Actor, effective_policy, policy_decision
 from .cas import CAS
 from .events import (
+    CONTENT_EVENT_TYPES,
+    ApprovalRole,
     EdgeRelation,
     EventType,
     FactKind,
@@ -35,6 +38,8 @@ from .events import (
     Preset,
     RejectReason,
     WithdrawReason,
+    content_id,
+    identity_projection,
     primary_reason,
     validate_event,
 )
@@ -163,6 +168,14 @@ class Log:
         self._topics: set[str] = set()
         self._edges: set[tuple[str, str]] = set()
         self._approved_proposals: set[str] = set()
+        self._approved_events: set[str] = set()
+        # Live lineage successor maps (D62): predecessor digest -> the event
+        # hashes of the arrivals that declare it. Mirrors the fold's
+        # ``superseded_by`` so the approval path can refuse a stale proposal
+        # without inventing a second rule. Rebuilt on open, updated on
+        # append/withdraw.
+        self._artifact_superseded_by: dict[str, set[str]] = {}
+        self._belief_superseded_by: dict[str, set[str]] = {}
         # Refuted scars (D-SCAR): beliefs withdrawn as false. Three derived
         # indexes: the scarred belief events (rescinds targets), their content
         # digests (exact resubmission), and their claim keys (literal
@@ -210,6 +223,40 @@ class Log:
         """
         checked = self._gate(event, author)
         return checked if isinstance(checked, Reject) else None
+
+    def record_refusal(
+        self,
+        event: object,
+        author: object,
+        reason: RejectReason,
+        detail: str | None = None,
+    ) -> Reject:
+        """Record an approval-preflight refusal the caller determined.
+
+        The gate records its own refusals. This path exists for an approval the
+        CLI must not attempt (so no accepted event is orphaned): it chains a
+        ``rejected-claim`` authored root, with the stated reason. It is limited
+        to the two approval-preflight reasons — it must never mint an
+        ``approval-required`` proposal (which would be approvable) or stand in
+        for any ordinary gate verdict.
+        """
+        if not (
+            isinstance(event, dict)
+            and event.get("type") == EventType.APPROVAL.value
+            and isinstance((event.get("payload") or {}).get("proposal"), str)
+        ):
+            raise ValueError(
+                "record_refusal records an approval attempt with a proposal only"
+            )
+        if reason not in (
+            RejectReason.APPROVAL_LINEAGE_STALE,
+            RejectReason.APPROVAL_BATCH_CONFLICT,
+        ):
+            raise ValueError(
+                "record_refusal is limited to approval preflights; "
+                f"{reason!r} must come from the gate"
+            )
+        return self._reject(event, author, reason, detail)
 
     def _gate(self, event: object, author: object) -> tuple[EventType, dict] | Reject:
         """The gate's checks, without chaining or recording a refusal."""
@@ -437,18 +484,147 @@ class Log:
                     f"no such accepted event: {payload['event']}",
                 )
             embedded = proposal.payload.get("event")
-            if (
-                not isinstance(embedded, dict)
-                or accepted.seq <= proposal.seq
-                or canonical_json(
-                    {"type": str(accepted.type), "payload": accepted.payload}
-                )
-                != canonical_json(normalize_json(embedded))
-            ):
+            if not isinstance(embedded, dict) or accepted.seq <= proposal.seq:
                 return (
                     RejectReason.APPROVAL_EVENT_INVALID,
                     "the accepted event does not match the proposal's embedded event",
                 )
+            embedded_payload = embedded.get("payload")
+            if not isinstance(embedded_payload, dict):
+                return (
+                    RejectReason.APPROVAL_EVENT_INVALID,
+                    "the proposal carries no embedded event payload",
+                )
+            role = payload.get("role", ApprovalRole.APPROVER.value)
+            if role == ApprovalRole.COAUTHOR.value:
+                rejection = self._coauthor_check(embedded, accepted)
+                if rejection is not None:
+                    return rejection
+            elif canonical_json(
+                {"type": str(accepted.type), "payload": accepted.payload}
+            ) != canonical_json(normalize_json(embedded)):
+                return (
+                    RejectReason.APPROVAL_EVENT_INVALID,
+                    "the accepted event does not match the proposal's embedded event",
+                )
+            # One accepted event, one approval: a second approval naming the
+            # same event would make the count and the derivation ambiguous.
+            if payload["event"] in self._approved_events:
+                return (
+                    RejectReason.APPROVAL_EVENT_CLAIMED,
+                    f"the accepted event is already approved: {payload['event']}",
+                )
+            # Lineage currency (D1): a proposal whose supersedes target moved
+            # while it waited would create a second head of the same document.
+            # The accepted event itself is a legitimate successor; any *other*
+            # live successor makes the proposal stale.
+            supersedes = embedded_payload.get("supersedes")
+            if supersedes is not None:
+                try:
+                    embedded_type = EventType(embedded.get("type"))
+                except (TypeError, ValueError):
+                    return (
+                        RejectReason.APPROVAL_EVENT_INVALID,
+                        "the proposal carries an invalid event type",
+                    )
+                if embedded_type in (
+                    EventType.ARTIFACT_ARRIVED,
+                    EventType.BELIEF_ADDED,
+                ):
+                    pool = (
+                        self._artifact_superseded_by
+                        if embedded_type == EventType.ARTIFACT_ARRIVED
+                        else self._belief_superseded_by
+                    )
+                    if self._successor_digests(
+                        pool.get(supersedes, set()), accepted
+                    ):
+                        return (
+                            RejectReason.APPROVAL_LINEAGE_STALE,
+                            (
+                                f"the supersedes target {supersedes[:12]} already "
+                                "has a live successor"
+                            ),
+                        )
+        return None
+
+    def _successor_digests(
+        self, event_hashes: set[str], accepted: Event
+    ) -> set[str]:
+        """Live successor *version* digests, excluding the accepted version.
+
+        Successors are versions (digests), not events: a duplicate arrival of
+        the accepted bytes is the same version, not a fork. The map stores event
+        hashes so a withdrawal drops exactly one event; this projects the live
+        events onto their digests.
+        """
+        accepted_digest = accepted.payload.get("sha256")
+        digests: set[str] = set()
+        for event_hash in event_hashes:
+            if event_hash == accepted.hash:
+                continue
+            event = self.get_by_hash(event_hash)
+            if event is None:
+                continue
+            digest = event.payload.get("sha256")
+            if isinstance(digest, str) and digest != accepted_digest:
+                digests.add(digest)
+        return digests
+
+    def _coauthor_check(
+        self, embedded: dict, accepted: Event
+    ) -> tuple[RejectReason, str] | None:
+        """The structural rules for a co-authored approval.
+
+        Same record (identity preserved), different content, a content type,
+        and a real edit. A rekind proposal is refused: it has no document
+        identity beyond its bytes, so an edit could retarget it.
+        """
+        try:
+            embedded_type = EventType(embedded.get("type"))
+        except (TypeError, ValueError):
+            return (
+                RejectReason.APPROVAL_EVENT_INVALID,
+                "the proposal carries an invalid event type",
+            )
+        embedded_payload = embedded.get("payload")
+        if not isinstance(embedded_payload, dict):
+            return (
+                RejectReason.APPROVAL_EVENT_INVALID,
+                "the proposal carries no embedded event payload",
+            )
+        if embedded_type != accepted.type:
+            return (
+                RejectReason.APPROVAL_EVENT_INVALID,
+                "a co-authored approval must keep the proposed event type",
+            )
+        if embedded_type not in CONTENT_EVENT_TYPES:
+            return (
+                RejectReason.APPROVAL_EVENT_INVALID,
+                f"a {embedded_type} cannot be co-authored",
+            )
+        if (
+            embedded_type == EventType.ARTIFACT_ARRIVED
+            and not embedded_payload.get("source_uri")
+        ):
+            return (
+                RejectReason.APPROVAL_EVENT_INVALID,
+                "a rekind proposal cannot be edited; approve it verbatim",
+            )
+        if identity_projection(embedded_type, embedded_payload) != identity_projection(
+            accepted.type, accepted.payload
+        ):
+            return (
+                RejectReason.APPROVAL_EVENT_INVALID,
+                "the edited event changed its identity (uri, claim, kind, or lineage)",
+            )
+        if content_id(embedded_type, embedded_payload) == content_id(
+            accepted.type, accepted.payload
+        ):
+            return (
+                RejectReason.APPROVAL_EVENT_INVALID,
+                "a co-authored approval must change the content",
+            )
         return None
 
     def _scar_check(self, payload: dict) -> tuple[RejectReason, str] | None:
@@ -766,6 +942,9 @@ class Log:
         self._topics.clear()
         self._edges.clear()
         self._approved_proposals.clear()
+        self._approved_events.clear()
+        self._artifact_superseded_by.clear()
+        self._belief_superseded_by.clear()
         self._scarred_events.clear()
         self._scarred_content.clear()
         self._scarred_keys.clear()
@@ -780,8 +959,16 @@ class Log:
         payload = event.payload
         if event.type == EventType.ARTIFACT_ARRIVED:
             self._artifacts.setdefault(payload["sha256"], set()).add(event.hash)
+            if payload.get("supersedes") is not None:
+                self._artifact_superseded_by.setdefault(
+                    payload["supersedes"], set()
+                ).add(event.hash)
         elif event.type == EventType.BELIEF_ADDED:
             self._beliefs.setdefault(payload["sha256"], set()).add(event.hash)
+            if payload.get("supersedes") is not None:
+                self._belief_superseded_by.setdefault(
+                    payload["supersedes"], set()
+                ).add(event.hash)
         elif event.type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
             if payload["kind"] in (FactKind.VALUE, FactKind.CHOICE):
                 self._content_facts.setdefault(claim_id(payload["claim"]), set()).add(event.hash)
@@ -800,6 +987,7 @@ class Log:
                 self._record_scar(payload["target"], event.seq)
         elif event.type == EventType.APPROVAL:
             self._approved_proposals.add(payload["proposal"])
+            self._approved_events.add(payload["event"])
         elif event.type == EventType.POLICY_SET:
             self._policy_seq = event.seq
             self._adopt_policy(event.author, payload)
@@ -811,8 +999,16 @@ class Log:
         payload = target.payload
         if target.type == EventType.ARTIFACT_ARRIVED:
             self._drop(self._artifacts, payload["sha256"], target.hash)
+            if payload.get("supersedes") is not None:
+                self._drop(
+                    self._artifact_superseded_by, payload["supersedes"], target.hash
+                )
         elif target.type == EventType.BELIEF_ADDED:
             self._drop(self._beliefs, payload["sha256"], target.hash)
+            if payload.get("supersedes") is not None:
+                self._drop(
+                    self._belief_superseded_by, payload["supersedes"], target.hash
+                )
         elif target.type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
             if payload["kind"] in (FactKind.VALUE, FactKind.CHOICE):
                 self._drop(self._content_facts, claim_id(payload["claim"]), target.hash)

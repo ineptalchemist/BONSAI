@@ -351,7 +351,7 @@ def _cmd_view(args) -> int:
     if kind == "topic":
         print(_topic_text(obj, folded, contract, full=args.full))
     elif kind == "belief":
-        print(_belief_text(obj, folded, contract, full=args.full))
+        print(_belief_text(obj, folded, log, contract, full=args.full))
     elif kind == "artifact":
         print(_artifact_text(obj, folded, log, contract, full=args.full))
         if is_tracked:
@@ -563,6 +563,8 @@ def _cmd_search(args) -> int:
             args.query,
             only=only,
             kinds=kinds,
+            origins=set(args.origins) if args.origins else None,
+            approved=args.approved,
             match=args.match,
             any_terms=args.any_terms,
             case_sensitive=args.case_sensitive,
@@ -782,7 +784,7 @@ def _cmd_verify(args) -> int:
 
 def _cmd_check(args) -> int:
     """Report convention findings; a hard finding fails the check."""
-    contract, _ = _open(_store_root(args))
+    contract, log = _open(_store_root(args))
     folded = contract.fold()
     if args.topic is not None:
         topic_id = _resolve_topic(folded, args.topic)
@@ -790,7 +792,7 @@ def _cmd_check(args) -> int:
         scope = f"topic {topic_id}"
     else:
         topic_id = None
-        violations = check(folded)
+        violations = check(folded, log)
         scope = f"{len(folded.topics)} topics"
     failing = any(
         violation.severity == "error" for violation in violations

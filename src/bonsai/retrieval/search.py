@@ -40,7 +40,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from ..projection.fold import Fold
+from ..projection.fold import (
+    Fold,
+    Provenance,
+    artifact_provenance_key,
+    belief_provenance_key,
+    fact_provenance_key,
+)
 from ..substrate.events import FactKind
 from .corpus import FIELD_ORDER, TYPES, Record, records
 from .text import token_spans, tokens
@@ -81,6 +87,9 @@ class Hit:
     source_uri: str | None = None  # artifact
     kind: str | None = None  # artifact
     sensitivity: str | None = None  # None = unmarked, "" = marked, else the level
+    origin: str | None = None  # human | agent | co-authored | system
+    authority: str | None = None  # human | root | direct | none
+    approved_by: str | None = None  # the approver, or None for a direct write
 
     def sort_key(self) -> tuple[int, int, str]:
         return (_TYPE_ORDER[self.type], -self.seq, _identity(self))
@@ -139,14 +148,31 @@ def _sensitivity(folded: Fold, digest: str) -> str | None:
     return folded.sensitivity[digest] or ""
 
 
+def _provenance_for(folded: Fold, record: Record) -> Provenance | None:
+    if record.type == "belief":
+        return folded.provenance.get(belief_provenance_key(record.key))
+    if record.type == "artifact":
+        return folded.provenance.get(artifact_provenance_key(record.key))
+    if record.type == "fact":
+        kind_value, claim_id = record.key.split(":", 1)
+        return folded.provenance.get(fact_provenance_key(FactKind(kind_value), claim_id))
+    return None
+
+
 def make_hit(
     folded: Fold, record: Record, matched_field: str, snippet: str
 ) -> Hit:
     """Build a hit from the fold — the one constructor both matchers use.
 
     Keeping it in one place is what stops the filter and the ranker from
-    disagreeing about a record's standing, kind, or sensitivity.
+    disagreeing about a record's standing, kind, sensitivity, or provenance.
     """
+    prov = _provenance_for(folded, record)
+    provenance = {
+        "origin": prov.origin if prov is not None else None,
+        "authority": prov.authority if prov is not None else None,
+        "approved_by": prov.approved_by if prov is not None else None,
+    }
     if record.type == "belief":
         belief = folded.beliefs[record.key]
         return Hit(
@@ -157,6 +183,7 @@ def make_hit(
             digest=record.key,
             standing=belief.standing,
             sensitivity=_sensitivity(folded, record.key),
+            **provenance,
         )
     if record.type == "artifact":
         artifact = folded.artifacts[record.key]
@@ -169,6 +196,7 @@ def make_hit(
             source_uri=artifact.source_uri,
             kind=str(artifact.kind) if artifact.kind else None,
             sensitivity=_sensitivity(folded, record.key),
+            **provenance,
         )
     if record.type == "fact":
         kind_value, claim_id = record.key.split(":", 1)
@@ -182,6 +210,7 @@ def make_hit(
             claim_id=fact.claim_id,
             value=fact.value,
             sensitivity=_sensitivity(folded, fact.claim_id),
+            **provenance,
         )
     topic = folded.topics[record.key]
     return Hit(
@@ -329,6 +358,8 @@ def search(
     *,
     only: set[str] | None = None,
     kinds: set[str] | None = None,
+    origins: set[str] | None = None,
+    approved: bool | None = None,
     match: str = "terms",
     any_terms: bool = False,
     case_sensitive: bool = False,
@@ -339,6 +370,7 @@ def search(
     restricts the record types searched; ``None`` searches all of them.
     ``kinds`` restricts artifact hits to those provenance kinds and implies
     artifact-only search; an unkinded artifact never matches a kind filter.
+    ``origins`` and ``approved`` filter on the derived provenance pair.
     ``match="terms"`` requires every token of the query (``any_terms`` relaxes
     that to any token); ``match="phrase"`` is the original substring behavior
     and is the only mode in which ``case_sensitive`` means anything.
@@ -374,6 +406,15 @@ def search(
             kinds=kinds,
             require_all=not any_terms,
         )
+
+    if origins is not None:
+        hits = [hit for hit in hits if hit.origin in origins]
+    if approved is not None:
+        hits = [
+            hit
+            for hit in hits
+            if (hit.approved_by is not None) == approved
+        ]
 
     hits.sort(key=Hit.sort_key)
     return hits

@@ -2,8 +2,15 @@
 
 ``view = fold(log)``. The fold reads frozen events and computes structure —
 topics, membership, live pools, derived belief standing, the fact registry,
-names, sensitivity inheritance, and ``misc`` — with no model, no network, and
-no mutation. Same log in, same picture out; the chain stays the only truth.
+names, sensitivity inheritance, derived provenance (origin/authority), and
+``misc`` — with no model, no network, and no mutation. Same log in, same picture
+out; the chain stays the only truth.
+
+Provenance is an inference, not a stored conclusion: the fold reads the
+approval that names each item's event and derives who produced the content and
+who is accountable. The attestation fields on the approval (role, batch,
+batch_size, note) are human claims; the axes themselves are recomputed on every
+fold, so a rule change re-reads history consistently.
 
 Two v1 conventions this module pins (the event model leaves them to the caller):
 
@@ -30,12 +37,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..substrate.events import (
+    ApprovalRole,
     ArtifactKind,
     EdgeRelation,
     EventType,
     FactKind,
     LinkRelation,
     WithdrawReason,
+    content_id,
 )
 from ..substrate.identity import Span, canonical_json, claim_id
 from ..substrate.log import Event, Log
@@ -47,8 +56,13 @@ __all__ = [
     "Fact",
     "Fold",
     "Link",
+    "Provenance",
     "Scar",
     "Topic",
+    "artifact_provenance_key",
+    "belief_provenance_key",
+    "event_provenance",
+    "fact_provenance_key",
     "fold",
     "lineage_component",
     "membership_key",
@@ -152,6 +166,39 @@ class Fact:
     reason_text: str | None = None  # inline reasoning, only on a `choice` (D87)
 
 
+@dataclass(frozen=True)
+class Provenance:
+    """The derived origin/authority pair, plus the recorded attestation.
+
+    ``origin`` and ``authority`` are inferences from who proposed and who
+    approved; ``role``, ``batch``, ``batch_size``, and the proposal the
+    approval names are the human's recorded claims. A provenance record never
+    exists on the content event itself, so a re-fold can never disagree with a
+    stale recorded conclusion.
+    """
+
+    origin: str  # human | agent | co-authored | system
+    authority: str  # human | root | direct | none
+    approved_by: str | None = None
+    proposal: str | None = None
+    batch: str | None = None
+    batch_size: int | None = None
+    role: str | None = None
+    note: str | None = None
+
+
+def artifact_provenance_key(digest: str) -> str:
+    return f"artifact:{digest}"
+
+
+def belief_provenance_key(digest: str) -> str:
+    return f"belief:{digest}"
+
+
+def fact_provenance_key(kind: FactKind, claim_id_: str) -> str:
+    return f"fact:{kind.value}:{claim_id_}"
+
+
 @dataclass
 class Fold:
     seq: int  # the log seq this fold covers (inclusive)
@@ -166,6 +213,8 @@ class Fold:
     misc: list[str]  # item ids with zero live membership (rendering)
     superseded_by: dict[str, list[str]] = field(default_factory=dict)  # digest -> live successors (D62)
     scars: list[Scar] = field(default_factory=list)  # refuted claims, in log order
+    provenance: dict[str, Provenance] = field(default_factory=dict)  # item key -> Provenance
+    batch_counts: dict[str, int] = field(default_factory=dict)  # batch token -> landed approvals
 
 
 def membership_key(topic_id: str, item_id: str) -> str:
@@ -284,6 +333,75 @@ def _claim_key_of(log: Log, digest: str) -> tuple[str, ...]:
     return claim_key(prose)
 
 
+def _derive_provenance(
+    event: Event, approval: Event | None, proposal: Event | None
+) -> Provenance:
+    """Derive one content event's origin/authority from its approval.
+
+    ``origin`` is who produced the accepted content — the submitter for a
+    verbatim approval, ``co-authored`` for a real edit, the author for a direct
+    write. ``authority`` is who is accountable — the approver, the direct
+    author's level, ``direct`` for an unapproved agent write, ``none`` for the
+    mechanical mirror. A ``root`` write is human origin; the root level lives in
+    ``authority``.
+    """
+    if approval is None:
+        if event.author == "system":
+            return Provenance(origin="system", authority="none")
+        if event.author in ("human", "root"):
+            return Provenance(origin="human", authority=event.author)
+        return Provenance(origin="agent", authority="direct")
+    role = approval.payload.get("role", ApprovalRole.APPROVER.value)
+    embedded = proposal.payload.get("event") if proposal is not None else None
+    coauthored = False
+    if role == ApprovalRole.COAUTHOR.value and isinstance(embedded, dict):
+        coauthored = content_id(event.type, event.payload) != content_id(
+            embedded.get("type"), embedded.get("payload") or {}
+        )
+    if coauthored:
+        origin = "co-authored"
+    else:
+        submitter = proposal.payload.get("author") if proposal is not None else None
+        if submitter == "system":
+            origin = "system"
+        elif submitter in ("human", "root"):
+            origin = "human"
+        else:
+            origin = "agent"
+    return Provenance(
+        origin=origin,
+        authority=approval.author,
+        approved_by=approval.author,
+        proposal=proposal.hash if proposal is not None else approval.payload.get("proposal"),
+        batch=approval.payload.get("batch"),
+        batch_size=approval.payload.get("batch_size"),
+        role=role,
+        note=approval.payload.get("note"),
+    )
+
+
+def event_provenance(log: Log, event: Event) -> Provenance:
+    """Provenance for one specific event (e.g. a superseded fact-history row).
+
+    The fold's ``provenance`` map covers fold items only; this covers any
+    approved or direct content event. It scans the log — use it for display,
+    not in a hot loop.
+    """
+    approval = None
+    for candidate in log.events():
+        if candidate.type == EventType.APPROVAL and candidate.payload.get(
+            "event"
+        ) == event.hash:
+            approval = candidate
+            break
+    proposal = (
+        log.get_by_hash(approval.payload.get("proposal"))
+        if approval is not None
+        else None
+    )
+    return _derive_provenance(event, approval, proposal)
+
+
 def fold(log: Log, seq: int | None = None) -> Fold:
     """Fold the log prefix ``[0..seq]`` (inclusive); ``seq=None`` folds all of it."""
     events: list[Event] = []
@@ -393,6 +511,51 @@ def fold(log: Log, seq: int | None = None) -> Fold:
             seq=event_seq,
             reason_text=payload.get("reasonText"),
         )
+
+    # Provenance (origin/authority) is derived for the event the fold uses for
+    # each item — never by searching for a matching digest. An artifact keeps
+    # its first arrival's seq/author, so a withdrawn-then-re-arrived digest
+    # cannot inherit a later approval's label.
+    event_by_seq = {event.seq: event for event in events}
+    events_by_hash = {event.hash: event for event in events}
+    approval_by_accepted: dict[str, Event] = {}
+    for event in events:
+        if event.type == EventType.APPROVAL:
+            approved = event.payload.get("event")
+            if isinstance(approved, str):
+                approval_by_accepted[approved] = event
+
+    def _provenance_for_seq(event_seq: int) -> Provenance:
+        event = event_by_seq[event_seq]
+        approval = approval_by_accepted.get(event.hash)
+        proposal = (
+            events_by_hash.get(approval.payload.get("proposal"))
+            if approval is not None
+            else None
+        )
+        return _derive_provenance(event, approval, proposal)
+
+    provenance: dict[str, Provenance] = {}
+    for digest, artifact in artifacts.items():
+        provenance[artifact_provenance_key(digest)] = _provenance_for_seq(
+            artifact.seq
+        )
+    for digest, belief in beliefs.items():
+        provenance[belief_provenance_key(digest)] = _provenance_for_seq(belief.seq)
+    for (kind, cid), fact in facts.items():
+        # Organizational facts (membership, name, track) are not content and
+        # keep their author only; the pair covers the three content tiers.
+        if kind not in (FactKind.VALUE, FactKind.CHOICE, FactKind.DECISION):
+            continue
+        provenance[fact_provenance_key(kind, cid)] = _provenance_for_seq(fact.seq)
+
+    batch_counts: dict[str, int] = {}
+    for event in events:
+        if event.type != EventType.APPROVAL:
+            continue
+        token = event.payload.get("batch")
+        if isinstance(token, str):
+            batch_counts[token] = batch_counts.get(token, 0) + 1
 
     # Names: the registry maps name-string -> id; a topic's display name is
     # the latest live name fact about it, else the name given at creation.
@@ -537,7 +700,6 @@ def fold(log: Log, seq: int | None = None) -> Fold:
     # the target event digest (exact resubmission) and the target's claim key
     # (a literal re-assertion in another spelling). A live `rescinds` add is the
     # one declared reversal; it links to the scar but never lifts it.
-    events_by_hash = {event.hash: event for event in events}
     scars: list[Scar] = []
     scar_keys: dict[tuple[str, ...], str] = {}
     scarred_targets: set[str] = set()
@@ -591,4 +753,6 @@ def fold(log: Log, seq: int | None = None) -> Fold:
         misc=misc,
         superseded_by=superseded_by,
         scars=scars,
+        provenance=provenance,
+        batch_counts=batch_counts,
     )

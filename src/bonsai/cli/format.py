@@ -10,7 +10,16 @@ from __future__ import annotations
 import json
 
 from ..contract import Contract
-from ..projection.fold import Fold, parse_membership_key, resolved_items
+from ..projection.fold import (
+    Fold,
+    Provenance,
+    artifact_provenance_key,
+    belief_provenance_key,
+    event_provenance,
+    fact_provenance_key,
+    parse_membership_key,
+    resolved_items,
+)
 from ..projection.schema import schema_filings
 from ..substrate.events import EventType, FactKind, LinkRelation
 from ..substrate.identity import Span, claim_id
@@ -58,6 +67,65 @@ def _sensitivity_suffix(sensitivity: str | None) -> str:
     if sensitivity is None:
         return ""
     return f"  (marked ({sensitivity}))" if sensitivity else "  (marked)"
+
+
+def _provenance_label(
+    folded: Fold, prov: Provenance | None, *, full: bool = False
+) -> str:
+    """The human-facing origin/authority pair, with batch progress when known."""
+    if prov is None:
+        return "unknown provenance"
+    if prov.authority == "none" or prov.origin == "system":
+        label = "mirror (no authority)"
+    elif prov.origin == "co-authored":
+        label = f"co-authored, {prov.authority}-approved"
+    elif prov.origin == "agent":
+        label = (
+            f"agent-authored, {prov.authority}-approved"
+            if prov.approved_by
+            else "agent-authored (direct)"
+        )
+    elif prov.approved_by:
+        label = f"human-authored, {prov.authority}-approved"
+    elif prov.authority == "root":
+        label = "human-authored (root)"
+    else:
+        label = "human-authored"
+    if prov.batch:
+        landed = folded.batch_counts.get(prov.batch, 0)
+        planned = prov.batch_size if prov.batch_size is not None else landed
+        label += f" (batch {landed} of {planned})"
+    return label
+
+
+def _provenance_fields(prov: Provenance | None) -> dict:
+    """Flat JSON fields for an item's provenance (all None when unknown)."""
+    return {
+        "origin": prov.origin if prov is not None else None,
+        "authority": prov.authority if prov is not None else None,
+        "approved_by": prov.approved_by if prov is not None else None,
+        "proposal": prov.proposal if prov is not None else None,
+        "batch": prov.batch if prov is not None else None,
+        "batch_size": prov.batch_size if prov is not None else None,
+        "role": prov.role if prov is not None else None,
+        "note": prov.note if prov is not None else None,
+    }
+
+
+def _provenance_lines(
+    folded: Fold, prov: Provenance | None, log: Log, *, full: bool
+) -> list[str]:
+    """The text pair plus the proposal pointer, never a bare author."""
+    lines = [f"  provenance: {_provenance_label(folded, prov, full=full)}"]
+    if prov is not None and prov.proposal is not None:
+        proposal = log.get_by_hash(prov.proposal)
+        seq_text = f" (seq {proposal.seq})" if proposal is not None else ""
+        lines.append(f"  proposal: {_short(prov.proposal, full)}{seq_text}")
+    if prov is not None and prov.role == "coauthor":
+        lines.append("  co-authorship: the accepted content differs from the draft")
+    if prov is not None and prov.note:
+        lines.append(f'  note: "{prov.note}"')
+    return lines
 
 
 def _link_target_label(folded: Fold, link) -> str:
@@ -131,7 +199,7 @@ def _artifact_versions(log: Log, folded: Fold, uri: str) -> list[dict]:
     return versions
 
 
-def _fact_history(log: Log, fact) -> list[dict]:
+def _fact_history(folded: Fold, log: Log, fact) -> list[dict]:
     """Every add/replace event behind one fact (the fold keeps only the latest)."""
     events = list(log.events())
     withdrawn = log.withdrawn()
@@ -144,6 +212,13 @@ def _fact_history(log: Log, fact) -> list[dict]:
             continue
         if claim_id(payload["claim"]) != fact.claim_id:
             continue
+        if fact.kind in (FactKind.VALUE, FactKind.CHOICE, FactKind.DECISION):
+            prov = event_provenance(log, event)
+            prov_label = _provenance_label(folded, prov)
+            prov_fields = _provenance_fields(prov)
+        else:
+            prov_label = event.author
+            prov_fields = _provenance_fields(None)
         history.append(
             {
                 "seq": event.seq,
@@ -155,6 +230,8 @@ def _fact_history(log: Log, fact) -> list[dict]:
                 "author": event.author,
                 "created_at": event.created_at,
                 "live": event.hash not in withdrawn,
+                "provenance": prov_label,
+                **prov_fields,
             }
         )
     return history
@@ -275,6 +352,9 @@ def _belief_json(belief, folded: Fold, contract: Contract) -> dict:
         "digest": belief.digest,
         "author": belief.author,
         "event_seq": belief.seq,
+        **_provenance_fields(
+            folded.provenance.get(belief_provenance_key(belief.digest))
+        ),
         "standing": belief.standing,
         "current": belief.current,
         "supersedes": belief.supersedes,
@@ -343,6 +423,9 @@ def _artifact_json(artifact, folded: Fold, log: Log, contract: Contract) -> dict
         "digest": artifact.digest,
         "author": artifact.author,
         "event_seq": artifact.seq,
+        **_provenance_fields(
+            folded.provenance.get(artifact_provenance_key(artifact.digest))
+        ),
         "kind": str(artifact.kind) if artifact.kind else None,
         "mime": artifact.mime,
         "size": artifact.size,
@@ -380,6 +463,9 @@ def _fact_json(fact, folded: Fold, log: Log, contract: Contract) -> dict:
         "membership": {"topic": pair[0], "item": pair[1]} if pair else None,
         "author": fact.author,
         "event_seq": fact.seq,
+        **_provenance_fields(
+            folded.provenance.get(fact_provenance_key(fact.kind, fact.claim_id))
+        ),
         "sensitivity": _sensitivity_json(folded, fact.claim_id),
         "linked_in": _linked_in(folded, fact.claim_id),
         "cites": [
@@ -391,7 +477,7 @@ def _fact_json(fact, folded: Fold, log: Log, contract: Contract) -> dict:
             for link in folded.links
             if link.claim == fact.claim_id
         ],
-        "history": _fact_history(log, fact),
+        "history": _fact_history(folded, log, fact),
     }
 
 
@@ -468,9 +554,18 @@ def _topic_text(topic, folded: Fold, contract: Contract, *, full: bool) -> str:
     return "\n".join(lines)
 
 
-def _belief_text(belief, folded: Fold, contract: Contract, *, full: bool) -> str:
+def _belief_text(
+    belief, folded: Fold, log: Log, contract: Contract, *, full: bool
+) -> str:
     lines = [f"belief {_short(belief.digest, full)}  (event seq {belief.seq})"]
-    lines.append(f"  author: {belief.author}")
+    lines.extend(
+        _provenance_lines(
+            folded,
+            folded.provenance.get(belief_provenance_key(belief.digest)),
+            log,
+            full=full,
+        )
+    )
     lines.append(f"  standing: {belief.standing}")
     if belief.scarred_by is not None:
         scar = _scar_for(folded, belief.scarred_by)
@@ -544,7 +639,14 @@ def _artifact_text(artifact, folded: Fold, log: Log, contract: Contract, *, full
         )
     else:
         lines.append("  current: yes")
-    lines.append(f"  author: {artifact.author}")
+    lines.extend(
+        _provenance_lines(
+            folded,
+            folded.provenance.get(artifact_provenance_key(artifact.digest)),
+            log,
+            full=full,
+        )
+    )
     mark = _sensitivity_label(folded, artifact.digest)
     if mark:
         lines.append(f"  sensitivity: {mark}")
@@ -592,7 +694,13 @@ def _fact_text(fact, folded: Fold, log: Log, contract: Contract, *, full: bool) 
     lines.append(f"  value: {fact.value!r}")
     if fact.reason_text:
         lines.append(f"  reason: {fact.reason_text!r}")
-    lines.append(f"  author: {fact.author}")
+    prov = folded.provenance.get(fact_provenance_key(fact.kind, fact.claim_id))
+    if prov is None:
+        # An organizational fact (membership, name, track) is not content and
+        # keeps its raw author; the pair would be a category error.
+        lines.append(f"  author: {fact.author}")
+    else:
+        lines.extend(_provenance_lines(folded, prov, log, full=full))
     mark = _sensitivity_label(folded, fact.claim_id)
     if mark:
         lines.append(f"  sensitivity: {mark}")
@@ -618,14 +726,14 @@ def _fact_text(fact, folded: Fold, log: Log, contract: Contract, *, full: bool) 
                 f"  [{_link_target_label(folded, link)}]  {span}"
                 f'  "{_span_text(contract, link.target)}"'
             )
-    history = _fact_history(log, fact)
+    history = _fact_history(folded, log, fact)
     if len(history) > 1:
         lines.append(f"  history ({len(history)})")
         for row in history:
             status = "" if row["live"] else "  (withdrawn)"
             line = (
                 f'    seq {row["seq"]:<5} {row["type"]:<14} '
-                f'{row["value"]!r}  {row["author"]}{status}'
+                f'{row["value"]!r}  {row["provenance"]}{status}'
             )
             if row["reasonText"]:
                 line += f'  -- {row["reasonText"]!r}'
@@ -772,6 +880,9 @@ def _search_hit_json(hit) -> dict:
         "source_uri": hit.source_uri,
         "kind": hit.kind,
         "sensitivity": hit.sensitivity,
+        "origin": hit.origin,
+        "authority": hit.authority,
+        "approved_by": hit.approved_by,
     }
 
 
@@ -819,13 +930,26 @@ def _summarize(event: Event, full: bool) -> str:
 def _summarize_event(type_, payload: dict, full: bool) -> str:
     summary = json.dumps(payload, ensure_ascii=False)
     if type_ == EventType.REJECTED_CLAIM:
-        refused = payload.get("event", {}).get("type")
+        embedded = payload.get("event") or {}
+        refused = embedded.get("type") if isinstance(embedded, dict) else None
         summary = f"{payload['reason']}  (refused {refused})"
+        if refused == EventType.APPROVAL.value:
+            proposal = (embedded.get("payload") or {}).get("proposal")
+            if isinstance(proposal, str):
+                summary += f"  proposal {_short(proposal, full)}"
     elif type_ == EventType.APPROVAL:
+        proposal = payload.get("proposal")
+        event = payload.get("event")
         summary = (
-            f"approves {_short(payload['proposal'], full)}"
-            f" -> {_short(payload['event'], full)}"
+            f"approves {_short(proposal if isinstance(proposal, str) else '?', full)}"
+            f" -> {_short(event if isinstance(event, str) else '?', full)}"
         )
+        if payload.get("role") == "coauthor":
+            summary += "  [coauthor]"
+        if payload.get("batch"):
+            summary += f"  [batch {_short(payload['batch'], full)}]"
+        if payload.get("note"):
+            summary += f'  "{payload["note"]}"'
     elif type_ == EventType.POLICY_SET:
         summary = f"agent -> {payload.get('agent', '?')}"
     elif type_ == EventType.FACT_ADDED or type_ == EventType.FACT_REPLACED:

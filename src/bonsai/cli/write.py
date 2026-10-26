@@ -13,6 +13,7 @@ import json
 import math
 import mimetypes
 import os
+import shlex
 import shutil
 import sqlite3
 import sys
@@ -26,8 +27,17 @@ from ..projection.fold import (
     tracked_facts,
 )
 from ..substrate.authority import Actor
-from ..substrate.events import EventType, FactKind, RejectReason
-from ..substrate.identity import claim_id, sha256_hex
+from ..substrate.events import (
+    CONTENT_EVENT_TYPES,
+    NOTE_MAX,
+    ApprovalRole,
+    EventType,
+    FactKind,
+    RejectReason,
+    content_id,
+    identity_projection,
+)
+from ..substrate.identity import canonical_json, claim_id, sha256_hex
 from ..substrate.log import Log, Reject
 from ..substrate.trunk import (
     default_store_path,
@@ -48,16 +58,20 @@ from .common import (
     _read_bytes,
     _registry,
     _reject_trunk_flag,
+    _short,
     _store_root,
     _write,
 )
 from .format import _summarize_event
 from .resolve import (
     _approved_proposals,
+    _embedded_event,
+    _embedded_payload,
     _latest_arrivals,
     _live_arrivals_by_uri,
     _match_digest_prefix,
     _proposal_label,
+    _proposals,
     _resolve_item,
     _resolve_proposal,
     _resolve_topic,
@@ -1014,6 +1028,19 @@ def _cmd_sync(args) -> int:
     if args.kind is not None and args.kind_all is not None:
         raise CliError("pass --kind or --kind-all, not both")
     contract, log = _open(_store_root(args))
+    if args.propose:
+        if _author(args) != Actor.AGENT.value:
+            raise CliError("sync --propose requires --author agent")
+        if contract.policy() != "suggestions":
+            raise CliError(
+                "sync --propose requires the 'suggestions' policy "
+                f"(current: {contract.policy()})"
+            )
+    elif not args.dry_run and _author(args) == Actor.AGENT.value:
+        raise CliError(
+            "bulk sync is human/root only: one command would queue N agent "
+            "proposals; use --propose to queue them deliberately"
+        )
     root = Path(args.directory).expanduser().resolve()
     if not root.is_dir():
         raise CliError(f"not a directory: {root}")
@@ -1124,6 +1151,51 @@ def _cmd_sync(args) -> int:
                 )
             )
 
+        if args.propose:
+            # No preflight: a proposal is *supposed* to be refused, and each
+            # refusal is the record the human will approve. `put` already cached
+            # every changed file's bytes before the gate, so say so. Dedupe
+            # against the pending set: a refused write leaves no live arrival,
+            # so a second run would otherwise queue the same file again.
+            pending = {
+                canonical_json(_embedded_event(event)) for event in _proposals(log)
+            }
+            proposals = 0
+            skipped = 0
+            failures = 0
+            for event, label in events:
+                if canonical_json(event) in pending:
+                    skipped += 1
+                    continue
+                pending.add(canonical_json(event))
+                result = contract.append(event, author)
+                if isinstance(result, Reject):
+                    if result.reason is RejectReason.APPROVAL_REQUIRED:
+                        proposals += 1
+                    elif result.reason is RejectReason.FORBIDDEN:
+                        failures += 1
+                        print(
+                            f"  forbidden {label}: {result.detail}",
+                            file=sys.stderr,
+                        )
+                    else:
+                        failures += 1
+                        print(
+                            f"  refused {label}: {result.reason.value}: {result.detail}",
+                            file=sys.stderr,
+                        )
+                else:
+                    failures += 1
+                    print(
+                        f"  landed {label} unexpectedly; the policy allowed it",
+                        file=sys.stderr,
+                    )
+            print(
+                f"{proposals} proposals recorded; {skipped} already pending; "
+                f"{len(arrivals)} blobs cached (unreferenced until approved)"
+            )
+            return EXIT_REFUSED if failures else EXIT_OK
+
         # Pre-flight the whole batch before the first append. The gate reads
         # the log's state at the batch start, and one arrival cannot change
         # another's verdict, so a refusal means nothing should be committed.
@@ -1203,10 +1275,334 @@ def _parse_cite(contract: Contract, spec: str) -> dict:
 
 
 # --- approval ----------------------------------------------------------------
+def _approval_payload(
+    proposal_hash: str,
+    accepted_hash: str,
+    *,
+    role: str | None = None,
+    batch: str | None = None,
+    batch_size: int | None = None,
+    note: str | None = None,
+) -> dict:
+    """The attestation payload: only what cannot be derived goes on the event."""
+    payload: dict = {"proposal": proposal_hash, "event": accepted_hash}
+    if role is not None:
+        payload["role"] = role
+    if batch is not None:
+        payload["batch"] = batch
+        payload["batch_size"] = batch_size
+    if note is not None:
+        payload["note"] = note
+    return payload
+
+
+def _stale_supersedes(folded, embedded: dict) -> str | None:
+    """The supersedes target if another live *version* superseded it, else None.
+
+    The pre-append half of the gate's lineage-currency check. Like the gate, it
+    compares versions (digests), not events: a duplicate arrival of the same
+    bytes is not a fork.
+    """
+    payload = embedded.get("payload") or {}
+    target = payload.get("supersedes")
+    if target is None:
+        return None
+    own_digest = payload.get("sha256")
+    event_type = embedded.get("type")
+    if event_type == EventType.ARTIFACT_ARRIVED.value:
+        successors = [
+            digest
+            for digest in folded.superseded_by.get(target, [])
+            if digest != own_digest
+        ]
+    elif event_type == EventType.BELIEF_ADDED.value:
+        successors = [
+            belief.digest
+            for belief in folded.beliefs.values()
+            if belief.supersedes == target and belief.digest != own_digest
+        ]
+    else:
+        return None
+    return target if successors else None
+
+
+def _coauthor_event(args, contract: Contract, embedded: dict) -> dict:
+    """Build the human's amended event: same record, new content.
+
+    Facts are phase 2 (their editable triple is not a prose file); links, edges,
+    and rekind arrivals are never editable.
+    """
+    event_type = embedded.get("type")
+    payload_in = embedded.get("payload") or {}
+    if event_type in (EventType.FACT_ADDED.value, EventType.FACT_REPLACED.value):
+        raise CliError("editing a fact proposal is not supported yet (phase 2)")
+    if event_type == EventType.ARTIFACT_ARRIVED.value:
+        if not payload_in.get("source_uri"):
+            raise CliError(
+                "a rekind proposal has no document identity; approve it verbatim"
+            )
+        data = _read_bytes(args.edit)
+        payload: dict = {
+            "sha256": contract.put(data),
+            "size": len(data),
+            "source_uri": payload_in["source_uri"],
+        }
+        if payload_in.get("supersedes") is not None:
+            payload["supersedes"] = payload_in["supersedes"]
+        mime = args.mime or payload_in.get("mime") or mimetypes.guess_type(args.edit)[0]
+        if mime:
+            payload["mime"] = mime
+        kind = args.kind or payload_in.get("kind")
+        if kind is not None:
+            payload["kind"] = kind
+        amended = {"type": EventType.ARTIFACT_ARRIVED.value, "payload": payload}
+    elif event_type == EventType.BELIEF_ADDED.value:
+        if args.mime is not None or args.kind is not None:
+            raise CliError("--mime/--kind apply to an edited artifact only")
+        data = _read_bytes(args.edit)
+        payload = {"sha256": contract.put(data)}
+        if payload_in.get("supersedes") is not None:
+            payload["supersedes"] = payload_in["supersedes"]
+        if payload_in.get("rescinds") is not None:
+            payload["rescinds"] = payload_in["rescinds"]
+        amended = {"type": EventType.BELIEF_ADDED.value, "payload": payload}
+    else:
+        raise CliError(f"a {event_type} proposal cannot be edited; approve it verbatim")
+
+    if identity_projection(event_type, payload_in) != identity_projection(
+        amended["type"], amended["payload"]
+    ):
+        raise CliError("the edit changed the proposal's identity; re-propose instead")
+    if content_id(event_type, payload_in) == content_id(
+        amended["type"], amended["payload"]
+    ):
+        raise CliError(
+            "the edited file is identical to the proposal; approve it verbatim"
+        )
+    return amended
+
+
+def _print_batch_plan(selected, token: str, full: bool) -> None:
+    print(f"batch plan ({len(selected)} proposals)")
+    for event in selected:
+        embedded = _embedded_event(event)
+        print(
+            f"  seq {event.seq:<5} {_short(event.hash, full):<12} "
+            f"{_summarize_event(embedded.get('type'), embedded.get('payload') or {}, full)}"
+        )
+    print(f"batch token: {token}")
+
+
+def _batch_command(args, author: str, token: str) -> str:
+    """The exact re-runnable plan command; optional flags must survive (D2)."""
+    parts = ["bonsai"]
+    if getattr(args, "root", None):
+        parts += ["--root", args.root]
+    elif getattr(args, "trunk", None):
+        parts += ["--trunk", args.trunk]
+    parts += ["--author", author, "approve", "--batch", "--type", args.type]
+    if args.uri is not None:
+        parts += ["--uri", args.uri]
+    if args.limit is not None:
+        parts += ["--limit", str(args.limit)]
+    if args.note is not None:
+        parts += ["--note", args.note]
+    parts += ["--plan", token]
+    return " ".join(shlex.quote(part) for part in parts)
+
+
+def _batch_conflicts(matched) -> dict[tuple, list]:
+    """Pending proposals that would collide on one fold item.
+
+    Two artifact versions of one document can both lack `supersedes` (the first
+    never landed, so the second had no live head to name); approving both mints
+    two current heads. Two fact proposals for one `(kind, claim_id)` are
+    latest-wins, so the first approval's provenance vanishes. Either way the
+    batch refuses the whole group and the human approves one by hash.
+    """
+    groups: dict[tuple, list] = {}
+    for event in matched:
+        embedded = _embedded_event(event)
+        event_type = embedded.get("type")
+        payload = embedded.get("payload") or {}
+        if event_type == EventType.ARTIFACT_ARRIVED.value:
+            uri = payload.get("source_uri")
+            if isinstance(uri, str) and uri:
+                key = ("artifact", uri)
+            else:
+                continue
+        elif event_type in (
+            EventType.FACT_ADDED.value,
+            EventType.FACT_REPLACED.value,
+        ):
+            key = (
+                "fact",
+                str(payload.get("kind")),
+                claim_id(str(payload.get("claim", ""))),
+            )
+        else:
+            continue
+        groups.setdefault(key, []).append(event)
+    return {key: events for key, events in groups.items() if len(events) > 1}
+
+
+def _conflict_label(key: tuple) -> str:
+    if key[0] == "artifact":
+        return f"pending versions of {key[1]!r}"
+    return f"pending {key[1]} proposals for claim {key[2][:12]}"
+
+
+def _approve_batch(args, author: str) -> int:
+    """Approve a same-type verbatim set bound to the plan the human saw."""
+    if args.edit is not None:
+        raise CliError("--edit is per item; it cannot be combined with --batch")
+    if args.type is None:
+        raise CliError("--batch requires --type (one content type per batch)")
+    if args.proposal is not None or args.digest is not None or args.last:
+        raise CliError(
+            "--batch selects by --type/--uri/--limit; drop the single selector"
+        )
+    if args.type not in {event_type.value for event_type in CONTENT_EVENT_TYPES}:
+        raise CliError(
+            f"--batch approves content only; {args.type} is not a content type"
+        )
+    if args.uri is not None and args.type != EventType.ARTIFACT_ARRIVED.value:
+        raise CliError("--uri filters artifact proposals; omit it for this type")
+    contract, log = _open(_store_root(args))
+    matched = [
+        event
+        for event in _proposals(log)
+        if _embedded_event(event).get("type") == args.type
+    ]
+    if args.uri is not None:
+        prefix = args.uri
+        matched = [
+            event
+            for event in matched
+            if str(_embedded_payload(event).get("source_uri") or "").startswith(prefix)
+        ]
+    selected = matched
+    if args.limit is not None:
+        if args.limit < 0:
+            raise CliError("--limit must not be negative")
+        selected = matched[: args.limit]
+    if not selected:
+        print("no pending proposals match; nothing to approve")
+        return EXIT_OK
+
+    # Conflicts are computed on the pre-limit set: --limit chunks the commit
+    # but must not hide a second pending version of the same item.
+    conflicts = _batch_conflicts(matched)
+    conflict_for = {
+        event.hash: key for key, events in conflicts.items() for event in events
+    }
+    conflicted = set(conflict_for)
+    token = sha256_hex(canonical_json(sorted(event.hash for event in selected)))
+    if args.dry_run:
+        _print_batch_plan(selected, token, args.full)
+        for key, events in sorted(conflicts.items()):
+            print(
+                f"warning: {len(events)} {_conflict_label(key)}; this batch "
+                "refuses them — approve one by hash, then withdraw or "
+                "re-propose the others",
+                file=sys.stderr,
+            )
+        safe = [event for event in selected if event.hash not in conflicted]
+        if safe:
+            print(
+                f"dry run, nothing approved; next: "
+                f"{_batch_command(args, author, token)}"
+            )
+        else:
+            print("dry run, nothing approved; resolve the conflicts first")
+        return EXIT_OK
+    if args.plan is None:
+        raise CliError("run --dry-run first; pass the printed --plan <token>")
+    if args.plan != token:
+        _print_batch_plan(selected, token, args.full)
+        raise CliError(
+            "the pending set changed since the dry run; review the new plan "
+            "and re-run with its token"
+        )
+
+    folded = contract.fold()
+    claimed: set[str] = set()
+    landed = 0
+    failures: list[tuple[str, str]] = []
+    for event in selected:
+        embedded = _embedded_event(event)
+        if event.hash in conflicted:
+            detail = f"{_conflict_label(conflict_for[event.hash])}; approve one"
+            log.record_refusal(
+                {
+                    "type": EventType.APPROVAL.value,
+                    "payload": {"proposal": event.hash},
+                },
+                author,
+                RejectReason.APPROVAL_BATCH_CONFLICT,
+                detail,
+            )
+            failures.append((event.hash, detail))
+            continue
+        target = (embedded.get("payload") or {}).get("supersedes")
+        if target is not None:
+            if target in claimed or _stale_supersedes(folded, embedded) is not None:
+                detail = f"supersedes target {target[:12]} moved"
+                log.record_refusal(
+                    {
+                        "type": EventType.APPROVAL.value,
+                        "payload": {"proposal": event.hash},
+                    },
+                    author,
+                    RejectReason.APPROVAL_LINEAGE_STALE,
+                    detail,
+                )
+                failures.append((event.hash, detail))
+                continue
+            claimed.add(target)
+        result = contract.append(embedded, author)
+        if isinstance(result, Reject):
+            failures.append((event.hash, f"accepted: {result.reason.value}"))
+            continue
+        accepted = result.event
+        link = contract.append(
+            {
+                "type": EventType.APPROVAL.value,
+                "payload": _approval_payload(
+                    event.hash,
+                    accepted.hash,
+                    batch=token,
+                    batch_size=len(selected),
+                    note=args.note,
+                ),
+            },
+            author,
+        )
+        if isinstance(link, Reject):
+            failures.append((event.hash, f"approval: {link.reason.value}"))
+            continue
+        landed += 1
+
+    print(f"approved {landed} of {len(selected)} (batch {token[:12]})")
+    for proposal_hash, detail in failures:
+        print(f"  failed {proposal_hash[:12]}: {detail}", file=sys.stderr)
+    return EXIT_REFUSED if failures else EXIT_OK
+
+
 def _cmd_approve(args) -> int:
     author = _author(args)
     if author == Actor.AGENT.value:
         raise CliError("approve requires --author human or root")
+    if args.note is not None and len(args.note) > NOTE_MAX:
+        raise CliError(f"--note must be at most {NOTE_MAX} characters")
+    if args.batch:
+        return _approve_batch(args, author)
+    if args.plan is not None or args.dry_run:
+        raise CliError("--plan/--dry-run are only valid with --batch")
+    if args.type is not None or args.limit is not None:
+        raise CliError("--type/--limit are only valid with --batch")
+    if (args.mime is not None or args.kind is not None) and args.edit is None:
+        raise CliError("--mime/--kind require --edit")
     selectors = sum(
         (
             args.proposal is not None,
@@ -1239,22 +1635,70 @@ def _cmd_approve(args) -> int:
     if not isinstance(embedded, dict):
         raise CliError(f"proposal {proposal_hash[:12]} carries no embedded event")
 
+    # Warn when another pending proposal would collide with this one. A single
+    # approval is the documented remedy for a batch conflict, so it is not
+    # refused; the warning keeps the fork from being silent.
+    for key, events in _batch_conflicts(_proposals(log)).items():
+        if any(event.hash == proposal_hash for event in events):
+            print(
+                f"warning: another pending {_conflict_label(key)} exists; "
+                "approving both would fork the document. Approve one and "
+                "withdraw or re-propose the other.",
+                file=sys.stderr,
+            )
+            break
+
+    role: str | None = None
+    if args.edit is not None:
+        event = _coauthor_event(args, contract, embedded)
+        role = ApprovalRole.COAUTHOR.value
+    else:
+        event = embedded
+
+    # Pre-validate the gate's stateful approval checks before the first append,
+    # so a refusal cannot leave an accepted, unapproved event behind. The
+    # refusal is recorded through the same rejected-claim path the gate uses.
+    stale = _stale_supersedes(contract.fold(), event)
+    if stale is not None:
+        detail = (
+            f"the supersedes target {stale[:12]} already has a live successor"
+        )
+        attempt: dict = {
+            "type": EventType.APPROVAL.value,
+            "payload": {"proposal": proposal_hash},
+        }
+        if role is not None:
+            attempt["payload"]["role"] = role
+        recorded = log.record_refusal(
+            attempt, author, RejectReason.APPROVAL_LINEAGE_STALE, detail
+        )
+        print(
+            f"refused: {detail}; re-propose against the current head "
+            f"(recorded {recorded.proposal[:12]})",
+            file=sys.stderr,
+        )
+        return EXIT_REFUSED
+
     # Show the proposal in full before committing it: the approver must see the
     # payload's defining fields (for a choice, the mandatory reason).
     print(
         f"proposal {proposal_hash[:12]}: "
         f"{_summarize_event(embedded.get('type'), embedded.get('payload') or {}, True)}"
     )
+    if role == ApprovalRole.COAUTHOR.value:
+        print("co-authorship: the accepted content is your edited version")
 
-    result = contract.append(embedded, author)
+    result = contract.append(event, author)
     if isinstance(result, Reject):
         _print_reject(result)
         return EXIT_REFUSED
     accepted = result.event
     link = contract.append(
         {
-            "type": "approval",
-            "payload": {"proposal": proposal_hash, "event": accepted.hash},
+            "type": EventType.APPROVAL.value,
+            "payload": _approval_payload(
+                proposal_hash, accepted.hash, role=role, note=args.note
+            ),
         },
         author,
     )

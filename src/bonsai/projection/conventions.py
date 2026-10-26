@@ -1,21 +1,24 @@
 """Deterministic convention checks over the fold.
 
-Read-only and model-free (C3): every rule is a pure function of the fold, so a
-check is replayable and testable. A convention is *reported*, never
-gate-enforced — the write already landed, and this says whether it reads as
-intended. Scope is membership and ``_root`` is a naming convention (D9/D64),
+Read-only and model-free (C3): every rule is a pure function of the fold, except
+the batch-grouping audits, which read the log's approval records — those are
+human claims deliberately kept outside the fold. A convention is *reported*,
+never gate-enforced — the write already landed, and this says whether it reads
+as intended. Scope is membership and ``_root`` is a naming convention (D9/D64),
 so nothing here privileges an id.
 
-The rules are structural only — schema conventions plus declared-lineage
-integrity. Whether a schema is *useful* or *accurate* is a reader's judgment;
-no check reads blob content.
+The rules are structural only — schema conventions, declared-lineage integrity,
+and batch grouping. Whether a schema is *useful* or *accurate* is a reader's
+judgment; no check reads blob content.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..substrate.events import ArtifactKind
+from ..substrate.events import ArtifactKind, EventType
+from ..substrate.identity import canonical_json, sha256_hex
+from ..substrate.log import Log
 from .fold import Fold, lineage_component
 from .schema import SchemaFiling, schema_filings
 
@@ -187,8 +190,94 @@ def _lineage_dangling(folded: Fold) -> list[Violation]:
     return violations
 
 
-def check(folded: Fold) -> list[Violation]:
-    """Every schema-convention and lineage finding, in deterministic order."""
+def _document_forks(folded: Fold) -> list[Violation]:
+    """Two or more current heads for one source URI (an undeclared fork).
+
+    Artifact lineage is author-declared, so two arrivals for one URI that never
+    name a predecessor both stay current. The fold cannot pick a head; ``sync``
+    then refuses the document, and this reports the cause before that refusal
+    surprises someone.
+    """
+    current: dict[str, list[str]] = {}
+    for digest, artifact in folded.artifacts.items():
+        if artifact.source_uri and artifact.current:
+            current.setdefault(artifact.source_uri, []).append(digest)
+    violations: list[Violation] = []
+    for uri, heads in current.items():
+        if len(heads) < 2:
+            continue
+        violations.append(
+            Violation(
+                "document-fork",
+                uri,
+                f"{len(heads)} current heads for one document: "
+                + ", ".join(sorted(head[:12] for head in heads)),
+                _WARNING,
+            )
+        )
+    return violations
+
+
+def _batch_findings(log: Log, limit_seq: int) -> list[Violation]:
+    """Audit the human-claimed batch groupings (the approvals live outside the fold).
+
+    Two claims can disagree with the record: a token that no longer recomputes
+    from its landed proposals (once the planned count is reached), and one token
+    naming two event types (a batch is one type by construction). Only events at
+    or before ``limit_seq`` are in scope, so a prefix fold is audited as of its
+    own seq.
+    """
+    groups: dict[str, list[tuple[str, str]]] = {}
+    planned: dict[str, int] = {}
+    for event in log.events():
+        if event.type != EventType.APPROVAL or event.seq > limit_seq:
+            continue
+        token = event.payload.get("batch")
+        if not isinstance(token, str):
+            continue
+        accepted = log.get_by_hash(event.payload.get("event"))
+        accepted_type = str(accepted.type) if accepted is not None else "?"
+        groups.setdefault(token, []).append(
+            (event.payload["proposal"], accepted_type)
+        )
+        size = event.payload.get("batch_size")
+        if isinstance(size, int):
+            planned[token] = size
+
+    violations: list[Violation] = []
+    for token, approvals in groups.items():
+        types = {accepted_type for _proposal, accepted_type in approvals}
+        if len(types) > 1:
+            violations.append(
+                Violation(
+                    "batch-type-mismatch",
+                    token,
+                    f"{len(types)} event types share one batch token: "
+                    + ", ".join(sorted(types)),
+                )
+            )
+        expected = planned.get(token)
+        if expected is not None and len(approvals) == expected:
+            recomputed = sha256_hex(
+                canonical_json(sorted(proposal for proposal, _ in approvals))
+            )
+            if recomputed != token:
+                violations.append(
+                    Violation(
+                        "batch-token-mismatch",
+                        token,
+                        "the token does not recompute from the landed proposals",
+                    )
+                )
+    return violations
+
+
+def check(folded: Fold, log: Log | None = None) -> list[Violation]:
+    """Every schema-convention, lineage, and batch finding, deterministically.
+
+    The batch audit needs the log (approvals are audit records, not fold
+    content); every other rule is a pure function of ``folded``.
+    """
     filings = schema_filings(folded)
     violations = (
         _unfiled_schemas(folded)
@@ -196,6 +285,8 @@ def check(folded: Fold) -> list[Violation]:
         + _kind_drift(folded)
         + _store_schema_missing(folded, filings)
         + _lineage_dangling(folded)
+        + _document_forks(folded)
+        + (_batch_findings(log, folded.seq) if log is not None else [])
     )
     violations.sort(key=Violation.sort_key)
     return violations

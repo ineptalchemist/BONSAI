@@ -12,7 +12,8 @@ layer enforces it (``Log._mirror_check``).
 An agent write that maps to ``require-approval`` is rejected and recorded as a
 ``rejected-claim`` proposal (T1). A human or root approves a proposal by
 writing an ``approval`` event that links it to the accepted event; the approval
-is audit-only and never enters the fold.
+is the accountability record, and the fold derives each content item's
+origin/authority from it.
 
 Per-Trunk policy (D85): a ``policy-set`` event, authored root/human (an agent's
 is ``require-approval``), names an agent **preset** for the Trunk. The gate

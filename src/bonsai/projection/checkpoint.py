@@ -14,7 +14,7 @@ import json
 from ..substrate.events import ArtifactKind, FactKind, LinkRelation
 from ..substrate.identity import Span, canonical_json
 from ..substrate.log import Log
-from .fold import Artifact, Belief, Fact, Fold, Link, Scar, Topic, fold
+from .fold import Artifact, Belief, Fact, Fold, Link, Provenance, Scar, Topic, fold
 
 __all__ = ["fold_to_json", "load_checkpoint", "save_checkpoint", "verify_checkpoint"]
 
@@ -102,6 +102,20 @@ def fold_to_json(fold_obj: Fold) -> dict:
         "names": dict(fold_obj.names),
         "sensitivity": dict(fold_obj.sensitivity),
         "misc": list(fold_obj.misc),
+        "provenance": {
+            key: {
+                "origin": prov.origin,
+                "authority": prov.authority,
+                "approved_by": prov.approved_by,
+                "proposal": prov.proposal,
+                "batch": prov.batch,
+                "batch_size": prov.batch_size,
+                "role": prov.role,
+                "note": prov.note,
+            }
+            for key, prov in fold_obj.provenance.items()
+        },
+        "batch_counts": dict(fold_obj.batch_counts),
     }
 
 
@@ -215,6 +229,20 @@ def _fold_from_json(payload: dict) -> Fold:
         sensitivity=dict(payload["sensitivity"]),
         misc=list(payload["misc"]),
         superseded_by=superseded_by,
+        provenance={
+            key: Provenance(
+                origin=record["origin"],
+                authority=record["authority"],
+                approved_by=record.get("approved_by"),
+                proposal=record.get("proposal"),
+                batch=record.get("batch"),
+                batch_size=record.get("batch_size"),
+                role=record.get("role"),
+                note=record.get("note"),
+            )
+            for key, record in payload.get("provenance", {}).items()
+        },
+        batch_counts=dict(payload.get("batch_counts", {})),
     )
 
 

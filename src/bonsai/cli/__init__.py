@@ -26,7 +26,7 @@ import traceback
 
 from ..retrieval.search import TYPES
 from ..substrate.authority import Actor
-from ..substrate.events import ArtifactKind, EventType, Preset
+from ..substrate.events import CONTENT_EVENT_TYPES, ArtifactKind, EventType, Preset
 from ..substrate.trunk import TrunkError
 from .common import EXIT_INTERNAL, EXIT_USAGE, CliError
 from .read import (
@@ -408,9 +408,20 @@ def _parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="show what would be committed"
     )
     sync_parser.add_argument(
+        "--propose",
+        action="store_true",
+        help=(
+            "queue each changed file as an agent proposal (requires --author agent "
+            "and the suggestions policy)"
+        ),
+    )
+    sync_parser.add_argument(
         "--no-supersede",
         action="store_true",
-        help="do not auto-declare supersedes when a file's bytes changed",
+        help=(
+            "do not auto-declare supersedes when a file's bytes changed "
+            "(an undeclared head; `check` reports document-fork)"
+        ),
     )
     sync_parser.set_defaults(handler=_cmd_sync)
 
@@ -555,7 +566,11 @@ def _parser() -> argparse.ArgumentParser:
         "--uri",
         default=None,
         metavar="URI",
-        help="approve the pending proposal for this source URI (exact, or a unique suffix)",
+        help=(
+            "single: the pending proposal for this source URI (exact, or a "
+            "unique suffix); batch: only proposals whose source URI starts "
+            "with this prefix"
+        ),
     )
     approve_parser.add_argument(
         "--digest",
@@ -567,6 +582,59 @@ def _parser() -> argparse.ArgumentParser:
         "--last",
         action="store_true",
         help="approve the newest pending proposal (prints which one)",
+    )
+    approve_parser.add_argument(
+        "--edit",
+        default=None,
+        metavar="FILE",
+        help="approve with the human's edited content (records co-authorship)",
+    )
+    approve_parser.add_argument(
+        "--mime", default=None, help="mime type for an edited artifact"
+    )
+    approve_parser.add_argument(
+        "--kind",
+        choices=[member.value for member in ArtifactKind],
+        default=None,
+        help="kind for an edited artifact (default: inherit the proposal's)",
+    )
+    approve_parser.add_argument(
+        "--note",
+        default=None,
+        help="a short attestation recorded on the approval (max 200 chars)",
+    )
+    approve_parser.add_argument(
+        "--batch",
+        action="store_true",
+        help="approve a same-type verbatim set (requires --type; see --dry-run/--plan)",
+    )
+    approve_parser.add_argument(
+        "--type",
+        dest="type",
+        choices=[event_type.value for event_type in CONTENT_EVENT_TYPES],
+        default=None,
+        help="the one content event type a batch approves",
+    )
+    approve_parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        metavar="N",
+        help="batch: approve at most N proposals",
+    )
+    approve_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="batch: print the plan and its token without approving",
+    )
+    approve_parser.add_argument(
+        "--plan",
+        default=None,
+        metavar="TOKEN",
+        help="batch: the token printed by --dry-run; refuses a changed set",
+    )
+    approve_parser.add_argument(
+        "--full", action="store_true", help="show full ids, not truncated ones"
     )
     approve_parser.set_defaults(handler=_cmd_approve)
 
@@ -638,6 +706,30 @@ def _parser() -> argparse.ArgumentParser:
         default=None,
         metavar="TYPE",
         help="restrict to a record type (repeatable; default: all)",
+    )
+    search_parser.add_argument(
+        "--origin",
+        dest="origins",
+        action="append",
+        choices=["human", "agent", "co-authored", "system"],
+        default=None,
+        metavar="ORIGIN",
+        help="restrict to a derived origin (repeatable)",
+    )
+    approval_filter = search_parser.add_mutually_exclusive_group()
+    approval_filter.add_argument(
+        "--approved",
+        dest="approved",
+        action="store_true",
+        default=None,
+        help="only records an approval names",
+    )
+    approval_filter.add_argument(
+        "--unapproved",
+        dest="approved",
+        action="store_false",
+        default=None,
+        help="only records with no approval",
     )
     search_parser.add_argument(
         "--kind",

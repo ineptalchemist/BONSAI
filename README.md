@@ -160,6 +160,10 @@ substrate -> projection -> retrieval -> contract -> cli
 
 ## CLI
 
+For an agent driving the store, start with [`docs/agent-guide.md`](docs/agent-guide.md)
+— the model in one screen, the write order, ten hard rules, recipes, and the
+rejection table. The block below is the human quickstart.
+
 ```sh
 uv run bonsai --help                          # or: python -m bonsai
 uv run bonsai plant work                      # create an independent store, switch to it
@@ -216,6 +220,9 @@ uv run bonsai queue --type artifact-arrived --ids  # bare hashes, for scripts
 uv run bonsai --author human approve <proposal>    # accept it (re-runs the gate) and link it
 uv run bonsai --author human approve --uri work/paper.pdf   # by the document it carries
 uv run bonsai --author human approve --last        # the newest pending proposal
+uv run bonsai --author human approve <proposal> --edit edited.md --note "tightened"  # co-authorship
+uv run bonsai --author human approve --batch --type artifact-arrived --dry-run   # plan + token
+uv run bonsai --author human approve --batch --type artifact-arrived --plan <token>  # approve the plan
 
 uv run bonsai search retrieval                     # find records containing a token
 uv run bonsai search "retrieval quality"           # every token, in any order
@@ -223,6 +230,7 @@ uv run bonsai search "retrieval quality" --match phrase   # the literal string (
 uv run bonsai search "retrieval quality" --any     # either token
 uv run bonsai search retrieval --in belief --json  # narrow the type, full ids for machines
 uv run bonsai search retrieval --kind schema       # only schema artifacts
+uv run bonsai search retrieval --origin agent --approved  # only human-approved agent work
 
 uv run bonsai recall "retrieval quality"           # rank candidates by BM25F
 uv run bonsai recall "retrieval quality" --all     # only records with every token
@@ -343,16 +351,63 @@ needed.
 `queue` lists outstanding proposals; `--type` narrows by the embedded event type,
 `--uri PREFIX` by the artifact's recorded source URI, `--limit N` caps the list,
 and `--ids` prints bare proposal hashes for scripts. `queue --all` adds approved
-history; approvals are audit-only and never enter the fold.
+history.
 
 `approve` resolves a proposal by exactly one of: the proposal hash (a unique
 prefix works), `--uri <source_uri>` (exact, or a unique suffix), `--digest <hex>`
 (the artifact or belief digest, a unique prefix works), or `--last` (the newest
 pending proposal). `--uri` and `--digest` match pending proposals only.
+
 `approve` re-submits the proposal as the human (or root) and, only if the gate
-accepts it, appends an `approval` audit event linking the proposal to the
-accepted event. Approval is not a bypass: a proposal whose target was withdrawn
-in the meantime fails when the gate re-runs and stays queued.
+accepts it, appends an `approval` event linking the proposal to the accepted
+event. The approval is the record of who is accountable: the fold derives each
+content item's **origin** (who produced it: `human`, `agent`, `co-authored`,
+`system`) and **authority** (who is accountable: `human`, `root`, `direct`,
+`none`) from the proposal, the approval, and the event's author. `view` and the
+`--json` reads show the pair; `search --origin` and `--approved`/`--unapproved`
+filter on it.
+
+`approve --edit <file>` records **co-authorship**: the accepted event keeps the
+proposal's identity (source URI, fact claim/kind, belief lineage) but carries
+the human's bytes, and the approval names the draft. The optional `--note` (max
+200 characters) is a short attestation. A fact proposal is not editable yet
+(phase 2), and a rekind proposal is never editable.
+
+`approve --batch --type <content-type>` approves a set of same-type proposals
+verbatim. `--dry-run` prints the plan and a `batch` token; `--plan <token>`
+refuses if the pending set changed between the two, so a proposal added after
+the human read the plan cannot be swept in. Each item gets its own approval
+carrying the shared token and the planned size; `check` audits the grouping.
+A batch refuses two pending versions of one document (or two fact proposals for
+one key) rather than minting a fork or overwriting a value; the dry-run names
+the conflict and the refusal is recorded (`approval-batch-conflict`). Approve
+one by hash, then withdraw or re-propose the others.
+
+An agent can queue a tree without committing it: `sync <dir> --propose`
+(requires `--author agent` and the `suggestions` preset) records one proposal
+per changed file, dedupes against the pending set, and reports how many blobs it
+cached. The human then reviews `queue` and approves with `--batch`.
+
+Approval is not a bypass: a proposal whose target was withdrawn in the meantime
+fails when the gate re-runs and stays queued. A proposal that declares
+`supersedes` is also refused if another live version superseded the same target
+while it waited (`approval-lineage-stale`); re-propose against the current head.
+
+**The pair is structural, not authenticated.** Until signing lands (T3),
+`--author` is self-declared: an agent that passes `--author human` can write a
+confident, false label. Specifically:
+
+- `co-authored` proves a different version exists and a human attested to
+  editing it — not who typed which character, and not that the edit was
+  substantial.
+- A batch token proves set membership, not deliberation.
+- A human can launder agent text by writing it as their own; exact-digest
+  matching catches only the lazy case.
+- A `root` write reads as `human` origin; the root level is in `authority`.
+- The mirror's versions carry `authority: none`; a consumer filtering on
+  authority drops exactly the versions `refresh` keeps current.
+
+Do not treat provenance as a security control.
 
 `search <query>` finds records whose text matches the query — belief prose,
 artifact prose and source URIs, fact claims, values, and choice reasons, topic
@@ -371,8 +426,10 @@ only mode in which `--case-sensitive` means anything); `--any` relaxes the
 default all-tokens rule to any token. A query with no analyzable tokens (CJK, or
 just `--`) falls back to phrase matching rather than silently finding nothing.
 `--in TYPE` narrows the scope, `--kind KIND` narrows artifacts by provenance
-kind (repeatable, and artifact-only by implication), `--limit` caps it, and
-`--json` gives full ids.
+kind (repeatable, and artifact-only by implication), `--origin ORIGIN` filters
+by the derived origin (`human`, `agent`, `co-authored`, `system`),
+`--approved`/`--unapproved` filters on whether an approval names the record,
+`--limit` caps it, and `--json` gives full ids and the provenance pair.
 
 `recall <query>` is the ranked arm, and it is a different contract: it reports
 candidate records ordered by **BM25F** score, and it is deliberately not
@@ -395,12 +452,14 @@ benefit. If one is ever added it slots behind `recall`, never behind `search`.
 `check` audits schema conventions and declared-lineage integrity over the fold —
 read-only and model-free, like `search`. It reports a schema filed in no live
 topic, a topic carrying two schema documents, a head whose kind drifted away
-from `schema`, a store with no root-topic (`_root`) schema, and a `supersedes`
-that names a digest which is not live (never arrived or withdrawn). Findings are
-sorted (errors, then warnings, then code, then subject); an error (or any
-finding under `--strict`) exits `1`. It never reads blob content, so whether a
-schema is *accurate* stays a reader's judgment. `--topic REF` scopes the report
-to one topic's schema state — a single schema, an ambiguity, or
+from `schema`, a store with no root-topic (`_root`) schema, a `supersedes`
+that names a digest which is not live (never arrived or withdrawn), a source URI
+with more than one current head (`document-fork`), and — when the log is
+available — batch grouping claims that no longer recompute or mix event types.
+Findings are sorted (errors, then warnings, then code, then subject); an error
+(or any finding under `--strict`) exits `1`. It never reads blob content, so
+whether a schema is *accurate* stays a reader's judgment. `--topic REF` scopes
+the report to one topic's schema state — a single schema, an ambiguity, or
 `topic-schema-missing` — and excludes the store-wide findings.
 
 `plant <name>` creates and registers a **Trunk** — a fully independent store
@@ -440,6 +499,8 @@ agent-authored guidance. A changed version inherits its document's kind, so
 forces a kind across every document in the tree, including a kind-only arrival
 for an unchanged file. `arrive` takes `--kind` per file, where it is explicit
 intent and wins over inheritance; `rekind` remains the per-document verb.
+`--no-supersede` opts out of the automatic lineage declaration; a changed file
+then lands as a second current head, which `check` reports as `document-fork`.
 
 `track <path-or-uri>` marks a source as watched and mirrors its current bytes.
 A per-Trunk `roots` map (`roots add <label> <path>`) turns an absolute path into

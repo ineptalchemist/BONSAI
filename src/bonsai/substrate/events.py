@@ -22,9 +22,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .identity import is_digest
+from .identity import canonical_json, is_digest, sha256_hex
 
 __all__ = [
+    "CONTENT_EVENT_TYPES",
+    "NOTE_MAX",
+    "ApprovalRole",
     "ArtifactKind",
     "EdgeRelation",
     "EventType",
@@ -34,6 +37,8 @@ __all__ = [
     "RejectReason",
     "ValidationError",
     "WithdrawReason",
+    "content_id",
+    "identity_projection",
     "primary_reason",
     "validate_event",
 ]
@@ -104,6 +109,31 @@ class Preset(StrEnum):
     FIRST_PARTY = "first-party"
 
 
+class ApprovalRole(StrEnum):
+    """The approver's attestation about the accepted content.
+
+    ``approver`` (the default) approves the proposal verbatim. ``coauthor``
+    attests that the human edited the content, so the accepted bytes differ
+    from the proposed ones and the item's origin becomes ``co-authored``.
+    """
+
+    APPROVER = "approver"
+    COAUTHOR = "coauthor"
+
+
+#: The content tiers co-authorship and batch approval cover. Links, edges,
+#: memberships, tracks, and authority/mechanism events are never content.
+CONTENT_EVENT_TYPES: tuple[EventType, ...] = (
+    EventType.ARTIFACT_ARRIVED,
+    EventType.BELIEF_ADDED,
+    EventType.FACT_ADDED,
+    EventType.FACT_REPLACED,
+)
+
+#: The cap on an approval's free-text attestation.
+NOTE_MAX = 200
+
+
 class RejectReason(StrEnum):
     """Why the gate refused a write (the stable, recorded code)."""
 
@@ -133,6 +163,9 @@ class RejectReason(StrEnum):
     APPROVAL_PROPOSAL_MISSING = "approval-proposal-missing"
     APPROVAL_PROPOSAL_INVALID = "approval-proposal-invalid"
     APPROVAL_EVENT_INVALID = "approval-event-invalid"
+    APPROVAL_EVENT_CLAIMED = "approval-event-claimed"
+    APPROVAL_LINEAGE_STALE = "approval-lineage-stale"
+    APPROVAL_BATCH_CONFLICT = "approval-batch-conflict"
     FORBIDDEN = "forbidden"
 
 
@@ -251,6 +284,63 @@ def _pointer_errors(obj: object) -> list[str]:
     return errors
 
 
+def identity_projection(type_: str | EventType, payload: dict) -> dict:
+    """The fields that make two events *the same record* (never editable).
+
+    A co-authored edit may change the content but not the identity: an artifact
+    keeps its source URI and its lineage declaration, a belief keeps its
+    supersedes/rescinds pointers, a fact keeps its claim key and kind. A
+    ``rekind`` arrival (an artifact with no ``source_uri``) has no document
+    identity beyond its bytes, so its digest is the identity — and therefore it
+    can never be co-authored.
+    """
+    try:
+        event_type = EventType(type_)
+    except (TypeError, ValueError):
+        return {}
+    if event_type == EventType.ARTIFACT_ARRIVED:
+        if not payload.get("source_uri"):
+            return {"sha256": payload.get("sha256")}
+        return {
+            "source_uri": payload.get("source_uri"),
+            "supersedes": payload.get("supersedes"),
+        }
+    if event_type == EventType.BELIEF_ADDED:
+        return {
+            "supersedes": payload.get("supersedes"),
+            "rescinds": payload.get("rescinds"),
+        }
+    if event_type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
+        return {"claim": payload.get("claim"), "kind": payload.get("kind")}
+    return {}
+
+
+def content_id(type_: str | EventType, payload: dict) -> str:
+    """The type's content digest: exactly what an edit must change.
+
+    Artifacts and beliefs hash their CAS bytes; a fact hashes its editable
+    triple (value, reasonText, cites), mirroring the fold's keying; anything
+    else falls back to the whole canonical payload.
+    """
+    try:
+        event_type = EventType(type_)
+    except (TypeError, ValueError):
+        return sha256_hex(canonical_json(payload))
+    if event_type in (EventType.ARTIFACT_ARRIVED, EventType.BELIEF_ADDED):
+        return str(payload.get("sha256", ""))
+    if event_type in (EventType.FACT_ADDED, EventType.FACT_REPLACED):
+        return sha256_hex(
+            canonical_json(
+                {
+                    "value": payload.get("value"),
+                    "reasonText": payload.get("reasonText"),
+                    "cites": payload.get("cites"),
+                }
+            )
+        )
+    return sha256_hex(canonical_json(payload))
+
+
 def _validate_artifact_arrived(payload: dict) -> list[ValidationError]:
     errors: list[ValidationError] = []
     _digest_field(payload, "sha256", errors)
@@ -354,9 +444,26 @@ def _validate_withdraw(payload: dict) -> list[ValidationError]:
 
 
 def _validate_approval(payload: dict) -> list[ValidationError]:
+    # An approval is the one payload where a smuggled field *is* a provenance
+    # claim, so it refuses unknown keys (like a policy-set).
     errors: list[ValidationError] = []
+    extra = set(payload) - {"proposal", "event", "role", "batch", "batch_size", "note"}
+    if extra:
+        _add(errors, f"payload has unexpected key(s): {', '.join(sorted(extra))}")
     _digest_field(payload, "proposal", errors)
     _digest_field(payload, "event", errors)
+    _enum_field(payload, "role", ApprovalRole, errors, required=False)
+    if ("batch" in payload) != ("batch_size" in payload):
+        _add(errors, "batch and batch_size must be given together")
+    _digest_field(payload, "batch", errors, required=False)
+    if "batch_size" in payload:
+        _int_field(payload, "batch_size", errors)
+        if _is_int(payload["batch_size"]) and payload["batch_size"] <= 0:
+            _add(errors, "batch_size must be a positive integer")
+    if "note" in payload:
+        _str_field(payload, "note", errors, nonempty=False)
+        if isinstance(payload["note"], str) and len(payload["note"]) > NOTE_MAX:
+            _add(errors, f"note must be at most {NOTE_MAX} characters")
     return errors
 
 
