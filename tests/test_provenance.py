@@ -1,6 +1,7 @@
 """Provenance: origin/authority, co-authorship, batch approval, and their reads."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -12,6 +13,7 @@ from bonsai.projection.checkpoint import (
 )
 from bonsai.projection.conventions import check
 from bonsai.projection.fold import fact_provenance_key, fold, membership_key
+from bonsai.substrate.cas import CAS
 from bonsai.substrate.events import FactKind, RejectReason
 from bonsai.substrate.identity import canonical_json, claim_id
 from bonsai.substrate.log import Accept, Log, Reject
@@ -506,6 +508,10 @@ def test_prechange_checkpoint_without_provenance_fails_verify(log, cas):
 
 def _store(tmp_path):
     return str(tmp_path / "store")
+
+
+def _open_store(root: str) -> Log:
+    return Log(Path(root) / "log.db", CAS.local(Path(root) / "cas"))
 
 
 def _tree(tmp_path, names: dict[str, str]):
@@ -1099,7 +1105,7 @@ def test_cli_batch_refuses_two_pending_versions_of_one_document(tmp_path, capsys
         == 0
     )
     captured = capsys.readouterr()
-    assert "2 pending versions of 'tree/doc.md'" in captured.err
+    assert "2 versions of 'tree/doc.md'" in captured.err
     token = captured.out.split("batch token: ")[1].split()[0]
 
     assert (
@@ -1121,7 +1127,7 @@ def test_cli_batch_refuses_two_pending_versions_of_one_document(tmp_path, capsys
     )
     captured = capsys.readouterr()
     assert "approved 0 of 2" in captured.out
-    assert "pending versions of 'tree/doc.md'" in captured.err
+    assert "versions of 'tree/doc.md'" in captured.err
 
     assert main(["--root", root, "fold", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["artifacts"] == {}
@@ -1193,7 +1199,7 @@ def test_cli_batch_limit_cannot_hide_a_document_conflict(tmp_path, capsys):
         == 0
     )
     captured = capsys.readouterr()
-    assert "pending versions of 'tree/a.md'" in captured.err
+    assert "versions of 'tree/a.md'" in captured.err
     token = captured.out.split("batch token: ")[1].split()[0]
 
     assert (
@@ -1217,7 +1223,7 @@ def test_cli_batch_limit_cannot_hide_a_document_conflict(tmp_path, capsys):
     )
     captured = capsys.readouterr()
     assert "approved 1 of 2" in captured.out
-    assert "pending versions of 'tree/a.md'" in captured.err
+    assert "versions of 'tree/a.md'" in captured.err
 
     assert main(["--root", root, "queue", "--json"]) == 0
     assert len(json.loads(capsys.readouterr().out)["proposals"]) == 2
@@ -1279,7 +1285,7 @@ def test_cli_batch_refuses_two_pending_versions_of_one_fact(tmp_path, capsys):
         == 0
     )
     captured = capsys.readouterr()
-    assert "pending choice proposals for claim" in captured.err
+    assert "choice proposals for claim" in captured.err
     token = captured.out.split("batch token: ")[1].split()[0]
 
     assert (
@@ -1300,6 +1306,266 @@ def test_cli_batch_refuses_two_pending_versions_of_one_fact(tmp_path, capsys):
         == 1
     )
     assert "approved 0 of 2" in capsys.readouterr().out
+
+
+def test_cli_batch_conflict_spans_fact_add_and_replace(tmp_path, capsys):
+    root = _store(tmp_path)
+    assert main(["--root", root, "init"]) == 0
+    log = _open_store(root)
+    added = log.append(
+        {
+            "type": "fact-added",
+            "payload": {
+                "claim": "boot",
+                "kind": "choice",
+                "value": "a",
+                "reasonText": "first",
+            },
+        },
+        "agent",
+    )
+    replaced = log.append(
+        {
+            "type": "fact-replaced",
+            "payload": {
+                "claim": "boot",
+                "kind": "choice",
+                "value": "b",
+                "reasonText": "second",
+            },
+        },
+        "agent",
+    )
+    assert isinstance(added, Reject) and added.proposal is not None
+    assert isinstance(replaced, Reject) and replaced.proposal is not None
+    log.close()
+    capsys.readouterr()
+
+    # A fact-added batch must see the fact-replaced sibling for the same key.
+    assert (
+        main(
+            [
+                "--root",
+                root,
+                "--author",
+                "human",
+                "approve",
+                "--batch",
+                "--type",
+                "fact-added",
+                "--dry-run",
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert "2 choice proposals for claim" in captured.err
+    token = captured.out.split("batch token: ")[1].split()[0]
+    assert (
+        main(
+            [
+                "--root",
+                root,
+                "--author",
+                "human",
+                "approve",
+                "--batch",
+                "--type",
+                "fact-added",
+                "--plan",
+                token,
+            ]
+        )
+        == 1
+    )
+    captured = capsys.readouterr()
+    assert "approved 0 of 1" in captured.out
+    assert "choice proposals for claim" in captured.err
+
+    # The fact-replaced batch sees the fact-added sibling too.
+    assert (
+        main(
+            [
+                "--root",
+                root,
+                "--author",
+                "human",
+                "approve",
+                "--batch",
+                "--type",
+                "fact-replaced",
+                "--dry-run",
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert "2 choice proposals for claim" in captured.err
+    token = captured.out.split("batch token: ")[1].split()[0]
+    assert (
+        main(
+            [
+                "--root",
+                root,
+                "--author",
+                "human",
+                "approve",
+                "--batch",
+                "--type",
+                "fact-replaced",
+                "--plan",
+                token,
+            ]
+        )
+        == 1
+    )
+    assert "approved 0 of 1" in capsys.readouterr().out
+
+    # A single approval also warns about the cross-type sibling.
+    assert (
+        main(["--root", root, "--author", "human", "approve", added.proposal])
+        == 0
+    )
+    assert "other choice proposals for claim" in capsys.readouterr().err
+
+
+def test_cli_batch_fact_conflict_respects_kind(tmp_path, capsys):
+    root = _store(tmp_path)
+    assert main(["--root", root, "init"]) == 0
+    log = _open_store(root)
+    membership = log.append(
+        {
+            "type": "fact-added",
+            "payload": {"claim": "k", "kind": "membership", "value": "item"},
+        },
+        "agent",
+    )
+    choice = log.append(
+        {
+            "type": "fact-added",
+            "payload": {
+                "claim": "k",
+                "kind": "choice",
+                "value": "c",
+                "reasonText": "because",
+            },
+        },
+        "agent",
+    )
+    assert isinstance(membership, Reject) and membership.proposal is not None
+    assert isinstance(choice, Reject) and choice.proposal is not None
+    log.close()
+    capsys.readouterr()
+
+    # Same claim, different kinds: different fold keys, so no conflict.
+    assert (
+        main(
+            [
+                "--root",
+                root,
+                "--author",
+                "human",
+                "approve",
+                "--batch",
+                "--type",
+                "fact-added",
+                "--dry-run",
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert "proposals for claim" not in captured.err
+    token = captured.out.split("batch token: ")[1].split()[0]
+
+    assert (
+        main(
+            [
+                "--root",
+                root,
+                "--author",
+                "human",
+                "approve",
+                "--batch",
+                "--type",
+                "fact-added",
+                "--plan",
+                token,
+            ]
+        )
+        == 0
+    )
+    assert "approved 2 of 2" in capsys.readouterr().out
+
+    assert main(["--root", root, "fold", "--json"]) == 0
+    facts = json.loads(capsys.readouterr().out)["facts"]
+    assert {record["kind"] for record in facts} == {"membership", "choice"}
+
+
+def test_cli_batch_ignores_conflicts_of_another_type(tmp_path, capsys):
+    root = _store(tmp_path)
+    assert main(["--root", root, "init"]) == 0
+    assert main(["--root", root, "--author", "agent", "believe", "a claim"]) == 1
+    assert (
+        main(
+            [
+                "--root",
+                root,
+                "--author",
+                "agent",
+                "fact",
+                "boot",
+                "choice",
+                "systemd-boot",
+                "--reason",
+                "simpler",
+            ]
+        )
+        == 1
+    )
+    capsys.readouterr()
+
+    # The fact proposal is pending, but a belief batch must not see it.
+    assert (
+        main(
+            [
+                "--root",
+                root,
+                "--author",
+                "human",
+                "approve",
+                "--batch",
+                "--type",
+                "belief-added",
+                "--dry-run",
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert "proposals for claim" not in captured.err
+    token = captured.out.split("batch token: ")[1].split()[0]
+
+    assert (
+        main(
+            [
+                "--root",
+                root,
+                "--author",
+                "human",
+                "approve",
+                "--batch",
+                "--type",
+                "belief-added",
+                "--plan",
+                token,
+            ]
+        )
+        == 0
+    )
+    assert "approved 1 of 1" in capsys.readouterr().out
+    assert main(["--root", root, "queue", "--json"]) == 0
+    assert len(json.loads(capsys.readouterr().out)["proposals"]) == 1
 
 
 def test_cli_single_approve_warns_about_a_pending_sibling(tmp_path, capsys):
@@ -1347,7 +1613,7 @@ def test_cli_single_approve_warns_about_a_pending_sibling(tmp_path, capsys):
     assert len(ids) == 2
     assert main(["--root", root, "--author", "human", "approve", ids[0]]) == 0
     captured = capsys.readouterr()
-    assert "another pending" in captured.err
+    assert "other versions of" in captured.err
     assert "fork" in captured.err
 
 

@@ -1477,8 +1477,8 @@ def _batch_conflicts(matched) -> dict[tuple, list]:
 
 def _conflict_label(key: tuple) -> str:
     if key[0] == "artifact":
-        return f"pending versions of {key[1]!r}"
-    return f"pending {key[1]} proposals for claim {key[2][:12]}"
+        return f"versions of {key[1]!r}"
+    return f"{key[1]} proposals for claim {key[2][:12]}"
 
 
 def _approve_batch(args, author: str) -> int:
@@ -1498,9 +1498,10 @@ def _approve_batch(args, author: str) -> int:
     if args.uri is not None and args.type != EventType.ARTIFACT_ARRIVED.value:
         raise CliError("--uri filters artifact proposals; omit it for this type")
     contract, log = _open(_store_root(args))
+    pending = _proposals(log)
     matched = [
         event
-        for event in _proposals(log)
+        for event in pending
         if _embedded_event(event).get("type") == args.type
     ]
     if args.uri is not None:
@@ -1519,21 +1520,32 @@ def _approve_batch(args, author: str) -> int:
         print("no pending proposals match; nothing to approve")
         return EXIT_OK
 
-    # Conflicts are computed on the pre-limit set: --limit chunks the commit
-    # but must not hide a second pending version of the same item.
-    conflicts = _batch_conflicts(matched)
+    # Conflicts are computed over *all* pending proposals, then restricted to
+    # the selection: a fact-added batch must see a pending fact-replaced for the
+    # same key even though the --type filter hides it, and --limit must not hide
+    # a sibling either.
+    all_conflicts = _batch_conflicts(pending)
+    selected_hashes = {event.hash for event in selected}
     conflict_for = {
-        event.hash: key for key, events in conflicts.items() for event in events
+        event.hash: key
+        for key, events in all_conflicts.items()
+        for event in events
+        if event.hash in selected_hashes
     }
     conflicted = set(conflict_for)
+    shown = {
+        key: events
+        for key, events in all_conflicts.items()
+        if any(event.hash in selected_hashes for event in events)
+    }
     token = sha256_hex(canonical_json(sorted(event.hash for event in selected)))
     if args.dry_run:
         _print_batch_plan(selected, token, args.full)
-        for key, events in sorted(conflicts.items()):
+        for key, events in sorted(shown.items()):
             print(
                 f"warning: {len(events)} {_conflict_label(key)}; this batch "
-                "refuses them — approve one by hash, then withdraw or "
-                "re-propose the others",
+                "refuses the selected ones — approve one by hash and leave "
+                "the rest queued",
                 file=sys.stderr,
             )
         safe = [event for event in selected if event.hash not in conflicted]
@@ -1675,9 +1687,9 @@ def _cmd_approve(args) -> int:
     for key, events in _batch_conflicts(_proposals(log)).items():
         if any(event.hash == proposal_hash for event in events):
             print(
-                f"warning: another pending {_conflict_label(key)} exists; "
-                "approving both would fork the document. Approve one and "
-                "withdraw or re-propose the other.",
+                f"warning: other {_conflict_label(key)} are pending; "
+                "approving both would fork the document or overwrite the "
+                "value. Approve one and leave the others queued.",
                 file=sys.stderr,
             )
             break

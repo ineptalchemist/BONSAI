@@ -268,7 +268,7 @@ Read-only commands never take `--author` and never append.
 | `fact-choice-requires-reason` | a choice without a non-empty `--reason` | supply the reasoning |
 | `scar-conflict` | the claim was refuted as false | do not re-assert; cite the scar or ask |
 | `approval-lineage-stale` | the proposal's target moved while it waited, or its document gained a version after it was recorded; the approval was refused and recorded | re-propose against the current head |
-| `approval-batch-conflict` | two pending versions of one document or fact key; the batch refused them | approve one by hash, then withdraw or re-propose the others |
+| `approval-batch-conflict` | two pending versions of one document or fact key; the batch refused the selected ones | approve one by hash; the rest stay queued (a proposal cannot be withdrawn) |
 | `invalid-payload` | shape error | fix the named field |
 
 A refusal is a normal, recorded outcome (exit 1), not a crash. `--author` is

@@ -381,7 +381,10 @@ carrying the shared token and the planned size; `check` audits the grouping.
 A batch refuses two pending versions of one document (or two fact proposals for
 one key) rather than minting a fork or overwriting a value; the dry-run names
 the conflict and the refusal is recorded (`approval-batch-conflict`). Approve
-one by hash, then withdraw or re-propose the others.
+one by hash; the rest stay queued. A proposal cannot be withdrawn (a
+`rejected-claim` is not revocable), so approving a sibling later is a
+deliberate second version: an artifact fork (`check` reports `document-fork`)
+or a fact overwrite.
 
 An agent can queue a tree without committing it: `sync <dir> --propose`
 (requires `--author agent` and the `suggestions` preset) records one proposal
