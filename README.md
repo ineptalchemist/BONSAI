@@ -68,10 +68,12 @@ model; there is no slot layer to reconcile.)
 - **Facts are the keyed registry** — `value` / `choice` / `membership` /
   `name` / `track`. Latest wins per `(kind, claim key)`, with replacement
   history in the log. A `value` fact records *observed* state and must cite a
-  live artifact; a `choice` fact records *chosen* state and must carry a
-  non-empty `reasonText` (cites optional); `track` is an organizational flag
-  (`value: true`) naming a watched source URI. `decision` is retired from the
-  fact kinds (D86) and kept only as a read alias; a decision is an artifact.
+  live artifact; an agent may propose one (queued by default, direct under
+  `first-party`), and the required cite keeps the proposal evidence-bound. A
+  `choice` fact records *chosen* state and must carry a non-empty `reasonText`
+  (cites optional); `track` is an organizational flag (`value: true`) naming a
+  watched source URI. `decision` is retired from the fact kinds (D86) and kept
+  only as a read alias; a decision is an artifact.
 - **Tracking is a fact; mirroring is mechanical.** A live `track` fact marks a
   source URI as watched; `refresh` copies changed bytes as ordinary
   `artifact-arrived` events authored by **`system`** — a side-channel actor

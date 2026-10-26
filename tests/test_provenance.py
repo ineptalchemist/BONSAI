@@ -651,6 +651,95 @@ def test_cli_agent_bulk_sync_refused(tmp_path, capsys):
     assert "use --propose" in capsys.readouterr().err
 
 
+def test_cli_agent_value_fact_proposal_and_approval(tmp_path, capsys):
+    root = _store(tmp_path)
+    evidence = tmp_path / "evidence.md"
+    evidence.write_text("evidence\n")
+    assert main(["--root", root, "init"]) == 0
+    assert (
+        main(
+            [
+                "--root",
+                root,
+                "--author",
+                "human",
+                "arrive",
+                str(evidence),
+                "--uri",
+                "evidence.md",
+                "--kind",
+                "source",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert main(["--root", root, "fold", "--json"]) == 0
+    digest = next(iter(json.loads(capsys.readouterr().out)["artifacts"]))
+
+    assert (
+        main(
+            [
+                "--root",
+                root,
+                "--author",
+                "agent",
+                "fact",
+                "boot.loader",
+                "value",
+                "systemd-boot",
+                "--cite",
+                f"{digest}:0:4",
+            ]
+        )
+        == 1
+    )
+    assert "approval-required" in capsys.readouterr().err
+
+    assert main(["--root", root, "queue", "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)["proposals"]
+    assert len(rows) == 1
+    assert rows[0]["proposed"] == "fact-added"
+
+    assert main(["--root", root, "--author", "human", "approve", "--last"]) == 0
+    capsys.readouterr()
+
+    assert (
+        main(
+            [
+                "--root",
+                root,
+                "view",
+                "boot.loader",
+                "--type",
+                "fact",
+                "--fact-kind",
+                "value",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["kind"] == "value"
+    assert payload["origin"] == "agent"
+    assert payload["authority"] == "human"
+    assert payload["approved_by"] == "human"
+    assert payload["cites"]
+
+
+def test_cli_agent_value_fact_requires_a_cite(tmp_path, capsys):
+    root = _store(tmp_path)
+    assert main(["--root", root, "init"]) == 0
+    assert (
+        main(["--root", root, "--author", "agent", "fact", "k", "value", "v"])
+        == 1
+    )
+    assert "fact-value-requires-cites" in capsys.readouterr().err
+    assert main(["--root", root, "queue", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["proposals"] == []
+
+
 def test_cli_approve_edit_artifact(tmp_path, capsys):
     root = _store(tmp_path)
     tree = _tree(tmp_path, {"a.md": "draft body\n"})

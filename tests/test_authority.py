@@ -40,12 +40,14 @@ def test_agent_gated_events():
     assert policy_decision(DEFAULT_POLICY, "agent", "edge", "see-also") == "require-approval"
     assert policy_decision(DEFAULT_POLICY, "agent", "fact-added", "membership") == "require-approval"
     assert policy_decision(DEFAULT_POLICY, "agent", "fact-replaced", "membership") == "require-approval"
+    assert policy_decision(DEFAULT_POLICY, "agent", "fact-added", "value") == "require-approval"
+    assert policy_decision(DEFAULT_POLICY, "agent", "fact-replaced", "value") == "require-approval"
 
 
 def test_agent_forbidden_events():
     assert policy_decision(DEFAULT_POLICY, "agent", "edge", "subtopic") is None
-    assert policy_decision(DEFAULT_POLICY, "agent", "fact-added", "value") is None
     assert policy_decision(DEFAULT_POLICY, "agent", "fact-added", "decision") is None
+    assert policy_decision(DEFAULT_POLICY, "agent", "fact-added", "name") is None
     assert policy_decision(DEFAULT_POLICY, "agent", "topic-create") is None
     assert policy_decision(DEFAULT_POLICY, "agent", "withdraw") is None
     assert policy_decision(DEFAULT_POLICY, "agent", "sensitivity-mark") is None
@@ -99,6 +101,8 @@ def test_default_agent_column_is_frozen():
         (Actor.AGENT, EventType.FACT_REPLACED, "membership"): "require-approval",
         (Actor.AGENT, EventType.FACT_ADDED, "track"): "require-approval",
         (Actor.AGENT, EventType.FACT_REPLACED, "track"): "require-approval",
+        (Actor.AGENT, EventType.FACT_ADDED, "value"): "require-approval",
+        (Actor.AGENT, EventType.FACT_REPLACED, "value"): "require-approval",
         (Actor.AGENT, EventType.FACT_ADDED, "choice"): "require-approval",
         (Actor.AGENT, EventType.FACT_REPLACED, "choice"): "require-approval",
         (Actor.AGENT, EventType.POLICY_SET): "require-approval",

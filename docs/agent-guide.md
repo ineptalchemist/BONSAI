@@ -58,8 +58,8 @@ the gate sorts an agent's writes into three outcomes:
 
 | your command | outcome under `suggestions` |
 |---|---|
-| `arrive`, `believe`, `cite`, `link` one item, `rekind`, `fact choice`, `see-also`, `track` | refused `approval-required`, recorded as a proposal |
-| `topic`, `subtopic`, `unlink` / `withdraw`, `fact value`, `fact name` | refused `forbidden`; recorded as a refusal, not a proposal |
+| `arrive`, `believe`, `cite`, `link` one item, `rekind`, `fact value`, `fact choice`, `see-also`, `track` | refused `approval-required`, recorded as a proposal |
+| `topic`, `subtopic`, `unlink` / `withdraw`, `fact name` | refused `forbidden`; recorded as a refusal, not a proposal |
 | `sync` of a tree, `link --under` | refused as a bulk write; `sync --propose` queues one proposal per file, `link --under` stays human-run |
 | `approve`, `policy --set`, `mark` | human/root only |
 

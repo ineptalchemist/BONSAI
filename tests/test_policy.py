@@ -24,7 +24,7 @@ from bonsai.substrate.authority import (
 from bonsai.substrate.events import EventType, Preset, RejectReason
 from bonsai.substrate.log import Accept, Log, Reject
 
-# The two relaxable rows that default to forbidden (the other eight default to
+# The two relaxable rows that default to forbidden (the other ten default to
 # require-approval, so "suggestions" leaves them gated).
 _DEFAULT_FORBIDDEN = {
     (Actor.AGENT, EventType.EDGE, "subtopic"),
@@ -38,6 +38,15 @@ def _set(log: Log, preset: str, author: str = "human") -> Accept | Reject:
 
 def _membership(topic: str = "t", item: str = "x") -> dict:
     return {"claim": membership_key(topic, item), "kind": "membership", "value": item}
+
+
+def _value(evidence: str) -> dict:
+    return {
+        "claim": "k",
+        "kind": "value",
+        "value": "v",
+        "cites": [{"hash": evidence, "offset": 0, "length": 4}],
+    }
 
 
 # ------------------------------------------------------------------------- presets
@@ -93,8 +102,9 @@ def test_pinned_rows_survive_first_party():
     assert policy_decision(policy, "agent", "policy-set") == "require-approval"
     assert policy_decision(policy, "agent", "approval") is None
     assert policy_decision(policy, "agent", "sensitivity-mark") is None
-    # First-party is the D68 set: the registry and topic creation stay human.
-    assert policy_decision(policy, "agent", "fact-added", "value") is None
+    # First-party is the D68 set: the naming registry, topic creation, and a
+    # choice stay human/queued; value is now relaxable (2026-10-26).
+    assert policy_decision(policy, "agent", "fact-added", "value") == "allow"
     assert policy_decision(policy, "agent", "fact-added", "decision") is None
     assert policy_decision(policy, "agent", "fact-added", "name") is None
     # A choice is proposal-only at every preset (D87): never lifted to allow.
@@ -122,6 +132,41 @@ def test_agent_membership_gated_by_default(log):
     result = log.append({"type": "fact-added", "payload": _membership()}, "agent")
     assert isinstance(result, Reject)
     assert result.reason is RejectReason.APPROVAL_REQUIRED
+
+
+def test_suggestions_queues_an_agent_value_fact(log, cas):
+    evidence = cas.put(b"evidence")
+    assert isinstance(
+        log.append({"type": "artifact-arrived", "payload": {"sha256": evidence}}, "human"),
+        Accept,
+    )
+    result = log.append({"type": "fact-added", "payload": _value(evidence)}, "agent")
+    assert isinstance(result, Reject)
+    assert result.reason is RejectReason.APPROVAL_REQUIRED
+    assert result.proposal is not None
+
+
+def test_first_party_lands_an_agent_value_fact(log, cas):
+    evidence = cas.put(b"evidence")
+    assert isinstance(
+        log.append({"type": "artifact-arrived", "payload": {"sha256": evidence}}, "human"),
+        Accept,
+    )
+    assert isinstance(_set(log, "first-party"), Accept)
+    result = log.append({"type": "fact-added", "payload": _value(evidence)}, "agent")
+    assert isinstance(result, Accept)
+
+
+def test_forbidden_refuses_an_agent_value_fact(log, cas):
+    evidence = cas.put(b"evidence")
+    assert isinstance(
+        log.append({"type": "artifact-arrived", "payload": {"sha256": evidence}}, "human"),
+        Accept,
+    )
+    assert isinstance(_set(log, "forbidden"), Accept)
+    result = log.append({"type": "fact-added", "payload": _value(evidence)}, "agent")
+    assert isinstance(result, Reject)
+    assert result.reason is RejectReason.FORBIDDEN
 
 
 def test_human_sets_first_party_and_agent_writes_land(log):

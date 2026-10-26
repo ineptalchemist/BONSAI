@@ -99,6 +99,11 @@ DEFAULT_POLICY: Policy = {
     (Actor.AGENT, EventType.FACT_REPLACED, FactKind.MEMBERSHIP.value): "require-approval",
     (Actor.AGENT, EventType.FACT_ADDED, FactKind.TRACK.value): "require-approval",
     (Actor.AGENT, EventType.FACT_REPLACED, FactKind.TRACK.value): "require-approval",
+    # A value is observed state: the required cite keeps a proposal
+    # evidence-bound. It is relaxable — queued under ``suggestions``, direct
+    # under ``first-party``, cleared under ``forbidden``.
+    (Actor.AGENT, EventType.FACT_ADDED, FactKind.VALUE.value): "require-approval",
+    (Actor.AGENT, EventType.FACT_REPLACED, FactKind.VALUE.value): "require-approval",
     # A choice is a commitment: an agent may *propose* one (queued), never
     # write it, and no preset lifts it (it is deliberately outside
     # RELAXABLE_KEYS below) — D87.
@@ -111,11 +116,11 @@ DEFAULT_POLICY: Policy = {
 # a preset never touches ``human``/``root`` rows, the ``policy-set`` row, or the
 # ``system`` mirror (which has no row — its authority is payload-conditional).
 #
-# This is the D68 relaxable set: the eight suggestion-shaped rows (which default
+# This is the D68 relaxable set: the ten suggestion-shaped rows (which default
 # to ``require-approval``) plus ``subtopic`` edges and ``withdraw`` (which
 # default to forbidden). ``first-party`` lifts them to ``allow``; it does *not*
-# hand an agent the registry (value/choice/name facts) or topic creation, and
-# the gate's ownership checks confine ``withdraw``/``supersedes`` to the agent's
+# hand an agent topic creation, the ``name`` registry, or a ``choice``, and the
+# gate's ownership checks confine ``withdraw``/``supersedes`` to the agent's
 # own writes.
 #
 # ``choice`` is deliberately **not** here (D87): an agent may propose one via the
@@ -130,6 +135,8 @@ RELAXABLE_KEYS: tuple[tuple, ...] = (
     (Actor.AGENT, EventType.FACT_REPLACED, FactKind.MEMBERSHIP.value),
     (Actor.AGENT, EventType.FACT_ADDED, FactKind.TRACK.value),
     (Actor.AGENT, EventType.FACT_REPLACED, FactKind.TRACK.value),
+    (Actor.AGENT, EventType.FACT_ADDED, FactKind.VALUE.value),
+    (Actor.AGENT, EventType.FACT_REPLACED, FactKind.VALUE.value),
     (Actor.AGENT, EventType.WITHDRAW),
 )
 
