@@ -17,8 +17,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..substrate.events import ArtifactKind, EventType
-from ..substrate.identity import canonical_json, sha256_hex
 from ..substrate.log import Log
+from .batch import batch_token
 from .fold import Fold, lineage_component
 from .schema import SchemaFiling, schema_filings
 
@@ -222,10 +222,10 @@ def _batch_findings(log: Log, limit_seq: int) -> list[Violation]:
     """Audit the human-claimed batch groupings (the approvals live outside the fold).
 
     Two claims can disagree with the record: a token that no longer recomputes
-    from its landed proposals (once the planned count is reached), and one token
-    naming two event types (a batch is one type by construction). Only events at
-    or before ``limit_seq`` are in scope, so a prefix fold is audited as of its
-    own seq.
+    from its landed proposals (a full batch has no conflicted members, so the
+    token's conflict component is empty), and one token naming two event types
+    (a batch is one type by construction). Only events at or before
+    ``limit_seq`` are in scope, so a prefix fold is audited as of its own seq.
     """
     groups: dict[str, list[tuple[str, str]]] = {}
     planned: dict[str, int] = {}
@@ -258,9 +258,10 @@ def _batch_findings(log: Log, limit_seq: int) -> list[Violation]:
             )
         expected = planned.get(token)
         if expected is not None and len(approvals) == expected:
-            recomputed = sha256_hex(
-                canonical_json(sorted(proposal for proposal, _ in approvals))
-            )
+            # A full batch has no conflicted members (the commit refuses them),
+            # so its token's conflict component is empty and recomputes from
+            # the landed proposal hashes alone.
+            recomputed = batch_token((proposal for proposal, _ in approvals), ())
             if recomputed != token:
                 violations.append(
                     Violation(

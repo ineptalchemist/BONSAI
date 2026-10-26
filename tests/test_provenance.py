@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from bonsai.cli import main
+from bonsai.projection.batch import batch_token
 from bonsai.projection.checkpoint import (
     load_checkpoint,
     save_checkpoint,
@@ -1518,6 +1519,114 @@ def test_cli_batch_conflict_spans_fact_add_and_replace(tmp_path, capsys):
     assert "other choice proposals for claim" in capsys.readouterr().err
 
 
+def test_cli_batch_plan_refuses_when_a_conflicting_sibling_is_approved(
+    tmp_path, capsys
+):
+    root = _store(tmp_path)
+    assert main(["--root", root, "init"]) == 0
+    log = _open_store(root)
+    added = log.append(
+        {
+            "type": "fact-added",
+            "payload": {
+                "claim": "boot",
+                "kind": "choice",
+                "value": "a",
+                "reasonText": "first",
+            },
+        },
+        "agent",
+    )
+    replaced = log.append(
+        {
+            "type": "fact-replaced",
+            "payload": {
+                "claim": "boot",
+                "kind": "choice",
+                "value": "b",
+                "reasonText": "second",
+            },
+        },
+        "agent",
+    )
+    assert isinstance(added, Reject) and added.proposal is not None
+    assert isinstance(replaced, Reject) and replaced.proposal is not None
+    log.close()
+    capsys.readouterr()
+
+    # Dry-run the add; the replace sibling makes it conflicted.
+    assert (
+        main(
+            [
+                "--root",
+                root,
+                "--author",
+                "human",
+                "approve",
+                "--batch",
+                "--type",
+                "fact-added",
+                "--dry-run",
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert "choice proposals for claim" in captured.err
+    old_token = captured.out.split("batch token: ")[1].split()[0]
+
+    # Approve the sibling separately. The add is no longer conflicted, but the
+    # reviewed plan said it was, so its token must no longer match.
+    assert (
+        main(["--root", root, "--author", "human", "approve", replaced.proposal])
+        == 0
+    )
+    capsys.readouterr()
+
+    assert (
+        main(
+            [
+                "--root",
+                root,
+                "--author",
+                "human",
+                "approve",
+                "--batch",
+                "--type",
+                "fact-added",
+                "--plan",
+                old_token,
+            ]
+        )
+        == 2
+    )
+    captured = capsys.readouterr()
+    assert "changed since the dry run" in captured.err
+    assert "choice proposals for claim" not in captured.err
+    new_token = captured.out.split("batch token: ")[1].split()[0]
+    assert new_token != old_token
+
+    # Re-review: the new plan approves the add deliberately.
+    assert (
+        main(
+            [
+                "--root",
+                root,
+                "--author",
+                "human",
+                "approve",
+                "--batch",
+                "--type",
+                "fact-added",
+                "--plan",
+                new_token,
+            ]
+        )
+        == 0
+    )
+    assert "approved 1 of 1" in capsys.readouterr().out
+
+
 def test_cli_batch_fact_conflict_respects_kind(tmp_path, capsys):
     root = _store(tmp_path)
     assert main(["--root", root, "init"]) == 0
@@ -1866,6 +1975,20 @@ def test_cli_batch_partial_failure(tmp_path, capsys):
 
 
 # ----------------------------------------------------------------- check/search
+
+
+def test_check_accepts_a_valid_batch_token(log, cas):
+    _draft, proposal = _propose(log, cas, b"draft")
+    _digest, accepted = _arrive(log, cas, b"draft", author="human")
+    token = batch_token([proposal], [])
+    assert isinstance(
+        _approve(log, proposal, accepted.event.hash, batch=token, batch_size=1),
+        Accept,
+    )
+    findings = check(fold(log), log)
+    assert not any(
+        finding.code == "batch-token-mismatch" for finding in findings
+    )
 
 
 def test_check_batch_token_mismatch(log, cas):

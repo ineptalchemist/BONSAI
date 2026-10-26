@@ -378,7 +378,9 @@ the human's bytes, and the approval names the draft. The optional `--note` (max
 `approve --batch --type <content-type>` approves a set of same-type proposals
 verbatim. `--dry-run` prints the plan and a `batch` token; `--plan <token>`
 refuses if the pending set changed between the two, so a proposal added after
-the human read the plan cannot be swept in. Each item gets its own approval
+the human read the plan cannot be swept in. The token also covers which
+selected proposals are in conflict, so resolving a sibling between the two
+forces a fresh dry run rather than letting the plan silently land it. Each item gets its own approval
 carrying the shared token and the planned size; `check` audits the grouping.
 A batch refuses two pending versions of one document (or two fact proposals for
 one key) rather than minting a fork or overwriting a value; the dry-run names

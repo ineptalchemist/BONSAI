@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 from ..contract import Contract
+from ..projection.batch import batch_conflicts, batch_token
 from ..projection.fold import (
     lineage_component,
     membership_key,
@@ -1440,39 +1441,11 @@ def _batch_command(args, author: str, token: str) -> str:
     return " ".join(shlex.quote(part) for part in parts)
 
 
-def _batch_conflicts(matched) -> dict[tuple, list]:
-    """Pending proposals that would collide on one fold item.
-
-    Two artifact versions of one document can both lack `supersedes` (the first
-    never landed, so the second had no live head to name); approving both mints
-    two current heads. Two fact proposals for one `(kind, claim_id)` are
-    latest-wins, so the first approval's provenance vanishes. Either way the
-    batch refuses the whole group and the human approves one by hash.
-    """
-    groups: dict[tuple, list] = {}
-    for event in matched:
-        embedded = _embedded_event(event)
-        event_type = embedded.get("type")
-        payload = embedded.get("payload") or {}
-        if event_type == EventType.ARTIFACT_ARRIVED.value:
-            uri = payload.get("source_uri")
-            if isinstance(uri, str) and uri:
-                key = ("artifact", uri)
-            else:
-                continue
-        elif event_type in (
-            EventType.FACT_ADDED.value,
-            EventType.FACT_REPLACED.value,
-        ):
-            key = (
-                "fact",
-                str(payload.get("kind")),
-                claim_id(str(payload.get("claim", ""))),
-            )
-        else:
-            continue
-        groups.setdefault(key, []).append(event)
-    return {key: events for key, events in groups.items() if len(events) > 1}
+def _pending_conflicts(log: Log) -> dict[tuple, list[str]]:
+    """Conflict groups among all pending proposals, keyed by proposal hash."""
+    return batch_conflicts(
+        [(event.hash, _embedded_event(event)) for event in _proposals(log)]
+    )
 
 
 def _conflict_label(key: tuple) -> str:
@@ -1523,27 +1496,30 @@ def _approve_batch(args, author: str) -> int:
     # Conflicts are computed over *all* pending proposals, then restricted to
     # the selection: a fact-added batch must see a pending fact-replaced for the
     # same key even though the --type filter hides it, and --limit must not hide
-    # a sibling either.
-    all_conflicts = _batch_conflicts(pending)
+    # a sibling either. The token commits to the selected conflict set as well,
+    # so resolving a sibling between the dry run and the plan forces a re-review.
+    all_conflicts = batch_conflicts(
+        [(event.hash, _embedded_event(event)) for event in pending]
+    )
     selected_hashes = {event.hash for event in selected}
     conflict_for = {
-        event.hash: key
-        for key, events in all_conflicts.items()
-        for event in events
-        if event.hash in selected_hashes
+        proposal_hash: key
+        for key, hashes in all_conflicts.items()
+        for proposal_hash in hashes
+        if proposal_hash in selected_hashes
     }
     conflicted = set(conflict_for)
     shown = {
-        key: events
-        for key, events in all_conflicts.items()
-        if any(event.hash in selected_hashes for event in events)
+        key: hashes
+        for key, hashes in all_conflicts.items()
+        if any(proposal_hash in selected_hashes for proposal_hash in hashes)
     }
-    token = sha256_hex(canonical_json(sorted(event.hash for event in selected)))
+    token = batch_token(selected_hashes, conflicted)
     if args.dry_run:
         _print_batch_plan(selected, token, args.full)
-        for key, events in sorted(shown.items()):
+        for key, hashes in sorted(shown.items()):
             print(
-                f"warning: {len(events)} {_conflict_label(key)}; this batch "
+                f"warning: {len(hashes)} {_conflict_label(key)}; this batch "
                 "refuses the selected ones — approve one by hash and leave "
                 "the rest queued",
                 file=sys.stderr,
@@ -1684,8 +1660,8 @@ def _cmd_approve(args) -> int:
     # Warn when another pending proposal would collide with this one. A single
     # approval is the documented remedy for a batch conflict, so it is not
     # refused; the warning keeps the fork from being silent.
-    for key, events in _batch_conflicts(_proposals(log)).items():
-        if any(event.hash == proposal_hash for event in events):
+    for key, hashes in _pending_conflicts(log).items():
+        if proposal_hash in hashes:
             print(
                 f"warning: other {_conflict_label(key)} are pending; "
                 "approving both would fork the document or overwrite the "
