@@ -389,9 +389,11 @@ per changed file, dedupes against the pending set, and reports how many blobs it
 cached. The human then reviews `queue` and approves with `--batch`.
 
 Approval is not a bypass: a proposal whose target was withdrawn in the meantime
-fails when the gate re-runs and stays queued. A proposal that declares
-`supersedes` is also refused if another live version superseded the same target
-while it waited (`approval-lineage-stale`); re-propose against the current head.
+fails when the gate re-runs and stays queued. An approval is also refused
+(`approval-lineage-stale`) when its target moved while it waited: a declared
+`supersedes` whose target has another live successor, or a no-`supersedes`
+arrival whose document gained a version after the proposal. Re-propose against
+the current head.
 
 **The pair is structural, not authenticated.** Until signing lands (T3),
 `--author` is self-declared: an agent that passes `--author human` can write a

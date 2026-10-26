@@ -274,6 +274,37 @@ def test_check_reports_a_duplicate_document_head(log, cas):
     assert any(finding.code == "document-fork" for finding in findings)
 
 
+def test_no_supersedes_proposal_is_stale_when_the_document_appeared(log, cas):
+    # The agent proposes a new document; no head exists yet, so no supersedes.
+    _draft, proposal = _propose(log, cas, b"v1 draft", uri="doc.md")
+    # A human lands a version after the proposal.
+    _arrive(log, cas, b"v2 human", uri="doc.md", author="human")
+    _accepted, accepted = _arrive(
+        log, cas, b"v1 draft", uri="doc.md", author="human"
+    )
+
+    result = _approve(log, proposal, accepted.event.hash)
+    assert isinstance(result, Reject)
+    assert result.reason is RejectReason.APPROVAL_LINEAGE_STALE
+    assert "gained a version" in (result.detail or "")
+
+
+def test_no_supersede_opt_out_against_an_older_head_is_approvable(log, cas):
+    # A head exists before the proposal; the omission is the human's choice.
+    _arrive(log, cas, b"v1", uri="doc.md", author="human")
+    _draft, proposal = _propose(log, cas, b"v2 draft", uri="doc.md")
+    _accepted, accepted = _arrive(
+        log, cas, b"v2 draft", uri="doc.md", author="human"
+    )
+
+    result = _approve(log, proposal, accepted.event.hash)
+    assert isinstance(result, Accept)
+    # The explicit opt-out forked the document, and `check` says so.
+    assert any(
+        finding.code == "document-fork" for finding in check(fold(log))
+    )
+
+
 def test_duplicate_successor_version_is_not_a_fork(log, cas):
     """A second live arrival of the same bytes is one version, not two heads."""
     first, _ = _arrive(log, cas, b"v1", uri="doc.md", author="human")
@@ -836,6 +867,61 @@ def test_cli_stale_approval_leaves_no_orphan(tmp_path, capsys):
     assert main(["--root", root, "fold", "--json"]) == 0
     after = len(json.loads(capsys.readouterr().out)["artifacts"])
     assert after == before  # the pre-check appended no accepted event
+
+
+def test_cli_no_supersedes_proposal_is_stale_when_the_document_appeared(
+    tmp_path, capsys
+):
+    root = _store(tmp_path)
+    tree = _tree(tmp_path, {"doc.md": "v1 draft\n"})
+    assert main(["--root", root, "init"]) == 0
+    assert (
+        main(
+            [
+                "--root",
+                root,
+                "--author",
+                "agent",
+                "sync",
+                str(tree),
+                "--propose",
+                "--kind",
+                "note",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    # A human lands a version after the proposal.
+    (tree / "doc.md").write_text("v2 human\n")
+    assert (
+        main(
+            [
+                "--root",
+                root,
+                "--author",
+                "human",
+                "arrive",
+                str(tree / "doc.md"),
+                "--uri",
+                "tree/doc.md",
+                "--kind",
+                "note",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    assert main(["--root", root, "--author", "human", "approve", "--last"]) == 1
+    captured = capsys.readouterr()
+    assert "gained a version after this proposal" in captured.err
+    assert "approval-lineage-stale" in captured.err
+
+    assert main(["--root", root, "fold", "--json"]) == 0
+    artifacts = json.loads(capsys.readouterr().out)["artifacts"]
+    assert len(artifacts) == 1  # only the human's version landed
 
 
 def test_cli_verbatim_approval_with_a_current_target(tmp_path, capsys):
@@ -1421,7 +1507,7 @@ def test_cli_batch_partial_failure(tmp_path, capsys):
     )
     out, err = capsys.readouterr()
     assert "approved 1 of 2" in out
-    assert "failed" in err and "moved" in err
+    assert "failed" in err and "live successor" in err
 
 
 # ----------------------------------------------------------------- check/search

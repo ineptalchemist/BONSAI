@@ -516,17 +516,19 @@ class Log:
                 )
             # Lineage currency (D1): a proposal whose supersedes target moved
             # while it waited would create a second head of the same document.
-            # The accepted event itself is a legitimate successor; any *other*
-            # live successor makes the proposal stale.
+            # A proposal with no supersedes was recorded when the document had
+            # no head; if one landed afterwards, approving it forks the
+            # document too. The accepted event itself is a legitimate arrival;
+            # a duplicate of its bytes is the same version, not a new head.
+            try:
+                embedded_type = EventType(embedded.get("type"))
+            except (TypeError, ValueError):
+                return (
+                    RejectReason.APPROVAL_EVENT_INVALID,
+                    "the proposal carries an invalid event type",
+                )
             supersedes = embedded_payload.get("supersedes")
             if supersedes is not None:
-                try:
-                    embedded_type = EventType(embedded.get("type"))
-                except (TypeError, ValueError):
-                    return (
-                        RejectReason.APPROVAL_EVENT_INVALID,
-                        "the proposal carries an invalid event type",
-                    )
                 if embedded_type in (
                     EventType.ARTIFACT_ARRIVED,
                     EventType.BELIEF_ADDED,
@@ -546,7 +548,49 @@ class Log:
                                 "has a live successor"
                             ),
                         )
+            elif embedded_type == EventType.ARTIFACT_ARRIVED and embedded_payload.get(
+                "source_uri"
+            ):
+                uri = embedded_payload["source_uri"]
+                if self.newer_uri_version(
+                    uri,
+                    after_seq=proposal.seq,
+                    own_digest=embedded_payload.get("sha256"),
+                    exclude=accepted.hash,
+                ):
+                    return (
+                        RejectReason.APPROVAL_LINEAGE_STALE,
+                        f"the document {uri!r} gained a version after this proposal",
+                    )
         return None
+
+    def newer_uri_version(
+        self,
+        uri: str,
+        *,
+        after_seq: int,
+        own_digest: str | None,
+        exclude: str = "",
+    ) -> bool:
+        """Whether a live arrival for ``uri`` after ``after_seq`` is a new version.
+
+        The approval path uses this for a proposal with no ``supersedes``: it
+        was recorded when the document had no head, so a version that landed
+        afterwards makes it stale. A duplicate arrival of the proposal's own
+        bytes is the same version, not a new one; withdrawn events don't count.
+        """
+        dead = self.withdrawn()
+        for event in self.events():
+            if event.hash in dead or event.hash == exclude:
+                continue
+            if event.type != EventType.ARTIFACT_ARRIVED:
+                continue
+            payload = event.payload
+            if payload.get("source_uri") != uri or event.seq <= after_seq:
+                continue
+            if payload.get("sha256") != own_digest:
+                return True
+        return False
 
     def _successor_digests(
         self, event_hashes: set[str], accepted: Event

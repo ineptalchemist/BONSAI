@@ -1326,6 +1326,35 @@ def _stale_supersedes(folded, embedded: dict) -> str | None:
     return target if successors else None
 
 
+def _stale_lineage(folded, log: Log, embedded: dict, proposal_seq: int) -> str | None:
+    """Why this proposal's lineage is stale, or None (the gate's rule, pre-append).
+
+    Two shapes: a declared ``supersedes`` whose target already has another live
+    successor, and a no-``supersedes`` artifact whose document gained a version
+    after the proposal. The second only counts arrivals after the proposal, so
+    an explicit ``--no-supersede`` against an older head stays approvable.
+    """
+    payload = embedded.get("payload") or {}
+    target = payload.get("supersedes")
+    if target is not None:
+        stale = _stale_supersedes(folded, embedded)
+        if stale is not None:
+            return f"the supersedes target {stale[:12]} already has a live successor"
+        return None
+    if embedded.get("type") != EventType.ARTIFACT_ARRIVED.value:
+        return None
+    uri = payload.get("source_uri")
+    if not uri:
+        return None
+    if log.newer_uri_version(
+        uri,
+        after_seq=proposal_seq,
+        own_digest=payload.get("sha256"),
+    ):
+        return f"the document {uri!r} gained a version after this proposal"
+    return None
+
+
 def _coauthor_event(args, contract: Contract, embedded: dict) -> dict:
     """Build the human's amended event: same record, new content.
 
@@ -1545,20 +1574,25 @@ def _approve_batch(args, author: str) -> int:
             failures.append((event.hash, detail))
             continue
         target = (embedded.get("payload") or {}).get("supersedes")
+        attempt = {
+            "type": EventType.APPROVAL.value,
+            "payload": {"proposal": event.hash},
+        }
+        if target is not None and target in claimed:
+            detail = f"supersedes target {target[:12]} claimed twice in this batch"
+            log.record_refusal(
+                attempt, author, RejectReason.APPROVAL_BATCH_CONFLICT, detail
+            )
+            failures.append((event.hash, detail))
+            continue
+        stale = _stale_lineage(folded, log, embedded, event.seq)
+        if stale is not None:
+            log.record_refusal(
+                attempt, author, RejectReason.APPROVAL_LINEAGE_STALE, stale
+            )
+            failures.append((event.hash, stale))
+            continue
         if target is not None:
-            if target in claimed or _stale_supersedes(folded, embedded) is not None:
-                detail = f"supersedes target {target[:12]} moved"
-                log.record_refusal(
-                    {
-                        "type": EventType.APPROVAL.value,
-                        "payload": {"proposal": event.hash},
-                    },
-                    author,
-                    RejectReason.APPROVAL_LINEAGE_STALE,
-                    detail,
-                )
-                failures.append((event.hash, detail))
-                continue
             claimed.add(target)
         result = contract.append(embedded, author)
         if isinstance(result, Reject):
@@ -1658,11 +1692,9 @@ def _cmd_approve(args) -> int:
     # Pre-validate the gate's stateful approval checks before the first append,
     # so a refusal cannot leave an accepted, unapproved event behind. The
     # refusal is recorded through the same rejected-claim path the gate uses.
-    stale = _stale_supersedes(contract.fold(), event)
+    stale = _stale_lineage(contract.fold(), log, event, proposal.seq)
     if stale is not None:
-        detail = (
-            f"the supersedes target {stale[:12]} already has a live successor"
-        )
+        detail = stale
         attempt: dict = {
             "type": EventType.APPROVAL.value,
             "payload": {"proposal": proposal_hash},
@@ -1673,8 +1705,8 @@ def _cmd_approve(args) -> int:
             attempt, author, RejectReason.APPROVAL_LINEAGE_STALE, detail
         )
         print(
-            f"refused: {detail}; re-propose against the current head "
-            f"(recorded {recorded.proposal[:12]})",
+            f"refused (approval-lineage-stale): {detail}; re-propose against "
+            f"the current head (recorded {recorded.proposal[:12]})",
             file=sys.stderr,
         )
         return EXIT_REFUSED
