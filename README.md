@@ -372,8 +372,16 @@ filter on it.
 `approve --edit <file>` records **co-authorship**: the accepted event keeps the
 proposal's identity (source URI, fact claim/kind, belief lineage) but carries
 the human's bytes, and the approval names the draft. The optional `--note` (max
-200 characters) is a short attestation. A fact proposal is not editable yet
-(phase 2), and a rekind proposal is never editable.
+200 characters) is a short attestation. A rekind proposal is never editable.
+
+For a **fact** proposal (`value`/`choice`), the file is not prose but UTF-8 JSON
+holding the content triple — `{"value": ..., "reasonText": ..., "cites": [...]}` —
+with `claim` and `kind` copied from the proposal (naming either in the file is
+refused, not ignored). The file is the *complete* new content, matching the
+prose path: a field you omit is absent, never inherited from the proposal, so
+there is no ambiguity about how to remove a value or a cite. Organizational
+facts (`membership`/`name`/`track`) carry no content beyond their claim and are
+approved verbatim.
 
 `approve --batch --type <content-type>` approves a set of same-type proposals
 verbatim. `--dry-run` prints the plan and a `batch` token; `--plan <token>`

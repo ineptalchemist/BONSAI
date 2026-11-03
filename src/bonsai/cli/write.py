@@ -1345,17 +1345,59 @@ def _stale_lineage(folded, log: Log, embedded: dict, proposal_seq: int) -> str |
     return None
 
 
+def _fact_edit_event(event_type: str, payload_in: dict, path: str) -> dict:
+    """The human's amended content fact: same claim and kind, new triple.
+
+    A fact's content is its editable triple — value, reasonText, cites — which is
+    not prose, so ``--edit`` names a UTF-8 JSON file holding exactly that triple.
+    Full replacement: an omitted field is absent, never inherited from the
+    proposal. Only content facts (``value``/``choice``) are editable; the
+    organizational kinds (``membership``/``name``/``track``) carry no content
+    beyond their claim and are approved verbatim. ``claim`` and ``kind`` are
+    identity and are copied from the proposal — a file that names either is
+    refused rather than silently ignored.
+    """
+    try:
+        edited = json.loads(_read_bytes(path).decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise CliError(
+            "a fact edit file must be UTF-8 JSON: {value, reasonText, cites}"
+        ) from error
+    if not isinstance(edited, dict):
+        raise CliError("a fact edit file must hold a JSON object")
+    unknown = set(edited) - {"value", "reasonText", "cites"}
+    if unknown:
+        raise CliError(
+            "a fact edit may set only value, reasonText, cites "
+            "(claim and kind are fixed by the proposal); "
+            f"got: {sorted(unknown)}"
+        )
+    try:
+        kind = FactKind(payload_in["kind"])
+    except (KeyError, ValueError):
+        raise CliError("the proposal carries no editable fact kind") from None
+    if kind not in (FactKind.VALUE, FactKind.CHOICE):
+        raise CliError(f"a {kind.value} fact is organizational; approve it verbatim")
+    payload = {"claim": payload_in["claim"], "kind": payload_in["kind"]}
+    for field in ("value", "reasonText", "cites"):
+        if field in edited:
+            payload[field] = edited[field]
+    return {"type": event_type, "payload": payload}
+
+
 def _coauthor_event(args, contract: Contract, embedded: dict) -> dict:
     """Build the human's amended event: same record, new content.
 
-    Facts are phase 2 (their editable triple is not a prose file); links, edges,
-    and rekind arrivals are never editable.
+    Content facts (``value``/``choice``) are editable through a JSON file; links,
+    edges, rekind arrivals, and organizational facts are never editable.
     """
     event_type = embedded.get("type")
     payload_in = embedded.get("payload") or {}
     if event_type in (EventType.FACT_ADDED.value, EventType.FACT_REPLACED.value):
-        raise CliError("editing a fact proposal is not supported yet (phase 2)")
-    if event_type == EventType.ARTIFACT_ARRIVED.value:
+        if args.mime is not None or args.kind is not None:
+            raise CliError("--mime/--kind apply to an edited artifact only")
+        amended = _fact_edit_event(event_type, payload_in, args.edit)
+    elif event_type == EventType.ARTIFACT_ARRIVED.value:
         if not payload_in.get("source_uri"):
             raise CliError(
                 "a rekind proposal has no document identity; approve it verbatim"

@@ -842,45 +842,164 @@ def test_cli_approve_edit_identical_refused(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["artifacts"] == {}
 
 
-def test_cli_approve_edit_fact_refused(tmp_path, capsys):
+def _propose_choice(root, claim="boot.loader", value="systemd-boot", reason="simpler"):
+    code = main(
+        [
+            "--root", root, "--author", "agent", "fact",
+            claim, "choice", value, "--reason", reason,
+        ]
+    )
+    assert code == 1
+
+
+def test_cli_approve_edit_choice_fact(tmp_path, capsys):
     root = _store(tmp_path)
     assert main(["--root", root, "init"]) == 0
+    _propose_choice(root)
+    capsys.readouterr()
+    edited = tmp_path / "edited.json"
+    edited.write_text(json.dumps({"value": "grub", "reasonText": "legacy MBR needed"}))
     assert (
         main(
             [
-                "--root",
-                root,
-                "--author",
-                "agent",
-                "fact",
-                "boot",
-                "choice",
-                "systemd-boot",
-                "--reason",
-                "simpler",
+                "--root", root, "--author", "human", "approve",
+                "--last", "--edit", str(edited),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    assert main(["--root", root, "view", "boot.loader", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["origin"] == "co-authored"
+    assert payload["authority"] == "human"
+    assert payload["role"] == "coauthor"
+    assert payload["value"] == "grub"
+    assert payload["reasonText"] == "legacy MBR needed"
+
+
+def test_cli_approve_edit_value_fact(tmp_path, capsys):
+    root = _store(tmp_path)
+    assert main(["--root", root, "init"]) == 0
+    doc = tmp_path / "doc.md"
+    doc.write_text("evidence body\n")
+    assert main(["--root", root, "--author", "human", "arrive", str(doc), "--uri", "doc.md"]) == 0
+    capsys.readouterr()
+    assert main(["--root", root, "fold", "--json"]) == 0
+    digest = next(iter(json.loads(capsys.readouterr().out)["artifacts"]))
+    assert (
+        main(
+            [
+                "--root", root, "--author", "agent", "fact",
+                "paper.model", "value", "old", "--cite", digest,
             ]
         )
         == 1
     )
     capsys.readouterr()
-    edited = tmp_path / "edited.txt"
-    edited.write_text("anything\n")
+    edited = tmp_path / "edited.json"
+    edited.write_text(
+        json.dumps({"value": "new", "cites": [{"hash": digest, "offset": 0, "length": 14}]})
+    )
     assert (
         main(
             [
-                "--root",
-                root,
-                "--author",
-                "human",
-                "approve",
-                "--last",
-                "--edit",
-                str(edited),
+                "--root", root, "--author", "human", "approve",
+                "--last", "--edit", str(edited),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    assert main(["--root", root, "view", "paper.model", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["origin"] == "co-authored"
+    assert payload["value"] == "new"
+
+
+def test_cli_approve_edit_fact_identical_refused(tmp_path, capsys):
+    root = _store(tmp_path)
+    assert main(["--root", root, "init"]) == 0
+    _propose_choice(root)
+    capsys.readouterr()
+    edited = tmp_path / "edited.json"
+    edited.write_text(json.dumps({"value": "systemd-boot", "reasonText": "simpler"}))
+    assert (
+        main(
+            [
+                "--root", root, "--author", "human", "approve",
+                "--last", "--edit", str(edited),
             ]
         )
         == 2
     )
-    assert "phase 2" in capsys.readouterr().err
+    assert "identical" in capsys.readouterr().err
+
+
+def test_cli_approve_edit_fact_identity_key_refused(tmp_path, capsys):
+    root = _store(tmp_path)
+    assert main(["--root", root, "init"]) == 0
+    _propose_choice(root)
+    capsys.readouterr()
+    edited = tmp_path / "edited.json"
+    edited.write_text(json.dumps({"claim": "other", "value": "grub", "reasonText": "x"}))
+    assert (
+        main(
+            [
+                "--root", root, "--author", "human", "approve",
+                "--last", "--edit", str(edited),
+            ]
+        )
+        == 2
+    )
+    assert "claim and kind are fixed" in capsys.readouterr().err
+
+
+def test_cli_approve_edit_organizational_fact_refused(tmp_path, capsys):
+    root = _store(tmp_path)
+    assert main(["--root", root, "init"]) == 0
+    assert main(["--root", root, "--author", "human", "topic", "memory"]) == 0
+    doc = tmp_path / "doc.md"
+    doc.write_text("body\n")
+    assert main(["--root", root, "--author", "human", "arrive", str(doc), "--uri", "doc.md"]) == 0
+    capsys.readouterr()
+    assert main(["--root", root, "fold", "--json"]) == 0
+    digest = next(iter(json.loads(capsys.readouterr().out)["artifacts"]))
+    assert main(["--root", root, "--author", "agent", "link", "memory", digest]) == 1
+    capsys.readouterr()
+    edited = tmp_path / "edited.json"
+    edited.write_text(json.dumps({"value": "grub"}))
+    assert (
+        main(
+            [
+                "--root", root, "--author", "human", "approve",
+                "--last", "--edit", str(edited),
+            ]
+        )
+        == 2
+    )
+    assert "organizational" in capsys.readouterr().err
+
+
+def test_cli_approve_edit_fact_mime_refused(tmp_path, capsys):
+    root = _store(tmp_path)
+    assert main(["--root", root, "init"]) == 0
+    _propose_choice(root)
+    capsys.readouterr()
+    edited = tmp_path / "edited.json"
+    edited.write_text(json.dumps({"value": "grub", "reasonText": "x"}))
+    assert (
+        main(
+            [
+                "--root", root, "--author", "human", "approve",
+                "--last", "--edit", str(edited), "--mime", "text/plain",
+            ]
+        )
+        == 2
+    )
+    assert "--mime/--kind apply to an edited artifact only" in capsys.readouterr().err
 
 
 def test_cli_approve_edit_belief(tmp_path, capsys):
