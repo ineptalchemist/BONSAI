@@ -64,7 +64,6 @@ from .format import (
 )
 from .resolve import (
     _approved_proposals,
-    _artifact_by_uri,
     _embedded_event,
     _embedded_payload,
     _head_digest,
@@ -77,6 +76,7 @@ from .resolve import (
     _resolve_topic,
     _span_from_spec,
     _topic_matches,
+    _uri_key,
 )
 
 
@@ -718,12 +718,14 @@ def _cmd_history(args) -> int:
 def _cmd_show(args) -> int:
     if (args.digest is None) == (args.uri is None):
         raise CliError("give exactly one of a digest/span or --uri")
-    contract, _ = _open(_store_root(args))
+    contract, log = _open(_store_root(args))
     if args.uri is not None:
-        artifact = _artifact_by_uri(contract.fold(), args.uri)
-        if artifact is None:
+        folded = contract.fold()
+        live = _live_arrivals_by_uri(log)
+        uri = _uri_key(live, args.uri, missing_ok=True)
+        if uri is None:
             raise CliError(f"no live artifact source matches {args.uri!r}")
-        data = _resolve_blob(contract, artifact.digest)
+        data = _resolve_blob(contract, _head_digest(folded, live, uri))
     elif ":" in args.digest:
         folded = contract.fold()
         data = _resolve_span(contract, _span_from_spec(contract, folded, args.digest))
