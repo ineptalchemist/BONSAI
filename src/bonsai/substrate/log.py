@@ -46,7 +46,7 @@ from .events import (
 from .identity import canonical_json, claim_id, normalize_json, sha256_hex
 from .text import claim_key
 
-__all__ = ["Accept", "Event", "Log", "Reject"]
+__all__ = ["Accept", "Event", "Log", "Reject", "event_count"]
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS events (
@@ -62,6 +62,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_events_hash ON events(hash);
 """
 
 _SELECT = "SELECT seq, type, payload, author, prev_hash, hash, created_at FROM events"
+
+
+def event_count(path: str | Path) -> int:
+    """The store's high-water event seq, read without opening a full ``Log``.
+
+    ``chop --delete`` previews the count before deleting a store, where opening
+    a full ``Log`` would create the directory, run the DDL, and rebuild the
+    derived gate state. Reads the ``events`` table read-only against this
+    module's own schema; an unreadable or changed-schema database raises rather
+    than silently reporting zero.
+    """
+    conn = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        row = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()
+        return int(row[0]) if row else 0
+    finally:
+        conn.close()
 
 
 @dataclass(frozen=True)

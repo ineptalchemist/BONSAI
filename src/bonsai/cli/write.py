@@ -39,7 +39,7 @@ from ..substrate.events import (
     identity_projection,
 )
 from ..substrate.identity import canonical_json, claim_id, sha256_hex
-from ..substrate.log import Log, Reject
+from ..substrate.log import Log, Reject, event_count
 from ..substrate.trunk import (
     default_store_path,
     path_for_uri,
@@ -166,22 +166,6 @@ def _cmd_climb(args) -> int:
     return EXIT_OK
 
 
-def _event_count(root: Path) -> int:
-    """The store's high-water seq, read read-only (no Log open, no side effects)."""
-    db = (root / "log.db").resolve()
-    try:
-        conn = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)
-    except sqlite3.Error:
-        return 0
-    try:
-        row = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()
-        return int(row[0]) if row else 0
-    except sqlite3.Error:
-        return 0
-    finally:
-        conn.close()
-
-
 def _cmd_chop(args) -> int:
     """Unregister a Trunk; ``--delete`` removes its store and needs ``--force``."""
     _reject_trunk_flag(args)
@@ -201,7 +185,12 @@ def _cmd_chop(args) -> int:
             raise CliError(
                 f"{path} does not look like a bonsai store (no log.db); not deleting"
             )
-        events = _event_count(path)
+        try:
+            events = event_count(path / "log.db")
+        except sqlite3.Error as error:
+            raise CliError(
+                f"cannot read the event count from {path / 'log.db'}: {error}"
+            ) from None
         print(
             f"chopping {args.name!r} — will permanently delete {path} ({events} events)",
             flush=True,
