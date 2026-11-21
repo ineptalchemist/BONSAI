@@ -8,3 +8,4 @@ publish.workspace = true
 [dependencies]
 bonsai-projection = { path = "../bonsai-projection" }
 bonsai-substrate = { path = "../bonsai-substrate" }
+serde_json = { version = "1.0", features = ["preserve_order"] }

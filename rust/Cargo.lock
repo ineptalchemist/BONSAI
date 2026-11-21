@@ -31,6 +31,7 @@ name = "bonsai-projection"
 version = "0.0.0"
 dependencies = [
  "bonsai-substrate",
+ "serde_json",
 ]
 
 [[package]]
@@ -39,6 +40,7 @@ version = "0.0.0"
 dependencies = [
  "bonsai-projection",
  "bonsai-substrate",
+ "serde_json",
 ]
 
 [[package]]

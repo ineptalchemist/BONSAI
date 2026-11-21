@@ -28,7 +28,7 @@ pub struct Topic {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Artifact {
     pub digest: String,
-    pub size: Option<i64>,
+    pub size: Option<serde_json::Value>,
     pub mime: Option<String>,
     pub source_uri: Option<String>,
     pub kind: Option<ArtifactKind>,
@@ -397,7 +397,7 @@ pub fn fold(log: &Log, seq: Option<u64>) -> Fold {
                 } else {
                     artifacts.insert(digest.clone(), Artifact {
                         digest,
-                        size: payload.get("size").and_then(Value::as_i64),
+                        size: payload.get("size").cloned(),
                         mime: payload.get("mime").and_then(Value::as_str).map(str::to_string),
                         source_uri: payload.get("source_uri").and_then(Value::as_str).map(str::to_string),
                         kind: payload.get("kind").and_then(Value::as_str).and_then(ArtifactKind::from_str),

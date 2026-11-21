@@ -98,8 +98,8 @@ pub fn forks(folded: &Fold) -> Vec<Fork> {
         });
     }
     out.sort_by(|a, b| {
-        let an = a.name.clone().unwrap_or_else(|| a.topic_id.clone());
-        let bn = b.name.clone().unwrap_or_else(|| b.topic_id.clone());
+        let an = a.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| a.topic_id.clone());
+        let bn = b.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| b.topic_id.clone());
         an.cmp(&bn).then_with(|| a.topic_id.cmp(&b.topic_id))
     });
     out

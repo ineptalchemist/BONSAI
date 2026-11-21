@@ -1,7 +1,7 @@
 {
   "checkpoint": {
-    "json": "{\"fold\":{\"artifacts\":{\"10115f926fd369cdcc30b17737a316632f5374a325e9f4839c0544cc808df3b2\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":4,\"size\":null,\"source_uri\":\"vault/notes/japanese.md\",\"supersedes\":null},\"1f1f49cf48fe4bf52153e88028e3151d4810586eb502ad4ac6623e64ea94520f\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":5,\"size\":null,\"source_uri\":\"vault/café.md\",\"supersedes\":null},\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\":{\"author\":\"human\",\"current\":true,\"kind\":\"source\",\"mime\":null,\"seq\":2,\"size\":null,\"source_uri\":\"vault/papers/bm25f.md\",\"supersedes\":null},\"f5a8346ae4f611b85d642d3f4330d60a08304d2aaf697af7e39b511b8a2944d3\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":3,\"size\":null,\"source_uri\":\"vault/notes/retrieval.md\",\"supersedes\":null}},\"batch_counts\":{},\"beliefs\":{\"1c387bae7e364cb22634c36231827f6b528e49c5a5afefbabf9d8aad52d1e29b\":{\"author\":\"human\",\"current\":true,\"scarred_by\":null,\"seq\":7,\"standing\":\"hypothesis\",\"supersedes\":null},\"9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f\":{\"author\":\"human\",\"current\":true,\"scarred_by\":null,\"seq\":6,\"standing\":\"substantiated\",\"supersedes\":null}},\"facts\":[{\"author\":\"human\",\"cites\":[{\"hash\":\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\",\"length\":5,\"offset\":0}],\"claim\":\"ranking approach\",\"claim_id\":\"5ead8df808130f9bad5d173f078ecec7458e542c467202af68030116fd3993fa\",\"kind\":\"choice\",\"reason_text\":\"Field-weighted scoring beats per-field sums for multi-field records.\",\"seq\":10,\"value\":\"BM25F\"},{\"author\":\"human\",\"cites\":[],\"claim\":\"[\\\"t-retrieval\\\",\\\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\\\"]\",\"claim_id\":\"00373c1992e3cf7dbcaf3e92e85f77f74bb48de4ca57d667469a887a80e9a9c0\",\"kind\":\"membership\",\"reason_text\":null,\"seq\":12,\"value\":true},{\"author\":\"human\",\"cites\":[],\"claim\":\"Retrieval\",\"claim_id\":\"2b2908aa807c979a5bead7857a18c9970ab7f4d1ecd611644b7e32ebd154a970\",\"kind\":\"name\",\"reason_text\":null,\"seq\":11,\"value\":\"t-retrieval\"},{\"author\":\"human\",\"cites\":[{\"hash\":\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\",\"length\":5,\"offset\":0}],\"claim\":\"analyzer version\",\"claim_id\":\"db5e25e012b8099fbe03570b46da603201a77c0ea17958cb7894d0b30ab195b1\",\"kind\":\"value\",\"reason_text\":null,\"seq\":9,\"value\":1}],\"links\":[{\"author\":\"human\",\"claim\":\"9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f\",\"relation\":\"supports\",\"seq\":8,\"target\":{\"hash\":\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\",\"length\":5,\"offset\":0},\"target_kind\":\"source\"}],\"membership\":{\"t-retrieval\":[\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\"]},\"misc\":[\"10115f926fd369cdcc30b17737a316632f5374a325e9f4839c0544cc808df3b2\",\"1c387bae7e364cb22634c36231827f6b528e49c5a5afefbabf9d8aad52d1e29b\",\"1f1f49cf48fe4bf52153e88028e3151d4810586eb502ad4ac6623e64ea94520f\",\"5ead8df808130f9bad5d173f078ecec7458e542c467202af68030116fd3993fa\",\"9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f\",\"db5e25e012b8099fbe03570b46da603201a77c0ea17958cb7894d0b30ab195b1\",\"f5a8346ae4f611b85d642d3f4330d60a08304d2aaf697af7e39b511b8a2944d3\"],\"names\":{\"Retrieval\":\"t-retrieval\"},\"provenance\":{\"artifact:10115f926fd369cdcc30b17737a316632f5374a325e9f4839c0544cc808df3b2\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"artifact:1f1f49cf48fe4bf52153e88028e3151d4810586eb502ad4ac6623e64ea94520f\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"artifact:2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"artifact:f5a8346ae4f611b85d642d3f4330d60a08304d2aaf697af7e39b511b8a2944d3\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"belief:1c387bae7e364cb22634c36231827f6b528e49c5a5afefbabf9d8aad52d1e29b\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"belief:9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:choice:5ead8df808130f9bad5d173f078ecec7458e542c467202af68030116fd3993fa\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:value:db5e25e012b8099fbe03570b46da603201a77c0ea17958cb7894d0b30ab195b1\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null}},\"scars\":[],\"sensitivity\":{},\"seq\":12,\"topics\":{\"t-retrieval\":{\"name\":\"Retrieval\",\"see_also\":[],\"subtopics\":[]}}},\"head_hash\":\"a4cfb32f90500f1ee741c992a24e396af85df0fe0f3392dcc8add32e0b28aee9\",\"seq\":12}",
-    "sha256": "489668571db17d5d5acb210561615dc437b0c7ee3a9a88fe42f8e982dc561632"
+    "json": "{\"fold\":{\"artifacts\":{\"10115f926fd369cdcc30b17737a316632f5374a325e9f4839c0544cc808df3b2\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":4,\"size\":null,\"source_uri\":\"vault/notes/japanese.md\",\"supersedes\":null},\"1f1f49cf48fe4bf52153e88028e3151d4810586eb502ad4ac6623e64ea94520f\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":5,\"size\":null,\"source_uri\":\"vault/café.md\",\"supersedes\":null},\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\":{\"author\":\"human\",\"current\":true,\"kind\":\"source\",\"mime\":null,\"seq\":2,\"size\":null,\"source_uri\":\"vault/papers/bm25f.md\",\"supersedes\":null},\"f5a8346ae4f611b85d642d3f4330d60a08304d2aaf697af7e39b511b8a2944d3\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":3,\"size\":null,\"source_uri\":\"vault/notes/retrieval.md\",\"supersedes\":null}},\"batch_counts\":{},\"beliefs\":{\"1c387bae7e364cb22634c36231827f6b528e49c5a5afefbabf9d8aad52d1e29b\":{\"author\":\"human\",\"current\":true,\"scarred_by\":null,\"seq\":7,\"standing\":\"hypothesis\",\"supersedes\":null},\"9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f\":{\"author\":\"human\",\"current\":true,\"scarred_by\":null,\"seq\":6,\"standing\":\"substantiated\",\"supersedes\":null}},\"facts\":[{\"author\":\"human\",\"cites\":[{\"hash\":\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\",\"length\":5,\"offset\":0}],\"claim\":\"ranking approach\",\"claim_id\":\"5ead8df808130f9bad5d173f078ecec7458e542c467202af68030116fd3993fa\",\"kind\":\"choice\",\"reason_text\":\"Field-weighted scoring beats per-field sums for multi-field records.\",\"seq\":10,\"value\":\"BM25F\"},{\"author\":\"human\",\"cites\":[],\"claim\":\"[\\\"t-retrieval\\\",\\\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\\\"]\",\"claim_id\":\"00373c1992e3cf7dbcaf3e92e85f77f74bb48de4ca57d667469a887a80e9a9c0\",\"kind\":\"membership\",\"reason_text\":null,\"seq\":12,\"value\":true},{\"author\":\"human\",\"cites\":[],\"claim\":\"Retrieval\",\"claim_id\":\"2b2908aa807c979a5bead7857a18c9970ab7f4d1ecd611644b7e32ebd154a970\",\"kind\":\"name\",\"reason_text\":null,\"seq\":11,\"value\":\"t-retrieval\"},{\"author\":\"human\",\"cites\":[{\"hash\":\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\",\"length\":5,\"offset\":0}],\"claim\":\"enabled\",\"claim_id\":\"6e30bc5c1535567991cb179e5c19469e0c91016ca7e917f8afe2161acd506591\",\"kind\":\"value\",\"reason_text\":null,\"seq\":13,\"value\":true},{\"author\":\"human\",\"cites\":[{\"hash\":\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\",\"length\":5,\"offset\":0}],\"claim\":\"epsilon\",\"claim_id\":\"b84b05e599ab42cdaa5ca485a31c57ea891f25c8329539d9b2aaad2aedfa6771\",\"kind\":\"value\",\"reason_text\":null,\"seq\":14,\"value\":1e-05},{\"author\":\"human\",\"cites\":[{\"hash\":\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\",\"length\":5,\"offset\":0}],\"claim\":\"analyzer version\",\"claim_id\":\"db5e25e012b8099fbe03570b46da603201a77c0ea17958cb7894d0b30ab195b1\",\"kind\":\"value\",\"reason_text\":null,\"seq\":9,\"value\":1}],\"links\":[{\"author\":\"human\",\"claim\":\"9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f\",\"relation\":\"supports\",\"seq\":8,\"target\":{\"hash\":\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\",\"length\":5,\"offset\":0},\"target_kind\":\"source\"}],\"membership\":{\"t-retrieval\":[\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\"]},\"misc\":[\"10115f926fd369cdcc30b17737a316632f5374a325e9f4839c0544cc808df3b2\",\"1c387bae7e364cb22634c36231827f6b528e49c5a5afefbabf9d8aad52d1e29b\",\"1f1f49cf48fe4bf52153e88028e3151d4810586eb502ad4ac6623e64ea94520f\",\"5ead8df808130f9bad5d173f078ecec7458e542c467202af68030116fd3993fa\",\"6e30bc5c1535567991cb179e5c19469e0c91016ca7e917f8afe2161acd506591\",\"9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f\",\"b84b05e599ab42cdaa5ca485a31c57ea891f25c8329539d9b2aaad2aedfa6771\",\"db5e25e012b8099fbe03570b46da603201a77c0ea17958cb7894d0b30ab195b1\",\"f5a8346ae4f611b85d642d3f4330d60a08304d2aaf697af7e39b511b8a2944d3\"],\"names\":{\"Retrieval\":\"t-retrieval\"},\"provenance\":{\"artifact:10115f926fd369cdcc30b17737a316632f5374a325e9f4839c0544cc808df3b2\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"artifact:1f1f49cf48fe4bf52153e88028e3151d4810586eb502ad4ac6623e64ea94520f\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"artifact:2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"artifact:f5a8346ae4f611b85d642d3f4330d60a08304d2aaf697af7e39b511b8a2944d3\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"belief:1c387bae7e364cb22634c36231827f6b528e49c5a5afefbabf9d8aad52d1e29b\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"belief:9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:choice:5ead8df808130f9bad5d173f078ecec7458e542c467202af68030116fd3993fa\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:value:6e30bc5c1535567991cb179e5c19469e0c91016ca7e917f8afe2161acd506591\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:value:b84b05e599ab42cdaa5ca485a31c57ea891f25c8329539d9b2aaad2aedfa6771\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:value:db5e25e012b8099fbe03570b46da603201a77c0ea17958cb7894d0b30ab195b1\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null}},\"scars\":[],\"sensitivity\":{},\"seq\":14,\"topics\":{\"t-retrieval\":{\"name\":\"Retrieval\",\"see_also\":[],\"subtopics\":[]}}},\"head_hash\":\"524e3190dd80dc94c245268b679b7469947cb21d69f270b9e1bedcb23c164db8\",\"seq\":14}",
+    "sha256": "b00535ac000d608df083f3e261944180735347e92a72b89e277702efee8c81a6"
   },
   "checkpoint_verifies": true,
   "fold": {
@@ -112,6 +112,38 @@
             "offset": 0
           }
         ],
+        "claim": "enabled",
+        "claim_id": "6e30bc5c1535567991cb179e5c19469e0c91016ca7e917f8afe2161acd506591",
+        "kind": "value",
+        "reason_text": null,
+        "seq": 13,
+        "value": true
+      },
+      {
+        "author": "human",
+        "cites": [
+          {
+            "hash": "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12",
+            "length": 5,
+            "offset": 0
+          }
+        ],
+        "claim": "epsilon",
+        "claim_id": "b84b05e599ab42cdaa5ca485a31c57ea891f25c8329539d9b2aaad2aedfa6771",
+        "kind": "value",
+        "reason_text": null,
+        "seq": 14,
+        "value": 1e-05
+      },
+      {
+        "author": "human",
+        "cites": [
+          {
+            "hash": "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12",
+            "length": 5,
+            "offset": 0
+          }
+        ],
         "claim": "analyzer version",
         "claim_id": "db5e25e012b8099fbe03570b46da603201a77c0ea17958cb7894d0b30ab195b1",
         "kind": "value",
@@ -144,7 +176,9 @@
       "1c387bae7e364cb22634c36231827f6b528e49c5a5afefbabf9d8aad52d1e29b",
       "1f1f49cf48fe4bf52153e88028e3151d4810586eb502ad4ac6623e64ea94520f",
       "5ead8df808130f9bad5d173f078ecec7458e542c467202af68030116fd3993fa",
+      "6e30bc5c1535567991cb179e5c19469e0c91016ca7e917f8afe2161acd506591",
       "9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f",
+      "b84b05e599ab42cdaa5ca485a31c57ea891f25c8329539d9b2aaad2aedfa6771",
       "db5e25e012b8099fbe03570b46da603201a77c0ea17958cb7894d0b30ab195b1",
       "f5a8346ae4f611b85d642d3f4330d60a08304d2aaf697af7e39b511b8a2944d3"
     ],
@@ -222,6 +256,26 @@
         "proposal": null,
         "role": null
       },
+      "fact:value:6e30bc5c1535567991cb179e5c19469e0c91016ca7e917f8afe2161acd506591": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "fact:value:b84b05e599ab42cdaa5ca485a31c57ea891f25c8329539d9b2aaad2aedfa6771": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
       "fact:value:db5e25e012b8099fbe03570b46da603201a77c0ea17958cb7894d0b30ab195b1": {
         "approved_by": null,
         "authority": "human",
@@ -235,7 +289,7 @@
     },
     "scars": [],
     "sensitivity": {},
-    "seq": 12,
+    "seq": 14,
     "topics": {
       "t-retrieval": {
         "name": "Retrieval",
@@ -244,7 +298,7 @@
       }
     }
   },
-  "head": "a4cfb32f90500f1ee741c992a24e396af85df0fe0f3392dcc8add32e0b28aee9",
+  "head": "524e3190dd80dc94c245268b679b7469947cb21d69f270b9e1bedcb23c164db8",
   "prefix_folds": [],
   "queries": [
     {
@@ -646,6 +700,63 @@
     },
     {
       "args": {
+        "case_sensitive": true,
+        "match": "phrase",
+        "query": "True"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": "enabled",
+          "claim_id": "6e30bc5c1535567991cb179e5c19469e0c91016ca7e917f8afe2161acd506591",
+          "digest": null,
+          "kind": null,
+          "matched_field": "value",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 13,
+          "snippet": "True",
+          "source_uri": null,
+          "standing": null,
+          "topic_id": null,
+          "type": "fact",
+          "value": true
+        }
+      ]
+    },
+    {
+      "args": {
+        "match": "phrase",
+        "query": "1e-05"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": "epsilon",
+          "claim_id": "b84b05e599ab42cdaa5ca485a31c57ea891f25c8329539d9b2aaad2aedfa6771",
+          "digest": null,
+          "kind": null,
+          "matched_field": "value",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 14,
+          "snippet": "1e-05",
+          "source_uri": null,
+          "standing": null,
+          "topic_id": null,
+          "type": "fact",
+          "value": 1e-05
+        }
+      ]
+    },
+    {
+      "args": {
         "query": "retrieval tokenization"
       },
       "arm": "recall",
@@ -674,7 +785,32 @@
             "retrieval",
             "tokenization"
           ],
-          "score": 1.925945
+          "score": 2.02844
+        },
+        {
+          "hit": {
+            "approved_by": null,
+            "authority": null,
+            "claim": "Retrieval",
+            "claim_id": "2b2908aa807c979a5bead7857a18c9970ab7f4d1ecd611644b7e32ebd154a970",
+            "digest": null,
+            "kind": null,
+            "matched_field": "claim",
+            "name": null,
+            "origin": null,
+            "sensitivity": null,
+            "seq": 11,
+            "snippet": "Retrieval",
+            "source_uri": null,
+            "standing": null,
+            "topic_id": null,
+            "type": "fact",
+            "value": "t-retrieval"
+          },
+          "matched_terms": [
+            "retrieval"
+          ],
+          "score": 1.143941
         },
         {
           "hit": {
@@ -700,32 +836,7 @@
             "retrieval",
             "tokenization"
           ],
-          "score": 1.036541
-        },
-        {
-          "hit": {
-            "approved_by": null,
-            "authority": null,
-            "claim": "Retrieval",
-            "claim_id": "2b2908aa807c979a5bead7857a18c9970ab7f4d1ecd611644b7e32ebd154a970",
-            "digest": null,
-            "kind": null,
-            "matched_field": "claim",
-            "name": null,
-            "origin": null,
-            "sensitivity": null,
-            "seq": 11,
-            "snippet": "Retrieval",
-            "source_uri": null,
-            "standing": null,
-            "topic_id": null,
-            "type": "fact",
-            "value": "t-retrieval"
-          },
-          "matched_terms": [
-            "retrieval"
-          ],
-          "score": 0.851633
+          "score": 1.045567
         },
         {
           "hit": {
@@ -750,7 +861,7 @@
           "matched_terms": [
             "retrieval"
           ],
-          "score": 0.804088
+          "score": 0.920558
         },
         {
           "hit": {
@@ -775,25 +886,25 @@
           "matched_terms": [
             "retrieval"
           ],
-          "score": 0.458624
+          "score": 0.501309
         }
       ],
       "stats": {
         "average_length": {
-          "claim": 0.5,
-          "id": 0.2,
-          "name": 0.1,
-          "prose": 3.8,
-          "reasonText": 1.1,
-          "source_uri": 1.5,
-          "value": 0.4
+          "claim": 0.5833333333333334,
+          "id": 0.16666666666666666,
+          "name": 0.08333333333333333,
+          "prose": 3.1666666666666665,
+          "reasonText": 0.9166666666666666,
+          "source_uri": 1.25,
+          "value": 0.5833333333333334
         },
         "corpus_bytes": 320,
         "document_frequency": {
           "retrieval": 5,
           "tokenization": 2
         },
-        "documents": 10,
+        "documents": 12,
         "max_document_bytes": 100
       }
     },
@@ -828,25 +939,25 @@
             "bm25f",
             "scoring"
           ],
-          "score": 1.816031
+          "score": 2.193101
         }
       ],
       "stats": {
         "average_length": {
-          "claim": 0.5,
-          "id": 0.2,
-          "name": 0.1,
-          "prose": 3.8,
-          "reasonText": 1.1,
-          "source_uri": 1.5,
-          "value": 0.4
+          "claim": 0.5833333333333334,
+          "id": 0.16666666666666666,
+          "name": 0.08333333333333333,
+          "prose": 3.1666666666666665,
+          "reasonText": 0.9166666666666666,
+          "source_uri": 1.25,
+          "value": 0.5833333333333334
         },
         "corpus_bytes": 320,
         "document_frequency": {
           "bm25f": 2,
           "scoring": 1
         },
-        "documents": 10,
+        "documents": 12,
         "max_document_bytes": 100
       }
     },
@@ -907,7 +1018,7 @@
         "average_length": {},
         "corpus_bytes": 320,
         "document_frequency": {},
-        "documents": 10,
+        "documents": 12,
         "max_document_bytes": 100
       }
     }
@@ -1118,6 +1229,52 @@
         "type": "fact-added"
       },
       "label": "m1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "9b1d693365350f08f7a20f00933485721174fa918eb7e49e1c9bc00966400543",
+        "payload": {
+          "cites": [
+            {
+              "hash": "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12",
+              "length": 5,
+              "offset": 0
+            }
+          ],
+          "claim": "enabled",
+          "kind": "value",
+          "value": true
+        },
+        "prev_hash": "a4cfb32f90500f1ee741c992a24e396af85df0fe0f3392dcc8add32e0b28aee9",
+        "seq": 13,
+        "type": "fact-added"
+      },
+      "label": "f3",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "524e3190dd80dc94c245268b679b7469947cb21d69f270b9e1bedcb23c164db8",
+        "payload": {
+          "cites": [
+            {
+              "hash": "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12",
+              "length": 5,
+              "offset": 0
+            }
+          ],
+          "claim": "epsilon",
+          "kind": "value",
+          "value": 1e-05
+        },
+        "prev_hash": "9b1d693365350f08f7a20f00933485721174fa918eb7e49e1c9bc00966400543",
+        "seq": 14,
+        "type": "fact-added"
+      },
+      "label": "f4",
       "outcome": "accept"
     }
   ],

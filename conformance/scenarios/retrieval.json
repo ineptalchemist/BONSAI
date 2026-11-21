@@ -20,7 +20,9 @@
     {"label": "f1", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "analyzer version", "kind": "value", "value": 1, "cites": [{"hash": "$blob:paper", "offset": 0, "length": 5}]}}, "expect": "accept"},
     {"label": "f2", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "ranking approach", "kind": "choice", "value": "BM25F", "reasonText": "Field-weighted scoring beats per-field sums for multi-field records.", "cites": [{"hash": "$blob:paper", "offset": 0, "length": 5}]}}, "expect": "accept"},
     {"label": "n1", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "Retrieval", "kind": "name", "value": "t-retrieval"}}, "expect": "accept"},
-    {"label": "m1", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "$membership:t-retrieval:paper", "kind": "membership", "value": true}}, "expect": "accept"}
+    {"label": "m1", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "$membership:t-retrieval:paper", "kind": "membership", "value": true}}, "expect": "accept"},
+    {"label": "f3", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "enabled", "kind": "value", "value": true, "cites": [{"hash": "$blob:paper", "offset": 0, "length": 5}]}}, "expect": "accept"},
+    {"label": "f4", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "epsilon", "kind": "value", "value": 1e-5, "cites": [{"hash": "$blob:paper", "offset": 0, "length": 5}]}}, "expect": "accept"}
   ],
   "queries": [
     {"search": {"query": "retrieval quality"}},
@@ -31,6 +33,8 @@
     {"search": {"query": "検索"}},
     {"search": {"query": "notes", "only": ["artifact"]}},
     {"search": {"query": "café", "match": "phrase"}},
+    {"search": {"query": "True", "match": "phrase", "case_sensitive": true}},
+    {"search": {"query": "1e-05", "match": "phrase"}},
     {"recall": {"query": "retrieval tokenization"}},
     {"recall": {"query": "bm25f scoring", "require_all": true}},
     {"recall": {"query": "quality", "only": ["belief"]}},

@@ -7,6 +7,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+
 use crate::identity::{is_digest, sha256_hex};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -57,6 +60,16 @@ impl LocalBackend {
         if let Err(e) = std::fs::rename(&tmp, &path) {
             let _ = std::fs::remove_file(&tmp);
             return Err(e.into());
+        }
+        // Blob content can be sensitive; keep the store owner-only.
+        #[cfg(unix)]
+        {
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            let _ = std::fs::set_permissions(
+                path.parent().expect("fanout has a parent"),
+                std::fs::Permissions::from_mode(0o700),
+            );
+            let _ = std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(0o700));
         }
         Ok(())
     }

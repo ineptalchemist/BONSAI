@@ -12,6 +12,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+
 use rusqlite::{params, Connection};
 use serde_json::Value;
 
@@ -170,8 +173,12 @@ impl Log {
         let anchor_path = PathBuf::from(format!("{}.head", path.display()));
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
+            #[cfg(unix)]
+            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
         }
         let conn = Connection::open(&path).expect("open log database");
+        #[cfg(unix)]
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
         conn.execute_batch(DDL).expect("run DDL");
 
         let mut log = Log {
@@ -262,17 +269,16 @@ impl Log {
         if !event.is_object() {
             return Err(reject(RejectReason::InvalidPayload, "event must be a dict"));
         }
-        let type_str = match event.get("type").and_then(Value::as_str) {
-            Some(t) => t,
-            None => "",
-        };
+        let type_value = event.get("type");
+        let type_str = type_value.and_then(Value::as_str).unwrap_or("");
         let event_type = match EventType::from_str(type_str) {
             Some(t) => t,
             None => {
-                return Err(reject(
-                    RejectReason::UnknownType,
-                    format!("unknown event type: {}", py_repr_str(type_str)),
-                ))
+                let detail = match type_value {
+                    None => "unknown event type: None".to_string(),
+                    Some(v) => format!("unknown event type: {}", py_repr_value(v)),
+                };
+                return Err(reject(RejectReason::UnknownType, detail));
             }
         };
         if author.is_empty() {
@@ -1065,6 +1071,11 @@ impl Log {
         let tmp = self.anchor_path.with_file_name(format!(".head-{}", std::process::id()));
         std::fs::write(&tmp, &data).expect("write anchor tmp");
         std::fs::rename(&tmp, &self.anchor_path).expect("rename anchor");
+        #[cfg(unix)]
+        let _ = std::fs::set_permissions(
+            &self.anchor_path,
+            std::fs::Permissions::from_mode(0o600),
+        );
     }
 
     fn anchor_ok(&self, seq: u64, _hash: &str) -> bool {

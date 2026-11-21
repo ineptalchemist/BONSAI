@@ -169,6 +169,10 @@ fn graph_json(folded: &bonsai_projection::fold::Fold) -> Value {
     })
 }
 
+fn canon_eq(a: &Value, b: &Value) -> bool {
+    canonical_json(a).ok() == canonical_json(b).ok()
+}
+
 #[test]
 fn projection_reproduces_fold_goldens() {
     let dir = conformance_dir();
@@ -190,7 +194,7 @@ fn projection_reproduces_fold_goldens() {
         let folded = fold(&log, None);
 
         // fold
-        if fold_to_json(&folded) != golden["fold"] {
+        if !canon_eq(&fold_to_json(&folded), &golden["fold"]) {
             failures.push(format!("{name}: fold"));
         }
         // checkpoint
@@ -202,7 +206,7 @@ fn projection_reproduces_fold_goldens() {
         if Value::String(String::from_utf8(cp.clone()).unwrap()) != golden["checkpoint"]["json"] {
             failures.push(format!("{name}: checkpoint json"));
         }
-        if json!(verify_checkpoint(&cp, &log)) != golden["checkpoint_verifies"] {
+        if !canon_eq(&json!(verify_checkpoint(&cp, &log)), &golden["checkpoint_verifies"]) {
             failures.push(format!("{name}: checkpoint_verifies"));
         }
         // prefix folds
@@ -211,30 +215,30 @@ fn projection_reproduces_fold_goldens() {
             let folded_s = fold(&log, Some(seq));
             let anchor_s = anchor_for(&log, seq);
             let cp_s = save_checkpoint(&folded_s, &anchor_s);
-            if fold_to_json(&folded_s) != pf["fold"] {
+            if !canon_eq(&fold_to_json(&folded_s), &pf["fold"]) {
                 failures.push(format!("{name}: prefix_folds[{i}].fold"));
             }
             if Value::String(sha256_hex(&cp_s)) != pf["checkpoint_sha256"] {
                 failures.push(format!("{name}: prefix_folds[{i}].checkpoint_sha256"));
             }
-            if json!(verify_checkpoint(&cp_s, &log)) != pf["checkpoint_verifies"] {
+            if !canon_eq(&json!(verify_checkpoint(&cp_s, &log)), &pf["checkpoint_verifies"]) {
                 failures.push(format!("{name}: prefix_folds[{i}].checkpoint_verifies"));
             }
         }
         // views
         if let Some(views) = golden.get("views") {
             if let Some(golden_forks) = views.get("forks") {
-                if forks_json(&folded) != *golden_forks {
+                if !canon_eq(&forks_json(&folded), golden_forks) {
                     failures.push(format!("{name}: views.forks"));
                 }
             }
             if let Some(golden_check) = views.get("check") {
-                if check_json(&folded, &log) != *golden_check {
+                if !canon_eq(&check_json(&folded, &log), golden_check) {
                     failures.push(format!("{name}: views.check"));
                 }
             }
             if let Some(golden_graph) = views.get("graph") {
-                if graph_json(&folded) != *golden_graph {
+                if !canon_eq(&graph_json(&folded), golden_graph) {
                     failures.push(format!("{name}: views.graph"));
                 }
             }

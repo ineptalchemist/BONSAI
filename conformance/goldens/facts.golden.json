@@ -1,7 +1,7 @@
 {
   "checkpoint": {
-    "json": "{\"fold\":{\"artifacts\":{\"0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":\"text/plain\",\"seq\":1,\"size\":29,\"source_uri\":\"vault/ev.md\",\"supersedes\":null}},\"batch_counts\":{},\"beliefs\":{},\"facts\":[{\"author\":\"human\",\"cites\":[],\"claim\":\"review policy\",\"claim_id\":\"0413235eb98664171e715630223b04ec3e0f22dbff6d6cdb817d3df5f9929a6f\",\"kind\":\"choice\",\"reason_text\":\"Compliance.\",\"seq\":5,\"value\":\"two-eyes\"},{\"author\":\"human\",\"cites\":[{\"hash\":\"0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\",\"length\":8,\"offset\":0}],\"claim\":\"release strategy\",\"claim_id\":\"9269547187952de0d7ef03370cc7d7fa432ddc1fe29c21b40318dcd8a161236c\",\"kind\":\"choice\",\"reason_text\":\"Limits blast radius.\",\"seq\":4,\"value\":\"staged\"},{\"author\":\"human\",\"cites\":[],\"claim\":\"café\",\"claim_id\":\"28380feb8724d669bc8d4cf5b5a5bb1adbdc61b81ebd06f3fabc567b4f3b0fc5\",\"kind\":\"name\",\"reason_text\":null,\"seq\":7,\"value\":\"t-unrelated\"},{\"author\":\"human\",\"cites\":[{\"hash\":\"0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\",\"length\":8,\"offset\":0}],\"claim\":\"deploy target\",\"claim_id\":\"794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1\",\"kind\":\"value\",\"reason_text\":null,\"seq\":3,\"value\":\"prod-us\"}],\"links\":[{\"author\":\"human\",\"claim\":\"794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1\",\"relation\":\"supports\",\"seq\":6,\"target\":{\"hash\":\"0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\",\"length\":8,\"offset\":0},\"target_kind\":\"note\"}],\"membership\":{},\"misc\":[\"0413235eb98664171e715630223b04ec3e0f22dbff6d6cdb817d3df5f9929a6f\",\"0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\",\"794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1\",\"9269547187952de0d7ef03370cc7d7fa432ddc1fe29c21b40318dcd8a161236c\"],\"names\":{\"café\":\"t-unrelated\"},\"provenance\":{\"artifact:0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:choice:0413235eb98664171e715630223b04ec3e0f22dbff6d6cdb817d3df5f9929a6f\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:choice:9269547187952de0d7ef03370cc7d7fa432ddc1fe29c21b40318dcd8a161236c\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:value:794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null}},\"scars\":[],\"sensitivity\":{},\"seq\":18,\"topics\":{}},\"head_hash\":\"e5adf730c54a21edde3d8fd579d14fd7b18290e83b2a2706ea8d65ced371432c\",\"seq\":18}",
-    "sha256": "2d0e0817c75ef4db836491f1241e05c2bfa8f81dfe64f1d9e390cbb243aefc01"
+    "json": "{\"fold\":{\"artifacts\":{\"0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":\"text/plain\",\"seq\":1,\"size\":29,\"source_uri\":\"vault/ev.md\",\"supersedes\":null}},\"batch_counts\":{},\"beliefs\":{},\"facts\":[{\"author\":\"human\",\"cites\":[],\"claim\":\"review policy\",\"claim_id\":\"0413235eb98664171e715630223b04ec3e0f22dbff6d6cdb817d3df5f9929a6f\",\"kind\":\"choice\",\"reason_text\":\"Compliance.\",\"seq\":5,\"value\":\"two-eyes\"},{\"author\":\"human\",\"cites\":[{\"hash\":\"0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\",\"length\":8,\"offset\":0}],\"claim\":\"release strategy\",\"claim_id\":\"9269547187952de0d7ef03370cc7d7fa432ddc1fe29c21b40318dcd8a161236c\",\"kind\":\"choice\",\"reason_text\":\"Limits blast radius.\",\"seq\":4,\"value\":\"staged\"},{\"author\":\"human\",\"cites\":[],\"claim\":\"café\",\"claim_id\":\"28380feb8724d669bc8d4cf5b5a5bb1adbdc61b81ebd06f3fabc567b4f3b0fc5\",\"kind\":\"name\",\"reason_text\":null,\"seq\":7,\"value\":\"t-unrelated\"},{\"author\":\"human\",\"cites\":[{\"hash\":\"0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\",\"length\":8,\"offset\":0}],\"claim\":\"big number\",\"claim_id\":\"687dae9502a0e3bb5ab3cea64d4b67eec6ec851a3346b158b52ddaa09ef1a6d7\",\"kind\":\"value\",\"reason_text\":null,\"seq\":21,\"value\":123456789012345678901234567890},{\"author\":\"human\",\"cites\":[{\"hash\":\"0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\",\"length\":8,\"offset\":0}],\"claim\":\"deploy target\",\"claim_id\":\"794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1\",\"kind\":\"value\",\"reason_text\":null,\"seq\":3,\"value\":\"prod-us\"}],\"links\":[{\"author\":\"human\",\"claim\":\"794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1\",\"relation\":\"supports\",\"seq\":6,\"target\":{\"hash\":\"0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\",\"length\":8,\"offset\":0},\"target_kind\":\"note\"}],\"membership\":{},\"misc\":[\"0413235eb98664171e715630223b04ec3e0f22dbff6d6cdb817d3df5f9929a6f\",\"0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\",\"687dae9502a0e3bb5ab3cea64d4b67eec6ec851a3346b158b52ddaa09ef1a6d7\",\"794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1\",\"9269547187952de0d7ef03370cc7d7fa432ddc1fe29c21b40318dcd8a161236c\"],\"names\":{\"café\":\"t-unrelated\"},\"provenance\":{\"artifact:0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:choice:0413235eb98664171e715630223b04ec3e0f22dbff6d6cdb817d3df5f9929a6f\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:choice:9269547187952de0d7ef03370cc7d7fa432ddc1fe29c21b40318dcd8a161236c\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:value:687dae9502a0e3bb5ab3cea64d4b67eec6ec851a3346b158b52ddaa09ef1a6d7\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:value:794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null}},\"scars\":[],\"sensitivity\":{},\"seq\":21,\"topics\":{}},\"head_hash\":\"b36dd007e3f4c570215debc32a932a4f800fe2bb39486a52f8ab7d525fff9383\",\"seq\":21}",
+    "sha256": "2b56f0df68c2107192fb79d1779361fa285d0a7b4b925ea0ead5d278abe9f9a9"
   },
   "checkpoint_verifies": true,
   "fold": {
@@ -65,6 +65,22 @@
             "offset": 0
           }
         ],
+        "claim": "big number",
+        "claim_id": "687dae9502a0e3bb5ab3cea64d4b67eec6ec851a3346b158b52ddaa09ef1a6d7",
+        "kind": "value",
+        "reason_text": null,
+        "seq": 21,
+        "value": 123456789012345678901234567890
+      },
+      {
+        "author": "human",
+        "cites": [
+          {
+            "hash": "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c",
+            "length": 8,
+            "offset": 0
+          }
+        ],
         "claim": "deploy target",
         "claim_id": "794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1",
         "kind": "value",
@@ -91,6 +107,7 @@
     "misc": [
       "0413235eb98664171e715630223b04ec3e0f22dbff6d6cdb817d3df5f9929a6f",
       "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c",
+      "687dae9502a0e3bb5ab3cea64d4b67eec6ec851a3346b158b52ddaa09ef1a6d7",
       "794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1",
       "9269547187952de0d7ef03370cc7d7fa432ddc1fe29c21b40318dcd8a161236c"
     ],
@@ -128,6 +145,16 @@
         "proposal": null,
         "role": null
       },
+      "fact:value:687dae9502a0e3bb5ab3cea64d4b67eec6ec851a3346b158b52ddaa09ef1a6d7": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
       "fact:value:794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1": {
         "approved_by": null,
         "authority": "human",
@@ -141,10 +168,10 @@
     },
     "scars": [],
     "sensitivity": {},
-    "seq": 18,
+    "seq": 21,
     "topics": {}
   },
-  "head": "e5adf730c54a21edde3d8fd579d14fd7b18290e83b2a2706ea8d65ced371432c",
+  "head": "b36dd007e3f4c570215debc32a932a4f800fe2bb39486a52f8ab7d525fff9383",
   "prefix_folds": [],
   "queries": [
     {
@@ -285,23 +312,23 @@
           "matched_terms": [
             "strategy"
           ],
-          "score": 1.70111
+          "score": 1.936559
         }
       ],
       "stats": {
         "average_length": {
-          "claim": 1.4,
-          "prose": 1.0,
-          "reasonText": 0.8,
-          "source_uri": 0.6,
-          "value": 1.4
+          "claim": 1.5,
+          "prose": 0.8333333333333334,
+          "reasonText": 0.6666666666666666,
+          "source_uri": 0.5,
+          "value": 1.3333333333333333
         },
         "corpus_bytes": 28,
         "document_frequency": {
           "deployment": 0,
           "strategy": 1
         },
-        "documents": 5,
+        "documents": 6,
         "max_document_bytes": 28
       }
     }
@@ -757,6 +784,81 @@
         "seq": 18,
         "type": "rejected-claim"
       }
+    },
+    {
+      "detail": "cites is required (non-empty) for a value fact",
+      "label": "r11",
+      "outcome": "reject",
+      "reason": "fact-value-requires-cites",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "1ad5b74b1764fa5edf2e7cb959540e1fb10ede65e019f3224b892870bc18693a",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "cites": [],
+              "claim": "empty cites",
+              "kind": "value",
+              "value": 1
+            },
+            "type": "fact-added"
+          },
+          "reason": "fact-value-requires-cites"
+        },
+        "prev_hash": "e5adf730c54a21edde3d8fd579d14fd7b18290e83b2a2706ea8d65ced371432c",
+        "seq": 19,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "cites is required (non-empty) for a value fact; cites must be a list of pointers",
+      "label": "r12",
+      "outcome": "reject",
+      "reason": "fact-value-requires-cites",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "0d0bd9afeda26880e46bc0146e98a35cca9d95e928a1e3b2435f3565212afef4",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "cites": "",
+              "claim": "string cites",
+              "kind": "value",
+              "value": 1
+            },
+            "type": "fact-added"
+          },
+          "reason": "fact-value-requires-cites"
+        },
+        "prev_hash": "1ad5b74b1764fa5edf2e7cb959540e1fb10ede65e019f3224b892870bc18693a",
+        "seq": 20,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "b36dd007e3f4c570215debc32a932a4f800fe2bb39486a52f8ab7d525fff9383",
+        "payload": {
+          "cites": [
+            {
+              "hash": "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c",
+              "length": 8,
+              "offset": 0
+            }
+          ],
+          "claim": "big number",
+          "kind": "value",
+          "value": 123456789012345678901234567890
+        },
+        "prev_hash": "0d0bd9afeda26880e46bc0146e98a35cca9d95e928a1e3b2435f3565212afef4",
+        "seq": 21,
+        "type": "fact-added"
+      },
+      "label": "f6",
+      "outcome": "accept"
     }
   ],
   "verify": true,

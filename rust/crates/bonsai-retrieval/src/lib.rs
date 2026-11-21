@@ -1,10 +1,15 @@
 //! bonsai-retrieval: text, corpus, deterministic search, BM25F recall.
 //!
-//! Port slice 4 (port plan SS8). BM25F arithmetic order is pinned; scores are
-//! compared to 6 dp against the Python goldens.
+//! Search is a filter with a fixed order; recall is the ranked arm. BM25F
+//! arithmetic order is pinned and scores are rounded to six decimals (with
+//! round-half-even, matching Python's ``round``) so the conformance goldens
+//! reproduce byte-for-byte.
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn smoke() {}
-}
+pub mod corpus;
+pub mod recall;
+pub mod search;
+pub mod text;
+
+pub use corpus::{Record, Stats, TYPES};
+pub use recall::{rank, recall, recall_result, Rated, RecallResult, Scored};
+pub use search::{search, Hit};

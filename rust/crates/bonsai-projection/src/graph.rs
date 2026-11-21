@@ -21,18 +21,18 @@ pub struct TopicGraph {
     pub see_also_edges: Vec<(String, String)>,
 }
 
-fn short(value: &str, full: bool) -> &str {
+fn short(value: &str, full: bool) -> String {
     if full {
-        value
+        value.to_string()
     } else {
-        &value[..value.len().min(12)]
+        value.chars().take(12).collect()
     }
 }
 
 fn label_of(folded: &Fold, topic_id: &str, full: bool) -> String {
     match folded.topics[topic_id].name.as_deref() {
         Some(name) if !name.is_empty() => name.to_string(),
-        _ => short(topic_id, full).to_string(),
+        _ => short(topic_id, full),
     }
 }
 
@@ -91,16 +91,18 @@ pub fn topic_graph(folded: &Fold, full: bool) -> TopicGraph {
         });
     }
 
-    let mut subtopic_edges: Vec<(String, String)> = subtopic_pairs
+    let mut subtopic_pairs_sorted: Vec<&(String, String)> = subtopic_pairs.iter().collect();
+    subtopic_pairs_sorted.sort();
+    let subtopic_edges: Vec<(String, String)> = subtopic_pairs_sorted
         .iter()
         .map(|(p, c)| (keys[p].clone(), keys[c].clone()))
         .collect();
-    subtopic_edges.sort();
-    let mut see_also_edges: Vec<(String, String)> = see_also_pairs
+    let mut see_also_pairs_sorted: Vec<&(String, String)> = see_also_pairs.iter().collect();
+    see_also_pairs_sorted.sort();
+    let see_also_edges: Vec<(String, String)> = see_also_pairs_sorted
         .iter()
         .map(|(a, b)| (keys[a].clone(), keys[b].clone()))
         .collect();
-    see_also_edges.sort();
 
     TopicGraph {
         nodes,

@@ -21,7 +21,10 @@
     {"label": "r7", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "bad span", "kind": "value", "value": 1, "cites": [{"hash": "$blob:ev", "offset": 999, "length": 5}]}}, "expect": {"reject": "cites-unresolvable"}},
     {"label": "r8", "author": "human", "event": {"type": "fact-added", "payload": {"kind": "value", "value": 1, "cites": [{"hash": "$blob:ev", "offset": 0, "length": 8}]}}, "expect": {"reject": "invalid-payload"}},
     {"label": "r9", "author": "human", "event": {"type": "not-a-type", "payload": {}}, "expect": {"reject": "unknown-type"}},
-    {"label": "r10", "author": "", "event": {"type": "fact-added", "payload": {"claim": "x", "kind": "name", "value": "y"}}, "expect": {"reject": "missing-author"}}
+    {"label": "r10", "author": "", "event": {"type": "fact-added", "payload": {"claim": "x", "kind": "name", "value": "y"}}, "expect": {"reject": "missing-author"}},
+    {"label": "r11", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "empty cites", "kind": "value", "value": 1, "cites": []}}, "expect": {"reject": "fact-value-requires-cites"}},
+    {"label": "r12", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "string cites", "kind": "value", "value": 1, "cites": ""}}, "expect": {"reject": "fact-value-requires-cites"}},
+    {"label": "f6", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "big number", "kind": "value", "value": 123456789012345678901234567890, "cites": [{"hash": "$blob:ev", "offset": 0, "length": 8}]}}, "expect": "accept"}
   ],
   "queries": [
     {"search": {"query": "deploy"}},

@@ -80,17 +80,17 @@ fn write_json(buf: &mut Vec<u8>, value: &Value) -> Result<(), CanonicalError> {
         Value::Bool(true) => buf.extend_from_slice(b"true"),
         Value::Bool(false) => buf.extend_from_slice(b"false"),
         Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                buf.extend_from_slice(i.to_string().as_bytes());
-            } else if let Some(u) = n.as_u64() {
-                buf.extend_from_slice(u.to_string().as_bytes());
-            } else if let Some(f) = n.as_f64() {
+            let text = n.to_string();
+            let is_float = text.contains('.') || text.contains('e') || text.contains('E');
+            if is_float {
+                let f = n.as_f64().ok_or(CanonicalError)?;
                 if !f.is_finite() {
                     return Err(CanonicalError);
                 }
                 buf.extend_from_slice(py_repr_float(f).as_bytes());
             } else {
-                return Err(CanonicalError);
+                // An integer, emitted exactly (arbitrary precision survives).
+                buf.extend_from_slice(text.as_bytes());
             }
         }
         Value::String(s) => write_json_string(buf, s),
@@ -262,12 +262,12 @@ pub fn py_repr_value(v: &Value) -> String {
         Value::Bool(true) => "True".to_string(),
         Value::Bool(false) => "False".to_string(),
         Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                i.to_string()
-            } else if let Some(u) = n.as_u64() {
-                u.to_string()
-            } else {
+            let text = n.to_string();
+            let is_float = text.contains('.') || text.contains('e') || text.contains('E');
+            if is_float {
                 py_repr_float(n.as_f64().expect("number is int or float"))
+            } else {
+                text
             }
         }
         Value::String(s) => py_repr_str(s),

@@ -148,6 +148,10 @@ fn run(path: &Path) -> Value {
     })
 }
 
+fn canon_eq(a: &Value, b: &Value) -> bool {
+    canonical_json(a).ok() == canonical_json(b).ok()
+}
+
 #[test]
 fn substrate_reproduces_step_goldens() {
     let dir = conformance_dir();
@@ -169,11 +173,11 @@ fn substrate_reproduces_step_goldens() {
         let current = run(&scenario_path);
 
         let mut mismatches = Vec::new();
-        if current["steps"] != golden["steps"] {
+        if !canon_eq(&current["steps"], &golden["steps"]) {
             let cur = current["steps"].as_array().unwrap();
             let gold = golden["steps"].as_array().unwrap();
             for (i, (c, g)) in cur.iter().zip(gold.iter()).enumerate() {
-                if c != g {
+                if !canon_eq(c, g) {
                     mismatches.push(format!("steps[{i}]:\n  rust:   {c}\n  golden: {g}"));
                     break;
                 }
@@ -182,10 +186,10 @@ fn substrate_reproduces_step_goldens() {
                 mismatches.push(format!("steps length: rust {} vs golden {}", cur.len(), gold.len()));
             }
         }
-        if current["head"] != golden["head"] {
+        if !canon_eq(&current["head"], &golden["head"]) {
             mismatches.push("head".to_string());
         }
-        if current["verify"] != golden["verify"] {
+        if !canon_eq(&current["verify"], &golden["verify"]) {
             mismatches.push("verify".to_string());
         }
         if !mismatches.is_empty() {

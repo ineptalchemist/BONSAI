@@ -174,17 +174,36 @@ pub fn primary_reason(errors: &[ValidationError]) -> RejectReason {
     RejectReason::InvalidPayload
 }
 
+fn number_is_integer(n: &serde_json::Number) -> bool {
+    let s = n.to_string();
+    !(s.contains('.') || s.contains('e') || s.contains('E'))
+}
+
 fn is_int(v: &Value) -> bool {
-    v.is_i64() || v.is_u64()
+    matches!(v, Value::Number(n) if number_is_integer(n))
 }
 
 fn is_scalar(v: &Value) -> bool {
     match v {
         Value::Null | Value::Bool(_) | Value::String(_) => true,
         Value::Number(n) => {
-            (n.is_i64() || n.is_u64()) || n.as_f64().map(|f| f.is_finite()).unwrap_or(false)
+            number_is_integer(n) || n.as_f64().map(|f| f.is_finite()).unwrap_or(false)
         }
         _ => false,
+    }
+}
+
+/// Python truthiness of a JSON value, for the ``cites`` presence rule.
+fn is_truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => {
+            !(n.as_i64() == Some(0) || n.as_u64() == Some(0) || n.as_f64() == Some(0.0))
+        }
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(_) => true,
     }
 }
 
@@ -364,7 +383,7 @@ fn validate_fact(payload: &Value) -> Vec<ValidationError> {
             _ => {}
         },
     }
-    if kind == Some(FactKind::Value) && !payload.get("cites").is_some_and(|c| !matches!(c, Value::Null)) {
+    if kind == Some(FactKind::Value) && !payload.get("cites").is_some_and(is_truthy) {
         // cites is required (non-empty) for a value fact.
         add_reason(
             &mut errors,
@@ -395,7 +414,8 @@ fn validate_fact(payload: &Value) -> Vec<ValidationError> {
                     add_pointer_errors(&mut errors, obj, &format!("cites[{index}]"));
                 }
             }
-            Value::Null => {}
+            // A null cite is present-but-not-a-list in the reference.
+            Value::Null => add(&mut errors, "cites must be a list of pointers"),
             _ => add(&mut errors, "cites must be a list of pointers"),
         }
     }
@@ -502,10 +522,10 @@ fn validate_topic_create(payload: &Value) -> Vec<ValidationError> {
     let mut errors = Vec::new();
     str_field(payload, "id", &mut errors, true, true);
     str_field(payload, "name", &mut errors, false, false);
-    if let (Some(id), Some(Value::String(name))) = (payload.get("id").and_then(Value::as_str), payload.get("name")) {
-        if id == name {
-            add(&mut errors, "id and name must differ");
-        }
+    if payload.get("name").is_some()
+        && payload.get("name").filter(|v| !v.is_null()) == payload.get("id").filter(|v| !v.is_null())
+    {
+        add(&mut errors, "id and name must differ");
     }
     errors
 }
