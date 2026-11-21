@@ -1,10 +1,18 @@
 //! bonsai-projection: fold, checkpoint, schema, conventions, graph, forks,
-//! batch approval. Depends only on bonsai-substrate.
+//! batch. Depends only on bonsai-substrate.
 //!
-//! Port slice 3 (port plan SS8). Gated on the Phase 1 conformance goldens.
+//! The fold is the whole product: a deterministic, model-free projection of the
+//! log. Everything here is a pure function of the fold (plus the log for the
+//! batch audit), gated on the conformance corpus.
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn smoke() {}
-}
+pub mod batch;
+pub mod checkpoint;
+pub mod conventions;
+pub mod fold;
+pub mod forks;
+pub mod graph;
+pub mod schema;
+
+pub use fold::{
+    fold, Artifact, Belief, Fact, Fold, Link, Provenance, Scar, Topic,
+};

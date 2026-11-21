@@ -1333,6 +1333,10 @@ impl Log {
             .map(Self::to_event)
     }
 
+    pub fn cas(&self) -> &Cas {
+        &self.cas
+    }
+
     pub fn get_by_hash(&self, event_hash: &str) -> Option<Event> {
         self.conn
             .query_row(&format!("{SELECT} WHERE hash = ?1"), params![event_hash], |row| {
