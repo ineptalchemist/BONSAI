@@ -1,0 +1,462 @@
+{
+  "checkpoint": {
+    "json": "{\"fold\":{\"artifacts\":{},\"batch_counts\":{},\"beliefs\":{},\"facts\":[{\"author\":\"human\",\"cites\":[],\"claim\":\"Alpha Prime\",\"claim_id\":\"6c85a323bd8e52da389c9c9a2f83571bfd4ab2cc90982cd91bdfe1cc4def8f50\",\"kind\":\"name\",\"reason_text\":null,\"seq\":14,\"value\":\"t-alpha\"},{\"author\":\"human\",\"cites\":[],\"claim\":\"Alpha Renamed\",\"claim_id\":\"bcf526b4e9d3e300212a251ab9d777d50a303b25448bfaf91feee5c65229780f\",\"kind\":\"name\",\"reason_text\":null,\"seq\":15,\"value\":\"t-alpha\"}],\"links\":[],\"membership\":{},\"misc\":[],\"names\":{\"Alpha Prime\":\"t-alpha\",\"Alpha Renamed\":\"t-alpha\"},\"provenance\":{},\"scars\":[],\"sensitivity\":{},\"seq\":16,\"topics\":{\"_root\":{\"name\":\"Store root\",\"see_also\":[],\"subtopics\":[\"t-alpha\",\"t-beta\"]},\"t-alpha\":{\"name\":\"Alpha Renamed\",\"see_also\":[\"t-beta\"],\"subtopics\":[\"t-gamma\"]},\"t-beta\":{\"name\":null,\"see_also\":[\"t-alpha\"],\"subtopics\":[]}}},\"head_hash\":\"337e3d1f92ae16e7b6c2344538ecb283728f28095f768af148efac762cb98fe7\",\"seq\":16}",
+    "sha256": "ba3907e4c13c866876452522324f7237a6b18d627d41833a047cf90a8d71d69c"
+  },
+  "checkpoint_verifies": true,
+  "fold": {
+    "artifacts": {},
+    "batch_counts": {},
+    "beliefs": {},
+    "facts": [
+      {
+        "author": "human",
+        "cites": [],
+        "claim": "Alpha Prime",
+        "claim_id": "6c85a323bd8e52da389c9c9a2f83571bfd4ab2cc90982cd91bdfe1cc4def8f50",
+        "kind": "name",
+        "reason_text": null,
+        "seq": 14,
+        "value": "t-alpha"
+      },
+      {
+        "author": "human",
+        "cites": [],
+        "claim": "Alpha Renamed",
+        "claim_id": "bcf526b4e9d3e300212a251ab9d777d50a303b25448bfaf91feee5c65229780f",
+        "kind": "name",
+        "reason_text": null,
+        "seq": 15,
+        "value": "t-alpha"
+      }
+    ],
+    "links": [],
+    "membership": {},
+    "misc": [],
+    "names": {
+      "Alpha Prime": "t-alpha",
+      "Alpha Renamed": "t-alpha"
+    },
+    "provenance": {},
+    "scars": [],
+    "sensitivity": {},
+    "seq": 16,
+    "topics": {
+      "_root": {
+        "name": "Store root",
+        "see_also": [],
+        "subtopics": [
+          "t-alpha",
+          "t-beta"
+        ]
+      },
+      "t-alpha": {
+        "name": "Alpha Renamed",
+        "see_also": [
+          "t-beta"
+        ],
+        "subtopics": [
+          "t-gamma"
+        ]
+      },
+      "t-beta": {
+        "name": null,
+        "see_also": [
+          "t-alpha"
+        ],
+        "subtopics": []
+      }
+    }
+  },
+  "head": "337e3d1f92ae16e7b6c2344538ecb283728f28095f768af148efac762cb98fe7",
+  "prefix_folds": [],
+  "queries": [
+    {
+      "args": {
+        "query": "Alpha Prime"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": null,
+          "claim": "Alpha Prime",
+          "claim_id": "6c85a323bd8e52da389c9c9a2f83571bfd4ab2cc90982cd91bdfe1cc4def8f50",
+          "digest": null,
+          "kind": null,
+          "matched_field": "claim",
+          "name": null,
+          "origin": null,
+          "sensitivity": null,
+          "seq": 14,
+          "snippet": "Alpha Prime",
+          "source_uri": null,
+          "standing": null,
+          "topic_id": null,
+          "type": "fact",
+          "value": "t-alpha"
+        },
+        {
+          "approved_by": null,
+          "authority": null,
+          "claim": null,
+          "claim_id": null,
+          "digest": null,
+          "kind": null,
+          "matched_field": "name",
+          "name": "Alpha Renamed",
+          "origin": null,
+          "sensitivity": null,
+          "seq": 0,
+          "snippet": "Alpha Prime",
+          "source_uri": null,
+          "standing": null,
+          "topic_id": "t-alpha",
+          "type": "topic",
+          "value": null
+        }
+      ]
+    },
+    {
+      "args": {
+        "match": "phrase",
+        "query": "t-beta"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": null,
+          "claim": null,
+          "claim_id": null,
+          "digest": null,
+          "kind": null,
+          "matched_field": "id",
+          "name": null,
+          "origin": null,
+          "sensitivity": null,
+          "seq": 0,
+          "snippet": "t-beta",
+          "source_uri": null,
+          "standing": null,
+          "topic_id": "t-beta",
+          "type": "topic",
+          "value": null
+        }
+      ]
+    }
+  ],
+  "scenario": "topics-edges",
+  "steps": [
+    {
+      "event": {
+        "author": "human",
+        "hash": "bd5062ee59e6da026a77c335ebbb0f00855be6214108ddbda3c0e3bede68d960",
+        "payload": {
+          "id": "_root",
+          "name": "Store root"
+        },
+        "prev_hash": "",
+        "seq": 1,
+        "type": "topic-create"
+      },
+      "label": "t1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "d86643abcd9915a526e65dde36129b0cb4b9dd9086168e78a4cf8c9f4c334472",
+        "payload": {
+          "id": "t-alpha",
+          "name": "Alpha"
+        },
+        "prev_hash": "bd5062ee59e6da026a77c335ebbb0f00855be6214108ddbda3c0e3bede68d960",
+        "seq": 2,
+        "type": "topic-create"
+      },
+      "label": "t2",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "e802d1f1062a2e855388ff436817fffd71883ca564be0b035f581c3fc9a7f08b",
+        "payload": {
+          "id": "t-beta"
+        },
+        "prev_hash": "d86643abcd9915a526e65dde36129b0cb4b9dd9086168e78a4cf8c9f4c334472",
+        "seq": 3,
+        "type": "topic-create"
+      },
+      "label": "t3",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "95e8321f3bfb9eaa58c38ab586fc11d8af6e60b5f3c21fb858a3e07fa7cd7e3f",
+        "payload": {
+          "id": "t-gamma",
+          "name": "Gamma"
+        },
+        "prev_hash": "e802d1f1062a2e855388ff436817fffd71883ca564be0b035f581c3fc9a7f08b",
+        "seq": 4,
+        "type": "topic-create"
+      },
+      "label": "t4",
+      "outcome": "accept"
+    },
+    {
+      "detail": "id and name must differ",
+      "label": "r1",
+      "outcome": "reject",
+      "reason": "invalid-payload",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "50a7861e3276e3d0c5ea9d2faad8d526e7ce78a4631d74c066b36ce433ac27ca",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "id": "t-same",
+              "name": "t-same"
+            },
+            "type": "topic-create"
+          },
+          "reason": "invalid-payload"
+        },
+        "prev_hash": "95e8321f3bfb9eaa58c38ab586fc11d8af6e60b5f3c21fb858a3e07fa7cd7e3f",
+        "seq": 5,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "6b67a8a866b89ff01d703ffaf1019b64337efe89ca850e1dde783aa9c4e844ba",
+        "payload": {
+          "from": "_root",
+          "relation": "subtopic",
+          "to": "t-alpha"
+        },
+        "prev_hash": "50a7861e3276e3d0c5ea9d2faad8d526e7ce78a4631d74c066b36ce433ac27ca",
+        "seq": 6,
+        "type": "edge"
+      },
+      "label": "e1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "af232ad174d6c13781a773f29179c737cb5d0a8b59f161f6b6cb52664b00008f",
+        "payload": {
+          "from": "_root",
+          "relation": "subtopic",
+          "to": "t-beta"
+        },
+        "prev_hash": "6b67a8a866b89ff01d703ffaf1019b64337efe89ca850e1dde783aa9c4e844ba",
+        "seq": 7,
+        "type": "edge"
+      },
+      "label": "e2",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "cda08e97e580d11af1d999f3afeacaa149a1e14759b571ad2067d32077ae0a14",
+        "payload": {
+          "from": "t-alpha",
+          "relation": "subtopic",
+          "to": "t-gamma"
+        },
+        "prev_hash": "af232ad174d6c13781a773f29179c737cb5d0a8b59f161f6b6cb52664b00008f",
+        "seq": 8,
+        "type": "edge"
+      },
+      "label": "e3",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "90ea6af6af4ef1f4efd7314120be1f1e16083250d7bbb4df940936a0058e0795",
+        "payload": {
+          "from": "t-alpha",
+          "relation": "see-also",
+          "to": "t-beta"
+        },
+        "prev_hash": "cda08e97e580d11af1d999f3afeacaa149a1e14759b571ad2067d32077ae0a14",
+        "seq": 9,
+        "type": "edge"
+      },
+      "label": "e4",
+      "outcome": "accept"
+    },
+    {
+      "detail": "subtopic edge would close a cycle: 't-gamma' -> '_root'",
+      "label": "r2",
+      "outcome": "reject",
+      "reason": "subtopic-cycle",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "ad61b7494ade28f5adeb3c4b360814292809d5ff860fcbb19016f21ca2427aad",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "from": "t-gamma",
+              "relation": "subtopic",
+              "to": "_root"
+            },
+            "type": "edge"
+          },
+          "reason": "subtopic-cycle"
+        },
+        "prev_hash": "90ea6af6af4ef1f4efd7314120be1f1e16083250d7bbb4df940936a0058e0795",
+        "seq": 10,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "subtopic edge would close a cycle: 't-alpha' -> 't-alpha'",
+      "label": "r3",
+      "outcome": "reject",
+      "reason": "subtopic-cycle",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "e98867119b9b58d0544bb9693c66cb45a82ffff6d19f55df6486f59d9184d7bb",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "from": "t-alpha",
+              "relation": "subtopic",
+              "to": "t-alpha"
+            },
+            "type": "edge"
+          },
+          "reason": "subtopic-cycle"
+        },
+        "prev_hash": "ad61b7494ade28f5adeb3c4b360814292809d5ff860fcbb19016f21ca2427aad",
+        "seq": 11,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "edge endpoints must be existing topics: 't-alpha', 't-nope'",
+      "label": "r4",
+      "outcome": "reject",
+      "reason": "topic-missing",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "311426410176e3198b4c505fa14079c842f7e602b92e16afecc1332df4e5f35f",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "from": "t-alpha",
+              "relation": "subtopic",
+              "to": "t-nope"
+            },
+            "type": "edge"
+          },
+          "reason": "topic-missing"
+        },
+        "prev_hash": "e98867119b9b58d0544bb9693c66cb45a82ffff6d19f55df6486f59d9184d7bb",
+        "seq": 12,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "relation must be one of: subtopic, see-also",
+      "label": "r5",
+      "outcome": "reject",
+      "reason": "invalid-payload",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "b96851b1e9e52277828b2edec96a89f38f20a369dcdb21045da02d6e94437682",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "from": "_root",
+              "relation": "bogus",
+              "to": "t-beta"
+            },
+            "type": "edge"
+          },
+          "reason": "invalid-payload"
+        },
+        "prev_hash": "311426410176e3198b4c505fa14079c842f7e602b92e16afecc1332df4e5f35f",
+        "seq": 13,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "565dd74b1355ce7d3e7261e82bccdc1b77df3d1eb75a174e6aa438427910fa6a",
+        "payload": {
+          "claim": "Alpha Prime",
+          "kind": "name",
+          "value": "t-alpha"
+        },
+        "prev_hash": "b96851b1e9e52277828b2edec96a89f38f20a369dcdb21045da02d6e94437682",
+        "seq": 14,
+        "type": "fact-added"
+      },
+      "label": "n1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "96a9d9fb50d73cb8eec71b2199f2d2bee9ea63d980a123f46c1f6f852b593423",
+        "payload": {
+          "claim": "Alpha Renamed",
+          "kind": "name",
+          "value": "t-alpha"
+        },
+        "prev_hash": "565dd74b1355ce7d3e7261e82bccdc1b77df3d1eb75a174e6aa438427910fa6a",
+        "seq": 15,
+        "type": "fact-added"
+      },
+      "label": "n2",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "337e3d1f92ae16e7b6c2344538ecb283728f28095f768af148efac762cb98fe7",
+        "payload": {
+          "reason": "replaced",
+          "target": "95e8321f3bfb9eaa58c38ab586fc11d8af6e60b5f3c21fb858a3e07fa7cd7e3f"
+        },
+        "prev_hash": "96a9d9fb50d73cb8eec71b2199f2d2bee9ea63d980a123f46c1f6f852b593423",
+        "seq": 16,
+        "type": "withdraw"
+      },
+      "label": "w1",
+      "outcome": "accept"
+    }
+  ],
+  "verify": true,
+  "views": {
+    "check": [
+      {
+        "code": "store-schema-missing",
+        "message": "no schema is filed at the store root topic '_root'",
+        "severity": "warning",
+        "subject": "_root"
+      }
+    ],
+    "graph": {
+      "dot": "digraph bonsai {\n    // bonsai graph - topic DAG (fold at seq 16)\n    rankdir=TB;\n    node [shape=box];\n    t0 [label=\"Store root\"];\n    t1 [label=\"Alpha Renamed\"];\n    t2 [label=\"t-beta\"];\n    t3 [label=\"t-gamma (missing)\", style=dashed];\n    t0 -> t1;\n    t0 -> t2;\n    t1 -> t3;\n    t1 -> t2 [dir=none, style=dotted];\n}",
+      "mermaid": "flowchart TD\n    %% bonsai graph - topic DAG (fold at seq 16)\n    t0[\"Store root\"]\n    t1[\"Alpha Renamed\"]\n    t2[\"t-beta\"]\n    t3[\"t-gamma (missing)\"]\n    t0 --> t1\n    t0 --> t2\n    t1 --> t3\n    t1 -.- t2",
+      "tree": "topic DAG (fold at seq 16)\n\nStore root\n├── Alpha Renamed\n│   └── t-gamma (missing)\n└── t-beta\n\npeers: Alpha Renamed <-> t-beta"
+    }
+  }
+}

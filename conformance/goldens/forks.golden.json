@@ -1,0 +1,226 @@
+{
+  "checkpoint": {
+    "json": "{\"fold\":{\"artifacts\":{\"8598ed4f08bc62da0b0d3723fc55770dbd15ce57017b201bc25fb8dfe5f68c50\":{\"author\":\"human\",\"current\":true,\"kind\":\"decision\",\"mime\":null,\"seq\":6,\"size\":null,\"source_uri\":\"vault/decisions/storage.md\",\"supersedes\":null}},\"batch_counts\":{},\"beliefs\":{},\"facts\":[{\"author\":\"human\",\"cites\":[],\"claim\":\"[\\\"t-fork-storage\\\",\\\"8598ed4f08bc62da0b0d3723fc55770dbd15ce57017b201bc25fb8dfe5f68c50\\\"]\",\"claim_id\":\"cdaaf5140b9d2271f1d48cf0cddb4e24e22ef516aabc9c724dcac0378af7342d\",\"kind\":\"membership\",\"reason_text\":null,\"seq\":7,\"value\":true}],\"links\":[],\"membership\":{\"t-fork-storage\":[\"8598ed4f08bc62da0b0d3723fc55770dbd15ce57017b201bc25fb8dfe5f68c50\"]},\"misc\":[],\"names\":{},\"provenance\":{\"artifact:8598ed4f08bc62da0b0d3723fc55770dbd15ce57017b201bc25fb8dfe5f68c50\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null}},\"scars\":[],\"sensitivity\":{},\"seq\":7,\"topics\":{\"t-fork-api\":{\"name\":\"api shape\",\"see_also\":[],\"subtopics\":[]},\"t-fork-storage\":{\"name\":\"storage engine\",\"see_also\":[],\"subtopics\":[]},\"t-forks\":{\"name\":\"forks\",\"see_also\":[],\"subtopics\":[\"t-fork-api\",\"t-fork-storage\"]}}},\"head_hash\":\"b52ef377506a2d8cfe7478dff5b313aa032a0e40c0776747a34e788582c33e58\",\"seq\":7}",
+    "sha256": "edce2b971ef54464740ed42dd29cf85736df0bbe11346076e747caa7283c942e"
+  },
+  "checkpoint_verifies": true,
+  "fold": {
+    "artifacts": {
+      "8598ed4f08bc62da0b0d3723fc55770dbd15ce57017b201bc25fb8dfe5f68c50": {
+        "author": "human",
+        "current": true,
+        "kind": "decision",
+        "mime": null,
+        "seq": 6,
+        "size": null,
+        "source_uri": "vault/decisions/storage.md",
+        "supersedes": null
+      }
+    },
+    "batch_counts": {},
+    "beliefs": {},
+    "facts": [
+      {
+        "author": "human",
+        "cites": [],
+        "claim": "[\"t-fork-storage\",\"8598ed4f08bc62da0b0d3723fc55770dbd15ce57017b201bc25fb8dfe5f68c50\"]",
+        "claim_id": "cdaaf5140b9d2271f1d48cf0cddb4e24e22ef516aabc9c724dcac0378af7342d",
+        "kind": "membership",
+        "reason_text": null,
+        "seq": 7,
+        "value": true
+      }
+    ],
+    "links": [],
+    "membership": {
+      "t-fork-storage": [
+        "8598ed4f08bc62da0b0d3723fc55770dbd15ce57017b201bc25fb8dfe5f68c50"
+      ]
+    },
+    "misc": [],
+    "names": {},
+    "provenance": {
+      "artifact:8598ed4f08bc62da0b0d3723fc55770dbd15ce57017b201bc25fb8dfe5f68c50": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      }
+    },
+    "scars": [],
+    "sensitivity": {},
+    "seq": 7,
+    "topics": {
+      "t-fork-api": {
+        "name": "api shape",
+        "see_also": [],
+        "subtopics": []
+      },
+      "t-fork-storage": {
+        "name": "storage engine",
+        "see_also": [],
+        "subtopics": []
+      },
+      "t-forks": {
+        "name": "forks",
+        "see_also": [],
+        "subtopics": [
+          "t-fork-api",
+          "t-fork-storage"
+        ]
+      }
+    }
+  },
+  "head": "b52ef377506a2d8cfe7478dff5b313aa032a0e40c0776747a34e788582c33e58",
+  "prefix_folds": [],
+  "queries": [],
+  "scenario": "forks",
+  "steps": [
+    {
+      "event": {
+        "author": "human",
+        "hash": "52ffd045f6d38569821c25b8cf904c3128202f34c8f2f9bd757444dc709df02c",
+        "payload": {
+          "id": "t-forks",
+          "name": "forks"
+        },
+        "prev_hash": "",
+        "seq": 1,
+        "type": "topic-create"
+      },
+      "label": "t1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "c449b8322316d3716ff35912735c792c3ba69e31085c4ee3f2dea33a371058a9",
+        "payload": {
+          "id": "t-fork-storage",
+          "name": "storage engine"
+        },
+        "prev_hash": "52ffd045f6d38569821c25b8cf904c3128202f34c8f2f9bd757444dc709df02c",
+        "seq": 2,
+        "type": "topic-create"
+      },
+      "label": "t2",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "442f874d2301e7a8802e78eccf8914f69e6742a7c1fc685824683fccb6fbbd1c",
+        "payload": {
+          "id": "t-fork-api",
+          "name": "api shape"
+        },
+        "prev_hash": "c449b8322316d3716ff35912735c792c3ba69e31085c4ee3f2dea33a371058a9",
+        "seq": 3,
+        "type": "topic-create"
+      },
+      "label": "t3",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "8c76c14f5b3b4862b85b0d77751b8fb7f2dfca4297cefa9af19f8705d1f81a85",
+        "payload": {
+          "from": "t-forks",
+          "relation": "subtopic",
+          "to": "t-fork-storage"
+        },
+        "prev_hash": "442f874d2301e7a8802e78eccf8914f69e6742a7c1fc685824683fccb6fbbd1c",
+        "seq": 4,
+        "type": "edge"
+      },
+      "label": "e1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "ef221be81445b4ebe314a16b2b08bd9ffd017136503fff9dccd285099f6f6244",
+        "payload": {
+          "from": "t-forks",
+          "relation": "subtopic",
+          "to": "t-fork-api"
+        },
+        "prev_hash": "8c76c14f5b3b4862b85b0d77751b8fb7f2dfca4297cefa9af19f8705d1f81a85",
+        "seq": 5,
+        "type": "edge"
+      },
+      "label": "e2",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "be9daf18c967242226280324ad387092b9a54ab83162c63cc920eaf0e9125899",
+        "payload": {
+          "kind": "decision",
+          "sha256": "8598ed4f08bc62da0b0d3723fc55770dbd15ce57017b201bc25fb8dfe5f68c50",
+          "source_uri": "vault/decisions/storage.md"
+        },
+        "prev_hash": "ef221be81445b4ebe314a16b2b08bd9ffd017136503fff9dccd285099f6f6244",
+        "seq": 6,
+        "type": "artifact-arrived"
+      },
+      "label": "a1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "b52ef377506a2d8cfe7478dff5b313aa032a0e40c0776747a34e788582c33e58",
+        "payload": {
+          "claim": "[\"t-fork-storage\",\"8598ed4f08bc62da0b0d3723fc55770dbd15ce57017b201bc25fb8dfe5f68c50\"]",
+          "kind": "membership",
+          "value": true
+        },
+        "prev_hash": "be9daf18c967242226280324ad387092b9a54ab83162c63cc920eaf0e9125899",
+        "seq": 7,
+        "type": "fact-added"
+      },
+      "label": "m1",
+      "outcome": "accept"
+    }
+  ],
+  "verify": true,
+  "views": {
+    "check": [
+      {
+        "code": "store-schema-missing",
+        "message": "the store root topic '_root' does not exist",
+        "severity": "warning",
+        "subject": "_root"
+      }
+    ],
+    "forks": [
+      {
+        "closed": false,
+        "decisions": [],
+        "name": "api shape",
+        "topic_id": "t-fork-api"
+      },
+      {
+        "closed": true,
+        "decisions": [
+          {
+            "author": "human",
+            "digest": "8598ed4f08bc62da0b0d3723fc55770dbd15ce57017b201bc25fb8dfe5f68c50",
+            "filed": [
+              "8598ed4f08bc62da0b0d3723fc55770dbd15ce57017b201bc25fb8dfe5f68c50"
+            ]
+          }
+        ],
+        "name": "storage engine",
+        "topic_id": "t-fork-storage"
+      }
+    ]
+  }
+}

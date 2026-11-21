@@ -1,0 +1,40 @@
+{
+  "comment": "The retrieval vectors: terms/phrase/any-terms/case-sensitive matching, kind and type filters, a tokenless (CJK) query's phrase fallback, BM25F scores to 6 dp, NFC normalization of an NFD source_uri (and the un-normalized NFD query behavior, pinned as-is).",
+  "blobs": {
+    "paper": "BM25F combines field weights at the term frequency level. Retrieval quality depends on tokenization.",
+    "notes": "My notes on retrieval: the tokenizer splits on non-alphanumerics.",
+    "cjknote": "これは日本語のノートです。検索のテスト。",
+    "cafe": "Café notes.",
+    "belief1": "Tokenization quality determines retrieval quality.",
+    "belief2": "The analyzer is ASCII-only in v1."
+  },
+  "steps": [
+    {"label": "t1", "author": "human", "event": {"type": "topic-create", "payload": {"id": "t-retrieval", "name": "retrieval testing"}}, "expect": "accept"},
+    {"label": "a1", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:paper", "source_uri": "vault/papers/bm25f.md", "kind": "source"}}, "expect": "accept"},
+    {"label": "a2", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:notes", "source_uri": "vault/notes/retrieval.md", "kind": "note"}}, "expect": "accept"},
+    {"label": "a3", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:cjknote", "source_uri": "vault/notes/japanese.md", "kind": "note"}}, "expect": "accept"},
+    {"label": "a4", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:cafe", "source_uri": "vault/café.md", "kind": "note"}}, "expect": "accept"},
+    {"label": "b1", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:belief1"}}, "expect": "accept"},
+    {"label": "b2", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:belief2"}}, "expect": "accept"},
+    {"label": "l1", "author": "human", "event": {"type": "link", "payload": {"claim": "$blob:belief1", "target": {"hash": "$blob:paper", "offset": 0, "length": 5}, "relation": "supports"}}, "expect": "accept"},
+    {"label": "f1", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "analyzer version", "kind": "value", "value": 1, "cites": [{"hash": "$blob:paper", "offset": 0, "length": 5}]}}, "expect": "accept"},
+    {"label": "f2", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "ranking approach", "kind": "choice", "value": "BM25F", "reasonText": "Field-weighted scoring beats per-field sums for multi-field records.", "cites": [{"hash": "$blob:paper", "offset": 0, "length": 5}]}}, "expect": "accept"},
+    {"label": "n1", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "Retrieval", "kind": "name", "value": "t-retrieval"}}, "expect": "accept"},
+    {"label": "m1", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "$membership:t-retrieval:paper", "kind": "membership", "value": true}}, "expect": "accept"}
+  ],
+  "queries": [
+    {"search": {"query": "retrieval quality"}},
+    {"search": {"query": "retrieval", "any_terms": true}},
+    {"search": {"query": "retrieval quality", "match": "phrase"}},
+    {"search": {"query": "Retrieval", "match": "phrase", "case_sensitive": true}},
+    {"search": {"query": "bm25f", "kinds": ["source"]}},
+    {"search": {"query": "検索"}},
+    {"search": {"query": "notes", "only": ["artifact"]}},
+    {"search": {"query": "café", "match": "phrase"}},
+    {"recall": {"query": "retrieval tokenization"}},
+    {"recall": {"query": "bm25f scoring", "require_all": true}},
+    {"recall": {"query": "quality", "only": ["belief"]}},
+    {"recall": {"query": "日本語"}}
+  ],
+  "views": ["check"]
+}

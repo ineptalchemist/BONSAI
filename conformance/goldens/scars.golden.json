@@ -1,0 +1,589 @@
+{
+  "checkpoint": {
+    "json": "{\"fold\":{\"artifacts\":{},\"batch_counts\":{},\"beliefs\":{\"636f942d7934ef5b4fc04691c2e43124f443c08342df12982206d546d65def61\":{\"author\":\"human\",\"current\":true,\"scarred_by\":null,\"seq\":1,\"standing\":\"hypothesis\",\"supersedes\":null},\"7bee87b6ecdcfe5c2bd96e54e91eb83ae07f5127edf9363f7a3e7c4bf33a87de\":{\"author\":\"human\",\"current\":true,\"scarred_by\":null,\"seq\":19,\"standing\":\"hypothesis\",\"supersedes\":null},\"f08df72e011a4395e2ea5d8b81b7ce05688ce96c018716183eeb34ff0e0d9a00\":{\"author\":\"human\",\"current\":true,\"scarred_by\":\"e4e09b78aae5a4c7a6e73d8d7ea9140e1845ea1800d4853f84e3ff3432bc75b1\",\"seq\":15,\"standing\":\"hypothesis\",\"supersedes\":null}},\"facts\":[],\"links\":[],\"membership\":{},\"misc\":[\"636f942d7934ef5b4fc04691c2e43124f443c08342df12982206d546d65def61\",\"7bee87b6ecdcfe5c2bd96e54e91eb83ae07f5127edf9363f7a3e7c4bf33a87de\",\"f08df72e011a4395e2ea5d8b81b7ce05688ce96c018716183eeb34ff0e0d9a00\"],\"names\":{},\"provenance\":{\"belief:636f942d7934ef5b4fc04691c2e43124f443c08342df12982206d546d65def61\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"belief:7bee87b6ecdcfe5c2bd96e54e91eb83ae07f5127edf9363f7a3e7c4bf33a87de\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"belief:f08df72e011a4395e2ea5d8b81b7ce05688ce96c018716183eeb34ff0e0d9a00\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null}},\"scars\":[{\"author\":\"human\",\"claim_key\":[\"cheese\",\"is\",\"made\",\"moon\",\"of\",\"the\"],\"event\":\"763cedde44f176bff935a0a8baa03539407a23118c54528e8520f84494176a2e\",\"reason_text\":\"Apollo samples show basalt.\",\"reversals\":[],\"seq\":3,\"target\":\"e4e09b78aae5a4c7a6e73d8d7ea9140e1845ea1800d4853f84e3ff3432bc75b1\"},{\"author\":\"human\",\"claim_key\":[\"cheese\",\"is\",\"made\",\"moon\",\"of\",\"the\"],\"event\":\"885a0c3d9b1f0e3df48bfd24986e00ace6bbddd077a2d364f0306b9c6be2f8bb\",\"reason_text\":\"Second verdict.\",\"reversals\":[\"c2f82e4354fb2271cc01d76498d20b159496662e511c8a05379182f07af7f5bd\"],\"seq\":13,\"target\":\"7edcafbcffa7b3204827edcf9925d399549a8a0bb1005650d3f80ed2f8eacf83\"},{\"author\":\"human\",\"claim_key\":null,\"event\":\"7dccfd6a107edc28dad5ed8b16d20e9a8b80f9507765d3a2c2c8561aa2967421\",\"reason_text\":null,\"reversals\":[\"53860a49a0024fbfbb0b6673f4facfb183cb7d167ba489d67a633d5a79962a20\"],\"seq\":17,\"target\":\"7d636842bc3f10489b732479f4c7184a4ec7fe0dc37bb0eb0c1f40e52998f050\"}],\"sensitivity\":{},\"seq\":19,\"topics\":{}},\"head_hash\":\"53860a49a0024fbfbb0b6673f4facfb183cb7d167ba489d67a633d5a79962a20\",\"seq\":19}",
+    "sha256": "2033818a205974db8ff323aeb58e6718277b7258bd301da667098c4c512f1c93"
+  },
+  "checkpoint_verifies": true,
+  "fold": {
+    "artifacts": {},
+    "batch_counts": {},
+    "beliefs": {
+      "636f942d7934ef5b4fc04691c2e43124f443c08342df12982206d546d65def61": {
+        "author": "human",
+        "current": true,
+        "scarred_by": null,
+        "seq": 1,
+        "standing": "hypothesis",
+        "supersedes": null
+      },
+      "7bee87b6ecdcfe5c2bd96e54e91eb83ae07f5127edf9363f7a3e7c4bf33a87de": {
+        "author": "human",
+        "current": true,
+        "scarred_by": null,
+        "seq": 19,
+        "standing": "hypothesis",
+        "supersedes": null
+      },
+      "f08df72e011a4395e2ea5d8b81b7ce05688ce96c018716183eeb34ff0e0d9a00": {
+        "author": "human",
+        "current": true,
+        "scarred_by": "e4e09b78aae5a4c7a6e73d8d7ea9140e1845ea1800d4853f84e3ff3432bc75b1",
+        "seq": 15,
+        "standing": "hypothesis",
+        "supersedes": null
+      }
+    },
+    "facts": [],
+    "links": [],
+    "membership": {},
+    "misc": [
+      "636f942d7934ef5b4fc04691c2e43124f443c08342df12982206d546d65def61",
+      "7bee87b6ecdcfe5c2bd96e54e91eb83ae07f5127edf9363f7a3e7c4bf33a87de",
+      "f08df72e011a4395e2ea5d8b81b7ce05688ce96c018716183eeb34ff0e0d9a00"
+    ],
+    "names": {},
+    "provenance": {
+      "belief:636f942d7934ef5b4fc04691c2e43124f443c08342df12982206d546d65def61": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "belief:7bee87b6ecdcfe5c2bd96e54e91eb83ae07f5127edf9363f7a3e7c4bf33a87de": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "belief:f08df72e011a4395e2ea5d8b81b7ce05688ce96c018716183eeb34ff0e0d9a00": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      }
+    },
+    "scars": [
+      {
+        "author": "human",
+        "claim_key": [
+          "cheese",
+          "is",
+          "made",
+          "moon",
+          "of",
+          "the"
+        ],
+        "event": "763cedde44f176bff935a0a8baa03539407a23118c54528e8520f84494176a2e",
+        "reason_text": "Apollo samples show basalt.",
+        "reversals": [],
+        "seq": 3,
+        "target": "e4e09b78aae5a4c7a6e73d8d7ea9140e1845ea1800d4853f84e3ff3432bc75b1"
+      },
+      {
+        "author": "human",
+        "claim_key": [
+          "cheese",
+          "is",
+          "made",
+          "moon",
+          "of",
+          "the"
+        ],
+        "event": "885a0c3d9b1f0e3df48bfd24986e00ace6bbddd077a2d364f0306b9c6be2f8bb",
+        "reason_text": "Second verdict.",
+        "reversals": [
+          "c2f82e4354fb2271cc01d76498d20b159496662e511c8a05379182f07af7f5bd"
+        ],
+        "seq": 13,
+        "target": "7edcafbcffa7b3204827edcf9925d399549a8a0bb1005650d3f80ed2f8eacf83"
+      },
+      {
+        "author": "human",
+        "claim_key": null,
+        "event": "7dccfd6a107edc28dad5ed8b16d20e9a8b80f9507765d3a2c2c8561aa2967421",
+        "reason_text": null,
+        "reversals": [
+          "53860a49a0024fbfbb0b6673f4facfb183cb7d167ba489d67a633d5a79962a20"
+        ],
+        "seq": 17,
+        "target": "7d636842bc3f10489b732479f4c7184a4ec7fe0dc37bb0eb0c1f40e52998f050"
+      }
+    ],
+    "sensitivity": {},
+    "seq": 19,
+    "topics": {}
+  },
+  "head": "53860a49a0024fbfbb0b6673f4facfb183cb7d167ba489d67a633d5a79962a20",
+  "prefix_folds": [],
+  "queries": [
+    {
+      "args": {
+        "query": "cheese"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "f08df72e011a4395e2ea5d8b81b7ce05688ce96c018716183eeb34ff0e0d9a00",
+          "kind": null,
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 15,
+          "snippet": "Of cheese the moon is made.",
+          "source_uri": null,
+          "standing": "hypothesis",
+          "topic_id": null,
+          "type": "belief",
+          "value": null
+        }
+      ]
+    },
+    {
+      "args": {
+        "query": "moon cheese"
+      },
+      "arm": "recall",
+      "results": [
+        {
+          "hit": {
+            "approved_by": null,
+            "authority": "human",
+            "claim": null,
+            "claim_id": null,
+            "digest": "f08df72e011a4395e2ea5d8b81b7ce05688ce96c018716183eeb34ff0e0d9a00",
+            "kind": null,
+            "matched_field": "prose",
+            "name": null,
+            "origin": "human",
+            "sensitivity": null,
+            "seq": 15,
+            "snippet": "Of cheese the moon is made.",
+            "source_uri": null,
+            "standing": "hypothesis",
+            "topic_id": null,
+            "type": "belief",
+            "value": null
+          },
+          "matched_terms": [
+            "cheese",
+            "moon"
+          ],
+          "score": 1.392145
+        }
+      ],
+      "stats": {
+        "average_length": {
+          "prose": 3.0
+        },
+        "corpus_bytes": 82,
+        "document_frequency": {
+          "cheese": 1,
+          "moon": 1
+        },
+        "documents": 3,
+        "max_document_bytes": 36
+      }
+    }
+  ],
+  "scenario": "scars",
+  "steps": [
+    {
+      "event": {
+        "author": "human",
+        "hash": "ba4015192d98f9bafe9c6fc77e6e3adf412a63c75fa9e83e2ead9d68fd565989",
+        "payload": {
+          "sha256": "636f942d7934ef5b4fc04691c2e43124f443c08342df12982206d546d65def61"
+        },
+        "prev_hash": "",
+        "seq": 1,
+        "type": "belief-added"
+      },
+      "label": "b0",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "e4e09b78aae5a4c7a6e73d8d7ea9140e1845ea1800d4853f84e3ff3432bc75b1",
+        "payload": {
+          "sha256": "9456f2935def35940e26aa7791e4b98a5121e765acae8d23f798c9bb273c3c98"
+        },
+        "prev_hash": "ba4015192d98f9bafe9c6fc77e6e3adf412a63c75fa9e83e2ead9d68fd565989",
+        "seq": 2,
+        "type": "belief-added"
+      },
+      "label": "b1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "763cedde44f176bff935a0a8baa03539407a23118c54528e8520f84494176a2e",
+        "payload": {
+          "reason": "false",
+          "reasonText": "Apollo samples show basalt.",
+          "target": "e4e09b78aae5a4c7a6e73d8d7ea9140e1845ea1800d4853f84e3ff3432bc75b1"
+        },
+        "prev_hash": "e4e09b78aae5a4c7a6e73d8d7ea9140e1845ea1800d4853f84e3ff3432bc75b1",
+        "seq": 3,
+        "type": "withdraw"
+      },
+      "label": "w1",
+      "outcome": "accept"
+    },
+    {
+      "detail": "reason is required",
+      "label": "r0",
+      "outcome": "reject",
+      "reason": "withdraw-reason-required",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "4fde89e48f59c13c8d84ccb954b63f590967d74b11264170e4bacfa5eb877ce7",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "target": "ba4015192d98f9bafe9c6fc77e6e3adf412a63c75fa9e83e2ead9d68fd565989"
+            },
+            "type": "withdraw"
+          },
+          "reason": "withdraw-reason-required"
+        },
+        "prev_hash": "763cedde44f176bff935a0a8baa03539407a23118c54528e8520f84494176a2e",
+        "seq": 4,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "no such event: 0000000000000000000000000000000000000000000000000000000000000000",
+      "label": "r0b",
+      "outcome": "reject",
+      "reason": "withdraw-target-missing",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "910cbdaa2242e6baddf33a0d30a6f6d0e1a3789f57ac83f6d06197bb47b1dd05",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "reason": "false",
+              "target": "0000000000000000000000000000000000000000000000000000000000000000"
+            },
+            "type": "withdraw"
+          },
+          "reason": "withdraw-target-missing"
+        },
+        "prev_hash": "4fde89e48f59c13c8d84ccb954b63f590967d74b11264170e4bacfa5eb877ce7",
+        "seq": 5,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "a withdraw is not revocable: withdrawal is monotonic, and the audit scar stays",
+      "label": "r0c",
+      "outcome": "reject",
+      "reason": "withdraw-target-invalid",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "0eeacdc9fffae767ec2d45cda93233111c06b9a69ba7f7ce1a0399bb7e99bb30",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "reason": "replaced",
+              "target": "763cedde44f176bff935a0a8baa03539407a23118c54528e8520f84494176a2e"
+            },
+            "type": "withdraw"
+          },
+          "reason": "withdraw-target-invalid"
+        },
+        "prev_hash": "910cbdaa2242e6baddf33a0d30a6f6d0e1a3789f57ac83f6d06197bb47b1dd05",
+        "seq": 6,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "this content was withdrawn as false (e4e09b78aae5a4c7a6e73d8d7ea9140e1845ea1800d4853f84e3ff3432bc75b1); add `rescinds` to reverse it",
+      "label": "r1",
+      "outcome": "reject",
+      "reason": "scar-conflict",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "ae44ff26a1de34db80c317c49ef133ec422bd357e7e221a2060ad69df997450b",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "sha256": "9456f2935def35940e26aa7791e4b98a5121e765acae8d23f798c9bb273c3c98"
+            },
+            "type": "belief-added"
+          },
+          "reason": "scar-conflict"
+        },
+        "prev_hash": "0eeacdc9fffae767ec2d45cda93233111c06b9a69ba7f7ce1a0399bb7e99bb30",
+        "seq": 7,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "matches the scarred claim e4e09b78aae5a4c7a6e73d8d7ea9140e1845ea1800d4853f84e3ff3432bc75b1; add `rescinds` to reverse it",
+      "label": "r2",
+      "outcome": "reject",
+      "reason": "scar-conflict",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "e3a6c690e98138c390a6385cbd951af3fb542d4f14309d2090fc9bf848cde144",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "sha256": "6256b874628663176b0740f2b730e0bd1278c87361997896af94fad565d7259a"
+            },
+            "type": "belief-added"
+          },
+          "reason": "scar-conflict"
+        },
+        "prev_hash": "ae44ff26a1de34db80c317c49ef133ec422bd357e7e221a2060ad69df997450b",
+        "seq": 8,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "no such event: 0000000000000000000000000000000000000000000000000000000000000000",
+      "label": "r3",
+      "outcome": "reject",
+      "reason": "rescinds-target-missing",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "a24091034f1436f0b147c689382616c3e57e33754bea37bf646f6555edffdfa7",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "rescinds": "0000000000000000000000000000000000000000000000000000000000000000",
+              "sha256": "a5d979b773f08b060af7e6512f30ccffad74c45d9bdad37fa1f298f2e5a96b51"
+            },
+            "type": "belief-added"
+          },
+          "reason": "rescinds-target-missing"
+        },
+        "prev_hash": "e3a6c690e98138c390a6385cbd951af3fb542d4f14309d2090fc9bf848cde144",
+        "seq": 9,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "ba4015192d98f9bafe9c6fc77e6e3adf412a63c75fa9e83e2ead9d68fd565989 was not withdrawn as false",
+      "label": "r4",
+      "outcome": "reject",
+      "reason": "rescinds-target-not-scarred",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "5a3ac09d25e3d226e399267581f3e332f7f0fd1364ce8a4c1fc0d7a94bbf583f",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "rescinds": "ba4015192d98f9bafe9c6fc77e6e3adf412a63c75fa9e83e2ead9d68fd565989",
+              "sha256": "a5d979b773f08b060af7e6512f30ccffad74c45d9bdad37fa1f298f2e5a96b51"
+            },
+            "type": "belief-added"
+          },
+          "reason": "rescinds-target-not-scarred"
+        },
+        "prev_hash": "a24091034f1436f0b147c689382616c3e57e33754bea37bf646f6555edffdfa7",
+        "seq": 10,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "the rescinding claim does not match the scarred claim",
+      "label": "r5",
+      "outcome": "reject",
+      "reason": "rescinds-content-mismatch",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "bb73b9b3aef1d8130486b0ccbab46ffef2139ef7bde3c54858a7aff0b790ff15",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "rescinds": "e4e09b78aae5a4c7a6e73d8d7ea9140e1845ea1800d4853f84e3ff3432bc75b1",
+              "sha256": "a5d979b773f08b060af7e6512f30ccffad74c45d9bdad37fa1f298f2e5a96b51"
+            },
+            "type": "belief-added"
+          },
+          "reason": "rescinds-content-mismatch"
+        },
+        "prev_hash": "5a3ac09d25e3d226e399267581f3e332f7f0fd1364ce8a4c1fc0d7a94bbf583f",
+        "seq": 11,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "7edcafbcffa7b3204827edcf9925d399549a8a0bb1005650d3f80ed2f8eacf83",
+        "payload": {
+          "rescinds": "e4e09b78aae5a4c7a6e73d8d7ea9140e1845ea1800d4853f84e3ff3432bc75b1",
+          "sha256": "6256b874628663176b0740f2b730e0bd1278c87361997896af94fad565d7259a"
+        },
+        "prev_hash": "bb73b9b3aef1d8130486b0ccbab46ffef2139ef7bde3c54858a7aff0b790ff15",
+        "seq": 12,
+        "type": "belief-added"
+      },
+      "label": "ok1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "885a0c3d9b1f0e3df48bfd24986e00ace6bbddd077a2d364f0306b9c6be2f8bb",
+        "payload": {
+          "reason": "false",
+          "reasonText": "Second verdict.",
+          "target": "7edcafbcffa7b3204827edcf9925d399549a8a0bb1005650d3f80ed2f8eacf83"
+        },
+        "prev_hash": "7edcafbcffa7b3204827edcf9925d399549a8a0bb1005650d3f80ed2f8eacf83",
+        "seq": 13,
+        "type": "withdraw"
+      },
+      "label": "w2",
+      "outcome": "accept"
+    },
+    {
+      "detail": "a later verdict on this claim stands (7edcafbcffa7b3204827edcf9925d399549a8a0bb1005650d3f80ed2f8eacf83); rescind that one instead",
+      "label": "r6",
+      "outcome": "reject",
+      "reason": "rescinds-not-latest",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "abd9b0419b7c5339305b8cec0e44639a8a97d7d238152b44c251ba84d5f452fc",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "rescinds": "e4e09b78aae5a4c7a6e73d8d7ea9140e1845ea1800d4853f84e3ff3432bc75b1",
+              "sha256": "f08df72e011a4395e2ea5d8b81b7ce05688ce96c018716183eeb34ff0e0d9a00"
+            },
+            "type": "belief-added"
+          },
+          "reason": "rescinds-not-latest"
+        },
+        "prev_hash": "885a0c3d9b1f0e3df48bfd24986e00ace6bbddd077a2d364f0306b9c6be2f8bb",
+        "seq": 14,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "c2f82e4354fb2271cc01d76498d20b159496662e511c8a05379182f07af7f5bd",
+        "payload": {
+          "rescinds": "7edcafbcffa7b3204827edcf9925d399549a8a0bb1005650d3f80ed2f8eacf83",
+          "sha256": "f08df72e011a4395e2ea5d8b81b7ce05688ce96c018716183eeb34ff0e0d9a00"
+        },
+        "prev_hash": "abd9b0419b7c5339305b8cec0e44639a8a97d7d238152b44c251ba84d5f452fc",
+        "seq": 15,
+        "type": "belief-added"
+      },
+      "label": "ok2",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "7d636842bc3f10489b732479f4c7184a4ec7fe0dc37bb0eb0c1f40e52998f050",
+        "payload": {
+          "sha256": "7bee87b6ecdcfe5c2bd96e54e91eb83ae07f5127edf9363f7a3e7c4bf33a87de"
+        },
+        "prev_hash": "c2f82e4354fb2271cc01d76498d20b159496662e511c8a05379182f07af7f5bd",
+        "seq": 16,
+        "type": "belief-added"
+      },
+      "label": "b3",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "7dccfd6a107edc28dad5ed8b16d20e9a8b80f9507765d3a2c2c8561aa2967421",
+        "payload": {
+          "reason": "false",
+          "target": "7d636842bc3f10489b732479f4c7184a4ec7fe0dc37bb0eb0c1f40e52998f050"
+        },
+        "prev_hash": "7d636842bc3f10489b732479f4c7184a4ec7fe0dc37bb0eb0c1f40e52998f050",
+        "seq": 17,
+        "type": "withdraw"
+      },
+      "label": "w3",
+      "outcome": "accept"
+    },
+    {
+      "detail": "this content was withdrawn as false (7d636842bc3f10489b732479f4c7184a4ec7fe0dc37bb0eb0c1f40e52998f050); add `rescinds` to reverse it",
+      "label": "r7",
+      "outcome": "reject",
+      "reason": "scar-conflict",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "0d8479384ff6f23457213be9f7010ff5e7dd57196e79a5d72e550db633fe70b4",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "sha256": "7bee87b6ecdcfe5c2bd96e54e91eb83ae07f5127edf9363f7a3e7c4bf33a87de"
+            },
+            "type": "belief-added"
+          },
+          "reason": "scar-conflict"
+        },
+        "prev_hash": "7dccfd6a107edc28dad5ed8b16d20e9a8b80f9507765d3a2c2c8561aa2967421",
+        "seq": 18,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "53860a49a0024fbfbb0b6673f4facfb183cb7d167ba489d67a633d5a79962a20",
+        "payload": {
+          "rescinds": "7d636842bc3f10489b732479f4c7184a4ec7fe0dc37bb0eb0c1f40e52998f050",
+          "sha256": "7bee87b6ecdcfe5c2bd96e54e91eb83ae07f5127edf9363f7a3e7c4bf33a87de"
+        },
+        "prev_hash": "0d8479384ff6f23457213be9f7010ff5e7dd57196e79a5d72e550db633fe70b4",
+        "seq": 19,
+        "type": "belief-added"
+      },
+      "label": "ok3",
+      "outcome": "accept"
+    }
+  ],
+  "verify": true,
+  "views": {
+    "check": [
+      {
+        "code": "store-schema-missing",
+        "message": "the store root topic '_root' does not exist",
+        "severity": "warning",
+        "subject": "_root"
+      }
+    ]
+  }
+}

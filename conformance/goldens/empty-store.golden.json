@@ -1,0 +1,62 @@
+{
+  "checkpoint": {
+    "json": "{\"fold\":{\"artifacts\":{},\"batch_counts\":{},\"beliefs\":{},\"facts\":[],\"links\":[],\"membership\":{},\"misc\":[],\"names\":{},\"provenance\":{},\"scars\":[],\"sensitivity\":{},\"seq\":0,\"topics\":{}},\"head_hash\":\"\",\"seq\":0}",
+    "sha256": "ed70ebde79ffb64fe5c4a3a6a888e43a0eed2371bcacfb58e3b5e554937a6196"
+  },
+  "checkpoint_verifies": true,
+  "fold": {
+    "artifacts": {},
+    "batch_counts": {},
+    "beliefs": {},
+    "facts": [],
+    "links": [],
+    "membership": {},
+    "misc": [],
+    "names": {},
+    "provenance": {},
+    "scars": [],
+    "sensitivity": {},
+    "seq": 0,
+    "topics": {}
+  },
+  "head": null,
+  "prefix_folds": [],
+  "queries": [
+    {
+      "args": {
+        "query": "anything"
+      },
+      "arm": "search",
+      "hits": []
+    },
+    {
+      "args": {
+        "query": "anything"
+      },
+      "arm": "recall",
+      "results": [],
+      "stats": {
+        "average_length": {},
+        "corpus_bytes": 0,
+        "document_frequency": {
+          "anything": 0
+        },
+        "documents": 0,
+        "max_document_bytes": 0
+      }
+    }
+  ],
+  "scenario": "empty-store",
+  "steps": [],
+  "verify": true,
+  "views": {
+    "check": [
+      {
+        "code": "store-schema-missing",
+        "message": "the store root topic '_root' does not exist",
+        "severity": "warning",
+        "subject": "_root"
+      }
+    ]
+  }
+}

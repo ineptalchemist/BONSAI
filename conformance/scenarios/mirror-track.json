@@ -1,0 +1,26 @@
+{
+  "comment": "The mechanical mirror (D81) and track facts (D79-D83): a human tracks a URI, the system actor mirrors new versions with the kind guard and same-document supersedes rule, every mirror refusal, and untrack (withdraw) closing the capability.",
+  "blobs": {
+    "note1": "Tracked note v1.",
+    "note1b": "Tracked note v2.",
+    "note1c": "Tracked note v3.",
+    "note1d": "Tracked note v4.",
+    "other": "Other doc."
+  },
+  "steps": [
+    {"label": "a0", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:note1", "source_uri": "vault/tracked.md", "kind": "note"}}, "expect": "accept"},
+    {"label": "t1", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "vault/tracked.md", "kind": "track", "value": true}}, "expect": "accept"},
+    {"label": "s1", "author": "system", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:note1b", "source_uri": "vault/tracked.md", "supersedes": "$blob:note1", "kind": "note"}}, "expect": "accept"},
+    {"label": "r1", "author": "system", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:other", "source_uri": "vault/untracked.md"}}, "expect": {"reject": "forbidden"}},
+    {"label": "r2", "author": "system", "event": {"type": "belief-added", "payload": {"sha256": "$blob:other"}}, "expect": {"reject": "forbidden"}},
+    {"label": "r3", "author": "system", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:note1c", "source_uri": "vault/tracked.md", "supersedes": "$blob:other"}}, "expect": {"reject": "forbidden"}},
+    {"label": "r4", "author": "system", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:note1c", "source_uri": "vault/tracked.md", "kind": "decision"}}, "expect": {"reject": "forbidden"}},
+    {"label": "s2", "author": "system", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:note1c", "source_uri": "vault/tracked.md", "supersedes": "$blob:note1b", "kind": "note"}}, "expect": "accept"},
+    {"label": "u1", "author": "human", "event": {"type": "withdraw", "payload": {"target": "$event:t1", "reason": "replaced"}}, "expect": "accept"},
+    {"label": "r5", "author": "system", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:note1d", "source_uri": "vault/tracked.md"}}, "expect": {"reject": "forbidden"}}
+  ],
+  "queries": [
+    {"search": {"query": "tracked note"}}
+  ],
+  "views": ["check"]
+}

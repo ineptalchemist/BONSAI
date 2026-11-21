@@ -1,0 +1,23 @@
+{
+  "comment": "Membership filings: the v1 claim-key convention, misc as zero-membership content, lineage coverage (filing a version covers the document, D63), a malformed membership key that files nothing, and a withdrawn topic sending its filing back to misc.",
+  "blobs": {
+    "doc": "Document body for membership.",
+    "doc2": "Document v2 body.",
+    "loose": "Loose belief prose."
+  },
+  "steps": [
+    {"label": "t1", "author": "human", "event": {"type": "topic-create", "payload": {"id": "t-one", "name": "One"}}, "expect": "accept"},
+    {"label": "t2", "author": "human", "event": {"type": "topic-create", "payload": {"id": "t-two", "name": "Two"}}, "expect": "accept"},
+    {"label": "a1", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:doc", "source_uri": "vault/doc.md", "kind": "note"}}, "expect": "accept"},
+    {"label": "a2", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:doc2", "source_uri": "vault/doc.md", "supersedes": "$blob:doc"}}, "expect": "accept"},
+    {"label": "b1", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:loose"}}, "expect": "accept"},
+    {"label": "m1", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "$membership:t-one:doc", "kind": "membership", "value": true}}, "expect": "accept"},
+    {"label": "m2", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "$membership:t-two:loose", "kind": "membership", "value": true}}, "expect": "accept"},
+    {"label": "m3", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "not-a-membership-key", "kind": "membership", "value": true}}, "expect": "accept"},
+    {"label": "w1", "author": "human", "event": {"type": "withdraw", "payload": {"target": "$event:t2", "reason": "replaced"}}, "expect": "accept"}
+  ],
+  "queries": [
+    {"search": {"query": "membership", "match": "phrase"}}
+  ],
+  "views": ["check"]
+}

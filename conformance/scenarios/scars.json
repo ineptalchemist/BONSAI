@@ -1,0 +1,37 @@
+{
+  "comment": "Refuted scars (D84): withdraw reason:false, exact and same-token-bag re-assertion (scar-conflict), the declared rescinds path and all four of its rejections, a later verdict (rescinds-not-latest), a tokenless (CJK) scar rescinded only by exact content, and the withdraw gate's structural rejections.",
+  "blobs": {
+    "neutral": "Neutral prose here.",
+    "bfalse": "The moon is made of cheese.",
+    "bfalse_variant": "The moon is made of cheese!",
+    "bfalse_variant2": "Of cheese the moon is made.",
+    "unrelated": "Completely unrelated claim.",
+    "cjk": "月はチーズでできている。"
+  },
+  "steps": [
+    {"label": "b0", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:neutral"}}, "expect": "accept"},
+    {"label": "b1", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:bfalse"}}, "expect": "accept"},
+    {"label": "w1", "author": "human", "event": {"type": "withdraw", "payload": {"target": "$event:b1", "reason": "false", "reasonText": "Apollo samples show basalt."}}, "expect": "accept"},
+    {"label": "r0", "author": "human", "event": {"type": "withdraw", "payload": {"target": "$event:b0"}}, "expect": {"reject": "withdraw-reason-required"}},
+    {"label": "r0b", "author": "human", "event": {"type": "withdraw", "payload": {"target": "0000000000000000000000000000000000000000000000000000000000000000", "reason": "false"}}, "expect": {"reject": "withdraw-target-missing"}},
+    {"label": "r0c", "author": "human", "event": {"type": "withdraw", "payload": {"target": "$event:w1", "reason": "replaced"}}, "expect": {"reject": "withdraw-target-invalid"}},
+    {"label": "r1", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:bfalse"}}, "expect": {"reject": "scar-conflict"}},
+    {"label": "r2", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:bfalse_variant"}}, "expect": {"reject": "scar-conflict"}},
+    {"label": "r3", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:unrelated", "rescinds": "0000000000000000000000000000000000000000000000000000000000000000"}}, "expect": {"reject": "rescinds-target-missing"}},
+    {"label": "r4", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:unrelated", "rescinds": "$event:b0"}}, "expect": {"reject": "rescinds-target-not-scarred"}},
+    {"label": "r5", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:unrelated", "rescinds": "$event:b1"}}, "expect": {"reject": "rescinds-content-mismatch"}},
+    {"label": "ok1", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:bfalse_variant", "rescinds": "$event:b1"}}, "expect": "accept"},
+    {"label": "w2", "author": "human", "event": {"type": "withdraw", "payload": {"target": "$event:ok1", "reason": "false", "reasonText": "Second verdict."}}, "expect": "accept"},
+    {"label": "r6", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:bfalse_variant2", "rescinds": "$event:b1"}}, "expect": {"reject": "rescinds-not-latest"}},
+    {"label": "ok2", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:bfalse_variant2", "rescinds": "$event:ok1"}}, "expect": "accept"},
+    {"label": "b3", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:cjk"}}, "expect": "accept"},
+    {"label": "w3", "author": "human", "event": {"type": "withdraw", "payload": {"target": "$event:b3", "reason": "false"}}, "expect": "accept"},
+    {"label": "r7", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:cjk"}}, "expect": {"reject": "scar-conflict"}},
+    {"label": "ok3", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:cjk", "rescinds": "$event:b3"}}, "expect": "accept"}
+  ],
+  "queries": [
+    {"search": {"query": "cheese"}},
+    {"recall": {"query": "moon cheese"}}
+  ],
+  "views": ["check"]
+}

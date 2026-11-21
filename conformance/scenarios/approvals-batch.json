@@ -1,0 +1,32 @@
+{
+  "comment": "Batch approval: three proposals landed under one plan token (batch_counts), gate-recorded lineage-stale (the document gained a version while the proposal waited, D1), and a record_refusal batch-conflict preflight (the CLI-side audit mechanism).",
+  "blobs": {
+    "bdoc1": "Batch doc one.",
+    "bdoc2": "Batch doc two.",
+    "bbelief": "Batch belief prose.",
+    "stale": "Stale doc.",
+    "stale2": "Stale doc v2."
+  },
+  "steps": [
+    {"label": "p1", "author": "agent", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:bdoc1", "source_uri": "vault/b1.md", "kind": "note"}}, "expect": {"reject": "approval-required"}},
+    {"label": "p2", "author": "agent", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:bdoc2", "source_uri": "vault/b2.md", "kind": "note"}}, "expect": {"reject": "approval-required"}},
+    {"label": "p3", "author": "agent", "event": {"type": "belief-added", "payload": {"sha256": "$blob:bbelief"}}, "expect": {"reject": "approval-required"}},
+    {"label": "h1", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:bdoc1", "source_uri": "vault/b1.md", "kind": "note"}}, "expect": "accept"},
+    {"label": "h2", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:bdoc2", "source_uri": "vault/b2.md", "kind": "note"}}, "expect": "accept"},
+    {"label": "h3", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:bbelief"}}, "expect": "accept"},
+    {"label": "ap1", "author": "human", "event": {"type": "approval", "payload": {"proposal": "$event:p1", "event": "$event:h1", "batch": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "batch_size": 3}}, "expect": "accept"},
+    {"label": "ap2", "author": "human", "event": {"type": "approval", "payload": {"proposal": "$event:p2", "event": "$event:h2", "batch": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "batch_size": 3}}, "expect": "accept"},
+    {"label": "ap3", "author": "human", "event": {"type": "approval", "payload": {"proposal": "$event:p3", "event": "$event:h3", "batch": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "batch_size": 3}}, "expect": "accept"},
+    {"label": "p4", "author": "agent", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:stale", "source_uri": "vault/stale.md"}}, "expect": {"reject": "approval-required"}},
+    {"label": "h4", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:stale2", "source_uri": "vault/stale.md", "supersedes": "$blob:stale"}}, "expect": "accept"},
+    {"label": "h5", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:stale", "source_uri": "vault/stale.md"}}, "expect": "accept"},
+    {"label": "r1", "author": "human", "event": {"type": "approval", "payload": {"proposal": "$event:p4", "event": "$event:h5"}}, "expect": {"reject": "approval-lineage-stale"}},
+    {"label": "rr1", "op": "record_refusal", "author": "human", "reason": "approval-batch-conflict", "event": {"type": "approval", "payload": {"proposal": "$event:p4", "event": "$event:h5"}}, "expect": {"reject": "approval-batch-conflict"}}
+  ],
+  "queries": [
+    {"search": {"query": "batch"}},
+    {"search": {"query": "batch", "approved": true}},
+    {"search": {"query": "batch", "origins": ["agent"]}}
+  ],
+  "views": ["check"]
+}

@@ -1,0 +1,1135 @@
+{
+  "checkpoint": {
+    "json": "{\"fold\":{\"artifacts\":{\"10115f926fd369cdcc30b17737a316632f5374a325e9f4839c0544cc808df3b2\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":4,\"size\":null,\"source_uri\":\"vault/notes/japanese.md\",\"supersedes\":null},\"1f1f49cf48fe4bf52153e88028e3151d4810586eb502ad4ac6623e64ea94520f\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":5,\"size\":null,\"source_uri\":\"vault/café.md\",\"supersedes\":null},\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\":{\"author\":\"human\",\"current\":true,\"kind\":\"source\",\"mime\":null,\"seq\":2,\"size\":null,\"source_uri\":\"vault/papers/bm25f.md\",\"supersedes\":null},\"f5a8346ae4f611b85d642d3f4330d60a08304d2aaf697af7e39b511b8a2944d3\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":3,\"size\":null,\"source_uri\":\"vault/notes/retrieval.md\",\"supersedes\":null}},\"batch_counts\":{},\"beliefs\":{\"1c387bae7e364cb22634c36231827f6b528e49c5a5afefbabf9d8aad52d1e29b\":{\"author\":\"human\",\"current\":true,\"scarred_by\":null,\"seq\":7,\"standing\":\"hypothesis\",\"supersedes\":null},\"9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f\":{\"author\":\"human\",\"current\":true,\"scarred_by\":null,\"seq\":6,\"standing\":\"substantiated\",\"supersedes\":null}},\"facts\":[{\"author\":\"human\",\"cites\":[{\"hash\":\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\",\"length\":5,\"offset\":0}],\"claim\":\"ranking approach\",\"claim_id\":\"5ead8df808130f9bad5d173f078ecec7458e542c467202af68030116fd3993fa\",\"kind\":\"choice\",\"reason_text\":\"Field-weighted scoring beats per-field sums for multi-field records.\",\"seq\":10,\"value\":\"BM25F\"},{\"author\":\"human\",\"cites\":[],\"claim\":\"[\\\"t-retrieval\\\",\\\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\\\"]\",\"claim_id\":\"00373c1992e3cf7dbcaf3e92e85f77f74bb48de4ca57d667469a887a80e9a9c0\",\"kind\":\"membership\",\"reason_text\":null,\"seq\":12,\"value\":true},{\"author\":\"human\",\"cites\":[],\"claim\":\"Retrieval\",\"claim_id\":\"2b2908aa807c979a5bead7857a18c9970ab7f4d1ecd611644b7e32ebd154a970\",\"kind\":\"name\",\"reason_text\":null,\"seq\":11,\"value\":\"t-retrieval\"},{\"author\":\"human\",\"cites\":[{\"hash\":\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\",\"length\":5,\"offset\":0}],\"claim\":\"analyzer version\",\"claim_id\":\"db5e25e012b8099fbe03570b46da603201a77c0ea17958cb7894d0b30ab195b1\",\"kind\":\"value\",\"reason_text\":null,\"seq\":9,\"value\":1}],\"links\":[{\"author\":\"human\",\"claim\":\"9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f\",\"relation\":\"supports\",\"seq\":8,\"target\":{\"hash\":\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\",\"length\":5,\"offset\":0},\"target_kind\":\"source\"}],\"membership\":{\"t-retrieval\":[\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\"]},\"misc\":[\"10115f926fd369cdcc30b17737a316632f5374a325e9f4839c0544cc808df3b2\",\"1c387bae7e364cb22634c36231827f6b528e49c5a5afefbabf9d8aad52d1e29b\",\"1f1f49cf48fe4bf52153e88028e3151d4810586eb502ad4ac6623e64ea94520f\",\"5ead8df808130f9bad5d173f078ecec7458e542c467202af68030116fd3993fa\",\"9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f\",\"db5e25e012b8099fbe03570b46da603201a77c0ea17958cb7894d0b30ab195b1\",\"f5a8346ae4f611b85d642d3f4330d60a08304d2aaf697af7e39b511b8a2944d3\"],\"names\":{\"Retrieval\":\"t-retrieval\"},\"provenance\":{\"artifact:10115f926fd369cdcc30b17737a316632f5374a325e9f4839c0544cc808df3b2\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"artifact:1f1f49cf48fe4bf52153e88028e3151d4810586eb502ad4ac6623e64ea94520f\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"artifact:2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"artifact:f5a8346ae4f611b85d642d3f4330d60a08304d2aaf697af7e39b511b8a2944d3\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"belief:1c387bae7e364cb22634c36231827f6b528e49c5a5afefbabf9d8aad52d1e29b\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"belief:9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:choice:5ead8df808130f9bad5d173f078ecec7458e542c467202af68030116fd3993fa\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:value:db5e25e012b8099fbe03570b46da603201a77c0ea17958cb7894d0b30ab195b1\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null}},\"scars\":[],\"sensitivity\":{},\"seq\":12,\"topics\":{\"t-retrieval\":{\"name\":\"Retrieval\",\"see_also\":[],\"subtopics\":[]}}},\"head_hash\":\"a4cfb32f90500f1ee741c992a24e396af85df0fe0f3392dcc8add32e0b28aee9\",\"seq\":12}",
+    "sha256": "489668571db17d5d5acb210561615dc437b0c7ee3a9a88fe42f8e982dc561632"
+  },
+  "checkpoint_verifies": true,
+  "fold": {
+    "artifacts": {
+      "10115f926fd369cdcc30b17737a316632f5374a325e9f4839c0544cc808df3b2": {
+        "author": "human",
+        "current": true,
+        "kind": "note",
+        "mime": null,
+        "seq": 4,
+        "size": null,
+        "source_uri": "vault/notes/japanese.md",
+        "supersedes": null
+      },
+      "1f1f49cf48fe4bf52153e88028e3151d4810586eb502ad4ac6623e64ea94520f": {
+        "author": "human",
+        "current": true,
+        "kind": "note",
+        "mime": null,
+        "seq": 5,
+        "size": null,
+        "source_uri": "vault/café.md",
+        "supersedes": null
+      },
+      "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12": {
+        "author": "human",
+        "current": true,
+        "kind": "source",
+        "mime": null,
+        "seq": 2,
+        "size": null,
+        "source_uri": "vault/papers/bm25f.md",
+        "supersedes": null
+      },
+      "f5a8346ae4f611b85d642d3f4330d60a08304d2aaf697af7e39b511b8a2944d3": {
+        "author": "human",
+        "current": true,
+        "kind": "note",
+        "mime": null,
+        "seq": 3,
+        "size": null,
+        "source_uri": "vault/notes/retrieval.md",
+        "supersedes": null
+      }
+    },
+    "batch_counts": {},
+    "beliefs": {
+      "1c387bae7e364cb22634c36231827f6b528e49c5a5afefbabf9d8aad52d1e29b": {
+        "author": "human",
+        "current": true,
+        "scarred_by": null,
+        "seq": 7,
+        "standing": "hypothesis",
+        "supersedes": null
+      },
+      "9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f": {
+        "author": "human",
+        "current": true,
+        "scarred_by": null,
+        "seq": 6,
+        "standing": "substantiated",
+        "supersedes": null
+      }
+    },
+    "facts": [
+      {
+        "author": "human",
+        "cites": [
+          {
+            "hash": "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12",
+            "length": 5,
+            "offset": 0
+          }
+        ],
+        "claim": "ranking approach",
+        "claim_id": "5ead8df808130f9bad5d173f078ecec7458e542c467202af68030116fd3993fa",
+        "kind": "choice",
+        "reason_text": "Field-weighted scoring beats per-field sums for multi-field records.",
+        "seq": 10,
+        "value": "BM25F"
+      },
+      {
+        "author": "human",
+        "cites": [],
+        "claim": "[\"t-retrieval\",\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\"]",
+        "claim_id": "00373c1992e3cf7dbcaf3e92e85f77f74bb48de4ca57d667469a887a80e9a9c0",
+        "kind": "membership",
+        "reason_text": null,
+        "seq": 12,
+        "value": true
+      },
+      {
+        "author": "human",
+        "cites": [],
+        "claim": "Retrieval",
+        "claim_id": "2b2908aa807c979a5bead7857a18c9970ab7f4d1ecd611644b7e32ebd154a970",
+        "kind": "name",
+        "reason_text": null,
+        "seq": 11,
+        "value": "t-retrieval"
+      },
+      {
+        "author": "human",
+        "cites": [
+          {
+            "hash": "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12",
+            "length": 5,
+            "offset": 0
+          }
+        ],
+        "claim": "analyzer version",
+        "claim_id": "db5e25e012b8099fbe03570b46da603201a77c0ea17958cb7894d0b30ab195b1",
+        "kind": "value",
+        "reason_text": null,
+        "seq": 9,
+        "value": 1
+      }
+    ],
+    "links": [
+      {
+        "author": "human",
+        "claim": "9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f",
+        "relation": "supports",
+        "seq": 8,
+        "target": {
+          "hash": "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12",
+          "length": 5,
+          "offset": 0
+        },
+        "target_kind": "source"
+      }
+    ],
+    "membership": {
+      "t-retrieval": [
+        "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12"
+      ]
+    },
+    "misc": [
+      "10115f926fd369cdcc30b17737a316632f5374a325e9f4839c0544cc808df3b2",
+      "1c387bae7e364cb22634c36231827f6b528e49c5a5afefbabf9d8aad52d1e29b",
+      "1f1f49cf48fe4bf52153e88028e3151d4810586eb502ad4ac6623e64ea94520f",
+      "5ead8df808130f9bad5d173f078ecec7458e542c467202af68030116fd3993fa",
+      "9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f",
+      "db5e25e012b8099fbe03570b46da603201a77c0ea17958cb7894d0b30ab195b1",
+      "f5a8346ae4f611b85d642d3f4330d60a08304d2aaf697af7e39b511b8a2944d3"
+    ],
+    "names": {
+      "Retrieval": "t-retrieval"
+    },
+    "provenance": {
+      "artifact:10115f926fd369cdcc30b17737a316632f5374a325e9f4839c0544cc808df3b2": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "artifact:1f1f49cf48fe4bf52153e88028e3151d4810586eb502ad4ac6623e64ea94520f": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "artifact:2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "artifact:f5a8346ae4f611b85d642d3f4330d60a08304d2aaf697af7e39b511b8a2944d3": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "belief:1c387bae7e364cb22634c36231827f6b528e49c5a5afefbabf9d8aad52d1e29b": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "belief:9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "fact:choice:5ead8df808130f9bad5d173f078ecec7458e542c467202af68030116fd3993fa": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "fact:value:db5e25e012b8099fbe03570b46da603201a77c0ea17958cb7894d0b30ab195b1": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      }
+    },
+    "scars": [],
+    "sensitivity": {},
+    "seq": 12,
+    "topics": {
+      "t-retrieval": {
+        "name": "Retrieval",
+        "see_also": [],
+        "subtopics": []
+      }
+    }
+  },
+  "head": "a4cfb32f90500f1ee741c992a24e396af85df0fe0f3392dcc8add32e0b28aee9",
+  "prefix_folds": [],
+  "queries": [
+    {
+      "args": {
+        "query": "retrieval quality"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f",
+          "kind": null,
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 6,
+          "snippet": "Tokenization quality determines retrieval quality.",
+          "source_uri": null,
+          "standing": "substantiated",
+          "topic_id": null,
+          "type": "belief",
+          "value": null
+        },
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12",
+          "kind": "source",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 2,
+          "snippet": "BM25F combines field weights at the term frequency level. Retrieval quality depends on tokenization.",
+          "source_uri": "vault/papers/bm25f.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        }
+      ]
+    },
+    {
+      "args": {
+        "any_terms": true,
+        "query": "retrieval"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f",
+          "kind": null,
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 6,
+          "snippet": "Tokenization quality determines retrieval quality.",
+          "source_uri": null,
+          "standing": "substantiated",
+          "topic_id": null,
+          "type": "belief",
+          "value": null
+        },
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "f5a8346ae4f611b85d642d3f4330d60a08304d2aaf697af7e39b511b8a2944d3",
+          "kind": "note",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 3,
+          "snippet": "My notes on retrieval: the tokenizer splits on non-alphanumerics.",
+          "source_uri": "vault/notes/retrieval.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        },
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12",
+          "kind": "source",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 2,
+          "snippet": "BM25F combines field weights at the term frequency level. Retrieval quality depends on tokenization.",
+          "source_uri": "vault/papers/bm25f.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        },
+        {
+          "approved_by": null,
+          "authority": null,
+          "claim": "Retrieval",
+          "claim_id": "2b2908aa807c979a5bead7857a18c9970ab7f4d1ecd611644b7e32ebd154a970",
+          "digest": null,
+          "kind": null,
+          "matched_field": "claim",
+          "name": null,
+          "origin": null,
+          "sensitivity": null,
+          "seq": 11,
+          "snippet": "Retrieval",
+          "source_uri": null,
+          "standing": null,
+          "topic_id": null,
+          "type": "fact",
+          "value": "t-retrieval"
+        },
+        {
+          "approved_by": null,
+          "authority": null,
+          "claim": null,
+          "claim_id": null,
+          "digest": null,
+          "kind": null,
+          "matched_field": "name",
+          "name": "Retrieval",
+          "origin": null,
+          "sensitivity": null,
+          "seq": 0,
+          "snippet": "Retrieval",
+          "source_uri": null,
+          "standing": null,
+          "topic_id": "t-retrieval",
+          "type": "topic",
+          "value": null
+        }
+      ]
+    },
+    {
+      "args": {
+        "match": "phrase",
+        "query": "retrieval quality"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f",
+          "kind": null,
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 6,
+          "snippet": "Tokenization quality determines retrieval quality.",
+          "source_uri": null,
+          "standing": "substantiated",
+          "topic_id": null,
+          "type": "belief",
+          "value": null
+        },
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12",
+          "kind": "source",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 2,
+          "snippet": "BM25F combines field weights at the term frequency level. Retrieval quality depends on tokenization.",
+          "source_uri": "vault/papers/bm25f.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        }
+      ]
+    },
+    {
+      "args": {
+        "case_sensitive": true,
+        "match": "phrase",
+        "query": "Retrieval"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12",
+          "kind": "source",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 2,
+          "snippet": "BM25F combines field weights at the term frequency level. Retrieval quality depends on tokenization.",
+          "source_uri": "vault/papers/bm25f.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        },
+        {
+          "approved_by": null,
+          "authority": null,
+          "claim": "Retrieval",
+          "claim_id": "2b2908aa807c979a5bead7857a18c9970ab7f4d1ecd611644b7e32ebd154a970",
+          "digest": null,
+          "kind": null,
+          "matched_field": "claim",
+          "name": null,
+          "origin": null,
+          "sensitivity": null,
+          "seq": 11,
+          "snippet": "Retrieval",
+          "source_uri": null,
+          "standing": null,
+          "topic_id": null,
+          "type": "fact",
+          "value": "t-retrieval"
+        },
+        {
+          "approved_by": null,
+          "authority": null,
+          "claim": null,
+          "claim_id": null,
+          "digest": null,
+          "kind": null,
+          "matched_field": "name",
+          "name": "Retrieval",
+          "origin": null,
+          "sensitivity": null,
+          "seq": 0,
+          "snippet": "Retrieval",
+          "source_uri": null,
+          "standing": null,
+          "topic_id": "t-retrieval",
+          "type": "topic",
+          "value": null
+        }
+      ]
+    },
+    {
+      "args": {
+        "kinds": [
+          "source"
+        ],
+        "query": "bm25f"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12",
+          "kind": "source",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 2,
+          "snippet": "BM25F combines field weights at the term frequency level. Retriev...",
+          "source_uri": "vault/papers/bm25f.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        }
+      ]
+    },
+    {
+      "args": {
+        "query": "検索"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "10115f926fd369cdcc30b17737a316632f5374a325e9f4839c0544cc808df3b2",
+          "kind": "note",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 4,
+          "snippet": "これは日本語のノートです。検索のテスト。",
+          "source_uri": "vault/notes/japanese.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        }
+      ]
+    },
+    {
+      "args": {
+        "only": [
+          "artifact"
+        ],
+        "query": "notes"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "1f1f49cf48fe4bf52153e88028e3151d4810586eb502ad4ac6623e64ea94520f",
+          "kind": "note",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 5,
+          "snippet": "Café notes.",
+          "source_uri": "vault/café.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        },
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "10115f926fd369cdcc30b17737a316632f5374a325e9f4839c0544cc808df3b2",
+          "kind": "note",
+          "matched_field": "source_uri",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 4,
+          "snippet": "vault/notes/japanese.md",
+          "source_uri": "vault/notes/japanese.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        },
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "f5a8346ae4f611b85d642d3f4330d60a08304d2aaf697af7e39b511b8a2944d3",
+          "kind": "note",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 3,
+          "snippet": "My notes on retrieval: the tokenizer splits on non-alphanumerics.",
+          "source_uri": "vault/notes/retrieval.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        }
+      ]
+    },
+    {
+      "args": {
+        "match": "phrase",
+        "query": "café"
+      },
+      "arm": "search",
+      "hits": []
+    },
+    {
+      "args": {
+        "query": "retrieval tokenization"
+      },
+      "arm": "recall",
+      "results": [
+        {
+          "hit": {
+            "approved_by": null,
+            "authority": "human",
+            "claim": null,
+            "claim_id": null,
+            "digest": "9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f",
+            "kind": null,
+            "matched_field": "prose",
+            "name": null,
+            "origin": "human",
+            "sensitivity": null,
+            "seq": 6,
+            "snippet": "Tokenization quality determines retrieval quality.",
+            "source_uri": null,
+            "standing": "substantiated",
+            "topic_id": null,
+            "type": "belief",
+            "value": null
+          },
+          "matched_terms": [
+            "retrieval",
+            "tokenization"
+          ],
+          "score": 1.925945
+        },
+        {
+          "hit": {
+            "approved_by": null,
+            "authority": "human",
+            "claim": null,
+            "claim_id": null,
+            "digest": "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12",
+            "kind": "source",
+            "matched_field": "prose",
+            "name": null,
+            "origin": "human",
+            "sensitivity": null,
+            "seq": 2,
+            "snippet": "BM25F combines field weights at the term frequency level. Retrieval quality depends on tokenization.",
+            "source_uri": "vault/papers/bm25f.md",
+            "standing": null,
+            "topic_id": null,
+            "type": "artifact",
+            "value": null
+          },
+          "matched_terms": [
+            "retrieval",
+            "tokenization"
+          ],
+          "score": 1.036541
+        },
+        {
+          "hit": {
+            "approved_by": null,
+            "authority": null,
+            "claim": "Retrieval",
+            "claim_id": "2b2908aa807c979a5bead7857a18c9970ab7f4d1ecd611644b7e32ebd154a970",
+            "digest": null,
+            "kind": null,
+            "matched_field": "claim",
+            "name": null,
+            "origin": null,
+            "sensitivity": null,
+            "seq": 11,
+            "snippet": "Retrieval",
+            "source_uri": null,
+            "standing": null,
+            "topic_id": null,
+            "type": "fact",
+            "value": "t-retrieval"
+          },
+          "matched_terms": [
+            "retrieval"
+          ],
+          "score": 0.851633
+        },
+        {
+          "hit": {
+            "approved_by": null,
+            "authority": "human",
+            "claim": null,
+            "claim_id": null,
+            "digest": "f5a8346ae4f611b85d642d3f4330d60a08304d2aaf697af7e39b511b8a2944d3",
+            "kind": "note",
+            "matched_field": "source_uri",
+            "name": null,
+            "origin": "human",
+            "sensitivity": null,
+            "seq": 3,
+            "snippet": "vault/notes/retrieval.md",
+            "source_uri": "vault/notes/retrieval.md",
+            "standing": null,
+            "topic_id": null,
+            "type": "artifact",
+            "value": null
+          },
+          "matched_terms": [
+            "retrieval"
+          ],
+          "score": 0.804088
+        },
+        {
+          "hit": {
+            "approved_by": null,
+            "authority": null,
+            "claim": null,
+            "claim_id": null,
+            "digest": null,
+            "kind": null,
+            "matched_field": "name",
+            "name": "Retrieval",
+            "origin": null,
+            "sensitivity": null,
+            "seq": 0,
+            "snippet": "Retrieval",
+            "source_uri": null,
+            "standing": null,
+            "topic_id": "t-retrieval",
+            "type": "topic",
+            "value": null
+          },
+          "matched_terms": [
+            "retrieval"
+          ],
+          "score": 0.458624
+        }
+      ],
+      "stats": {
+        "average_length": {
+          "claim": 0.5,
+          "id": 0.2,
+          "name": 0.1,
+          "prose": 3.8,
+          "reasonText": 1.1,
+          "source_uri": 1.5,
+          "value": 0.4
+        },
+        "corpus_bytes": 320,
+        "document_frequency": {
+          "retrieval": 5,
+          "tokenization": 2
+        },
+        "documents": 10,
+        "max_document_bytes": 100
+      }
+    },
+    {
+      "args": {
+        "query": "bm25f scoring",
+        "require_all": true
+      },
+      "arm": "recall",
+      "results": [
+        {
+          "hit": {
+            "approved_by": null,
+            "authority": "human",
+            "claim": "ranking approach",
+            "claim_id": "5ead8df808130f9bad5d173f078ecec7458e542c467202af68030116fd3993fa",
+            "digest": null,
+            "kind": null,
+            "matched_field": "reasonText",
+            "name": null,
+            "origin": "human",
+            "sensitivity": null,
+            "seq": 10,
+            "snippet": "Field-weighted scoring beats per-field sums for multi-field records.",
+            "source_uri": null,
+            "standing": null,
+            "topic_id": null,
+            "type": "fact",
+            "value": "BM25F"
+          },
+          "matched_terms": [
+            "bm25f",
+            "scoring"
+          ],
+          "score": 1.816031
+        }
+      ],
+      "stats": {
+        "average_length": {
+          "claim": 0.5,
+          "id": 0.2,
+          "name": 0.1,
+          "prose": 3.8,
+          "reasonText": 1.1,
+          "source_uri": 1.5,
+          "value": 0.4
+        },
+        "corpus_bytes": 320,
+        "document_frequency": {
+          "bm25f": 2,
+          "scoring": 1
+        },
+        "documents": 10,
+        "max_document_bytes": 100
+      }
+    },
+    {
+      "args": {
+        "only": [
+          "belief"
+        ],
+        "query": "quality"
+      },
+      "arm": "recall",
+      "results": [
+        {
+          "hit": {
+            "approved_by": null,
+            "authority": "human",
+            "claim": null,
+            "claim_id": null,
+            "digest": "9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f",
+            "kind": null,
+            "matched_field": "prose",
+            "name": null,
+            "origin": "human",
+            "sensitivity": null,
+            "seq": 6,
+            "snippet": "Tokenization quality determines retrieval quality.",
+            "source_uri": null,
+            "standing": "substantiated",
+            "topic_id": null,
+            "type": "belief",
+            "value": null
+          },
+          "matched_terms": [
+            "quality"
+          ],
+          "score": 0.99995
+        }
+      ],
+      "stats": {
+        "average_length": {
+          "prose": 6.0
+        },
+        "corpus_bytes": 83,
+        "document_frequency": {
+          "quality": 1
+        },
+        "documents": 2,
+        "max_document_bytes": 50
+      }
+    },
+    {
+      "args": {
+        "query": "日本語"
+      },
+      "arm": "recall",
+      "results": [],
+      "stats": {
+        "average_length": {},
+        "corpus_bytes": 320,
+        "document_frequency": {},
+        "documents": 10,
+        "max_document_bytes": 100
+      }
+    }
+  ],
+  "scenario": "retrieval",
+  "steps": [
+    {
+      "event": {
+        "author": "human",
+        "hash": "8040d0cce462db4d2180be79bd759d2a9e8d677f07e6a1f2acc98a8f3841114c",
+        "payload": {
+          "id": "t-retrieval",
+          "name": "retrieval testing"
+        },
+        "prev_hash": "",
+        "seq": 1,
+        "type": "topic-create"
+      },
+      "label": "t1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "a2132557b2c18c1a3478e3ac43fb083a4fd2a06c8985bbcb87dde578df6079f2",
+        "payload": {
+          "kind": "source",
+          "sha256": "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12",
+          "source_uri": "vault/papers/bm25f.md"
+        },
+        "prev_hash": "8040d0cce462db4d2180be79bd759d2a9e8d677f07e6a1f2acc98a8f3841114c",
+        "seq": 2,
+        "type": "artifact-arrived"
+      },
+      "label": "a1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "04d70d4b17836cfa6246486eb612bac66c737ef2817d2b638c22090cad09bf3f",
+        "payload": {
+          "kind": "note",
+          "sha256": "f5a8346ae4f611b85d642d3f4330d60a08304d2aaf697af7e39b511b8a2944d3",
+          "source_uri": "vault/notes/retrieval.md"
+        },
+        "prev_hash": "a2132557b2c18c1a3478e3ac43fb083a4fd2a06c8985bbcb87dde578df6079f2",
+        "seq": 3,
+        "type": "artifact-arrived"
+      },
+      "label": "a2",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "ff27d3ebcfd5cd2fd7ce9b4d50c9bac1e51858b72dfbeaf52c80da245caa0d0a",
+        "payload": {
+          "kind": "note",
+          "sha256": "10115f926fd369cdcc30b17737a316632f5374a325e9f4839c0544cc808df3b2",
+          "source_uri": "vault/notes/japanese.md"
+        },
+        "prev_hash": "04d70d4b17836cfa6246486eb612bac66c737ef2817d2b638c22090cad09bf3f",
+        "seq": 4,
+        "type": "artifact-arrived"
+      },
+      "label": "a3",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "f7d1294a5fee77e4e052c5db989a21cee30ab290825927f63ec8d1f67a76010c",
+        "payload": {
+          "kind": "note",
+          "sha256": "1f1f49cf48fe4bf52153e88028e3151d4810586eb502ad4ac6623e64ea94520f",
+          "source_uri": "vault/café.md"
+        },
+        "prev_hash": "ff27d3ebcfd5cd2fd7ce9b4d50c9bac1e51858b72dfbeaf52c80da245caa0d0a",
+        "seq": 5,
+        "type": "artifact-arrived"
+      },
+      "label": "a4",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "c3d58f21b1a58187550ad294b2a62408d3001eb97e68a528bcda28b66f780589",
+        "payload": {
+          "sha256": "9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f"
+        },
+        "prev_hash": "f7d1294a5fee77e4e052c5db989a21cee30ab290825927f63ec8d1f67a76010c",
+        "seq": 6,
+        "type": "belief-added"
+      },
+      "label": "b1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "0058761726321f295a6948c8685279ac191776ce03b142b2cac2fe205732b111",
+        "payload": {
+          "sha256": "1c387bae7e364cb22634c36231827f6b528e49c5a5afefbabf9d8aad52d1e29b"
+        },
+        "prev_hash": "c3d58f21b1a58187550ad294b2a62408d3001eb97e68a528bcda28b66f780589",
+        "seq": 7,
+        "type": "belief-added"
+      },
+      "label": "b2",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "0d20194082bbc9aa0e757aaa09545d737c18f27583a990d2fa4d46c7800619cb",
+        "payload": {
+          "claim": "9209324c2189a5dd1444e2825b655bd36ec872c62d5f7fd562d72f2d7eaf2d2f",
+          "relation": "supports",
+          "target": {
+            "hash": "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12",
+            "length": 5,
+            "offset": 0
+          }
+        },
+        "prev_hash": "0058761726321f295a6948c8685279ac191776ce03b142b2cac2fe205732b111",
+        "seq": 8,
+        "type": "link"
+      },
+      "label": "l1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "b3b502b0d7480257faef286fab5c60b0886b293ff5f7c8bf7095a6e1e593b90a",
+        "payload": {
+          "cites": [
+            {
+              "hash": "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12",
+              "length": 5,
+              "offset": 0
+            }
+          ],
+          "claim": "analyzer version",
+          "kind": "value",
+          "value": 1
+        },
+        "prev_hash": "0d20194082bbc9aa0e757aaa09545d737c18f27583a990d2fa4d46c7800619cb",
+        "seq": 9,
+        "type": "fact-added"
+      },
+      "label": "f1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "aa347249e7bb7d0d189b5132ba9e120f348ba50bf584949e572667ea56b04ba5",
+        "payload": {
+          "cites": [
+            {
+              "hash": "2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12",
+              "length": 5,
+              "offset": 0
+            }
+          ],
+          "claim": "ranking approach",
+          "kind": "choice",
+          "reasonText": "Field-weighted scoring beats per-field sums for multi-field records.",
+          "value": "BM25F"
+        },
+        "prev_hash": "b3b502b0d7480257faef286fab5c60b0886b293ff5f7c8bf7095a6e1e593b90a",
+        "seq": 10,
+        "type": "fact-added"
+      },
+      "label": "f2",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "fab1681544feb01a9b27f2129e4d6886704bb4dc2bcb119e0971db7f7c41bf6c",
+        "payload": {
+          "claim": "Retrieval",
+          "kind": "name",
+          "value": "t-retrieval"
+        },
+        "prev_hash": "aa347249e7bb7d0d189b5132ba9e120f348ba50bf584949e572667ea56b04ba5",
+        "seq": 11,
+        "type": "fact-added"
+      },
+      "label": "n1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "a4cfb32f90500f1ee741c992a24e396af85df0fe0f3392dcc8add32e0b28aee9",
+        "payload": {
+          "claim": "[\"t-retrieval\",\"2de049edf76f2b9ad2cef7076b2148c07fe570dbdaf34998f43cbae6c2ebfb12\"]",
+          "kind": "membership",
+          "value": true
+        },
+        "prev_hash": "fab1681544feb01a9b27f2129e4d6886704bb4dc2bcb119e0971db7f7c41bf6c",
+        "seq": 12,
+        "type": "fact-added"
+      },
+      "label": "m1",
+      "outcome": "accept"
+    }
+  ],
+  "verify": true,
+  "views": {
+    "check": [
+      {
+        "code": "store-schema-missing",
+        "message": "the store root topic '_root' does not exist",
+        "severity": "warning",
+        "subject": "_root"
+      }
+    ]
+  }
+}

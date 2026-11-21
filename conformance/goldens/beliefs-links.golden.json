@@ -1,0 +1,512 @@
+{
+  "checkpoint": {
+    "json": "{\"fold\":{\"artifacts\":{},\"batch_counts\":{},\"beliefs\":{\"0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f\":{\"author\":\"human\",\"current\":true,\"scarred_by\":null,\"seq\":2,\"standing\":\"unsubstantiated\",\"supersedes\":null},\"feb97c2a28a98ae448432403c8305b3a2b58de44a570cc65a0e9ac324dffd19d\":{\"author\":\"human\",\"current\":true,\"scarred_by\":null,\"seq\":11,\"standing\":\"unsubstantiated\",\"supersedes\":null}},\"facts\":[],\"links\":[{\"author\":\"human\",\"claim\":\"0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f\",\"relation\":\"supports\",\"seq\":3,\"target\":{\"hash\":\"6d5942f8ba597262222235955c7768e5591aef98d116480541c0a0d02caf3831\",\"length\":8,\"offset\":0},\"target_kind\":null},{\"author\":\"human\",\"claim\":\"0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f\",\"relation\":\"contradicts\",\"seq\":4,\"target\":{\"hash\":\"6d5942f8ba597262222235955c7768e5591aef98d116480541c0a0d02caf3831\",\"length\":5,\"offset\":0},\"target_kind\":null},{\"author\":\"human\",\"claim\":\"feb97c2a28a98ae448432403c8305b3a2b58de44a570cc65a0e9ac324dffd19d\",\"relation\":\"contradicts\",\"seq\":12,\"target\":{\"hash\":\"0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f\",\"length\":3,\"offset\":0},\"target_kind\":null}],\"membership\":{},\"misc\":[\"0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f\",\"feb97c2a28a98ae448432403c8305b3a2b58de44a570cc65a0e9ac324dffd19d\"],\"names\":{},\"provenance\":{\"belief:0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"belief:feb97c2a28a98ae448432403c8305b3a2b58de44a570cc65a0e9ac324dffd19d\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null}},\"scars\":[],\"sensitivity\":{},\"seq\":14,\"topics\":{}},\"head_hash\":\"dc7ceeb97eff81939345de3a007a0e09d299002da4e22aae5da32c17a4fb7fa2\",\"seq\":14}",
+    "sha256": "4a4918667bd06a0404cb7f79de0bc3c17b7894e1882cdca47d6093a7dd57e017"
+  },
+  "checkpoint_verifies": true,
+  "fold": {
+    "artifacts": {},
+    "batch_counts": {},
+    "beliefs": {
+      "0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f": {
+        "author": "human",
+        "current": true,
+        "scarred_by": null,
+        "seq": 2,
+        "standing": "unsubstantiated",
+        "supersedes": null
+      },
+      "feb97c2a28a98ae448432403c8305b3a2b58de44a570cc65a0e9ac324dffd19d": {
+        "author": "human",
+        "current": true,
+        "scarred_by": null,
+        "seq": 11,
+        "standing": "unsubstantiated",
+        "supersedes": null
+      }
+    },
+    "facts": [],
+    "links": [
+      {
+        "author": "human",
+        "claim": "0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f",
+        "relation": "supports",
+        "seq": 3,
+        "target": {
+          "hash": "6d5942f8ba597262222235955c7768e5591aef98d116480541c0a0d02caf3831",
+          "length": 8,
+          "offset": 0
+        },
+        "target_kind": null
+      },
+      {
+        "author": "human",
+        "claim": "0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f",
+        "relation": "contradicts",
+        "seq": 4,
+        "target": {
+          "hash": "6d5942f8ba597262222235955c7768e5591aef98d116480541c0a0d02caf3831",
+          "length": 5,
+          "offset": 0
+        },
+        "target_kind": null
+      },
+      {
+        "author": "human",
+        "claim": "feb97c2a28a98ae448432403c8305b3a2b58de44a570cc65a0e9ac324dffd19d",
+        "relation": "contradicts",
+        "seq": 12,
+        "target": {
+          "hash": "0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f",
+          "length": 3,
+          "offset": 0
+        },
+        "target_kind": null
+      }
+    ],
+    "membership": {},
+    "misc": [
+      "0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f",
+      "feb97c2a28a98ae448432403c8305b3a2b58de44a570cc65a0e9ac324dffd19d"
+    ],
+    "names": {},
+    "provenance": {
+      "belief:0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "belief:feb97c2a28a98ae448432403c8305b3a2b58de44a570cc65a0e9ac324dffd19d": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      }
+    },
+    "scars": [],
+    "sensitivity": {},
+    "seq": 14,
+    "topics": {}
+  },
+  "head": "dc7ceeb97eff81939345de3a007a0e09d299002da4e22aae5da32c17a4fb7fa2",
+  "prefix_folds": [],
+  "queries": [
+    {
+      "args": {
+        "query": "water boils"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "feb97c2a28a98ae448432403c8305b3a2b58de44a570cc65a0e9ac324dffd19d",
+          "kind": null,
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 11,
+          "snippet": "Water boils at 100 C at sea level.",
+          "source_uri": null,
+          "standing": "unsubstantiated",
+          "topic_id": null,
+          "type": "belief",
+          "value": null
+        }
+      ]
+    },
+    {
+      "args": {
+        "match": "phrase",
+        "query": "Water boils at 100"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "feb97c2a28a98ae448432403c8305b3a2b58de44a570cc65a0e9ac324dffd19d",
+          "kind": null,
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 11,
+          "snippet": "Water boils at 100 C at sea level.",
+          "source_uri": null,
+          "standing": "unsubstantiated",
+          "topic_id": null,
+          "type": "belief",
+          "value": null
+        }
+      ]
+    },
+    {
+      "args": {
+        "query": "boiling water"
+      },
+      "arm": "recall",
+      "results": [
+        {
+          "hit": {
+            "approved_by": null,
+            "authority": "human",
+            "claim": null,
+            "claim_id": null,
+            "digest": "feb97c2a28a98ae448432403c8305b3a2b58de44a570cc65a0e9ac324dffd19d",
+            "kind": null,
+            "matched_field": "prose",
+            "name": null,
+            "origin": "human",
+            "sensitivity": null,
+            "seq": 11,
+            "snippet": "Water boils at 100 C at sea level.",
+            "source_uri": null,
+            "standing": "unsubstantiated",
+            "topic_id": null,
+            "type": "belief",
+            "value": null
+          },
+          "matched_terms": [
+            "water"
+          ],
+          "score": 0.60997
+        }
+      ],
+      "stats": {
+        "average_length": {
+          "prose": 6.0
+        },
+        "corpus_bytes": 51,
+        "document_frequency": {
+          "boiling": 0,
+          "water": 1
+        },
+        "documents": 2,
+        "max_document_bytes": 34
+      }
+    }
+  ],
+  "scenario": "beliefs-links",
+  "steps": [
+    {
+      "event": {
+        "author": "human",
+        "hash": "99574457492315b18ae288a24128c3e225a6a5dacc97d1c18f01f498b6a06ae1",
+        "payload": {
+          "kind": "source",
+          "sha256": "6d5942f8ba597262222235955c7768e5591aef98d116480541c0a0d02caf3831",
+          "source_uri": "vault/evidence.md"
+        },
+        "prev_hash": "",
+        "seq": 1,
+        "type": "artifact-arrived"
+      },
+      "label": "a1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "f3d512f57e5c959190ce666c8ccb85776f9d399d4582e2e1b9285dbbf16c0247",
+        "payload": {
+          "sha256": "0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f"
+        },
+        "prev_hash": "99574457492315b18ae288a24128c3e225a6a5dacc97d1c18f01f498b6a06ae1",
+        "seq": 2,
+        "type": "belief-added"
+      },
+      "label": "b1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "22f3b94b5a0619598ce643e1787a8cd9d598bbe05059cb7e3c9f5dc03ac415e1",
+        "payload": {
+          "claim": "0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f",
+          "relation": "supports",
+          "target": {
+            "hash": "6d5942f8ba597262222235955c7768e5591aef98d116480541c0a0d02caf3831",
+            "length": 8,
+            "offset": 0
+          }
+        },
+        "prev_hash": "f3d512f57e5c959190ce666c8ccb85776f9d399d4582e2e1b9285dbbf16c0247",
+        "seq": 3,
+        "type": "link"
+      },
+      "label": "l1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "674e68b6b3c42b36034b1b101c93e94efe0d1e58f839c40ef58fc11a033f43a8",
+        "payload": {
+          "claim": "0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f",
+          "relation": "contradicts",
+          "target": {
+            "hash": "6d5942f8ba597262222235955c7768e5591aef98d116480541c0a0d02caf3831",
+            "length": 5,
+            "offset": 0
+          }
+        },
+        "prev_hash": "22f3b94b5a0619598ce643e1787a8cd9d598bbe05059cb7e3c9f5dc03ac415e1",
+        "seq": 4,
+        "type": "link"
+      },
+      "label": "l2",
+      "outcome": "accept"
+    },
+    {
+      "detail": "link target span out of range: {'hash': '6d5942f8ba597262222235955c7768e5591aef98d116480541c0a0d02caf3831', 'offset': 999, 'length': 5}",
+      "label": "r1",
+      "outcome": "reject",
+      "reason": "target-unresolvable",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "fe1827b918f82050b2473b0de54ca427a87cd7b3e083df32f57f7e130163f296",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "claim": "0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f",
+              "relation": "supports",
+              "target": {
+                "hash": "6d5942f8ba597262222235955c7768e5591aef98d116480541c0a0d02caf3831",
+                "length": 5,
+                "offset": 999
+              }
+            },
+            "type": "link"
+          },
+          "reason": "target-unresolvable"
+        },
+        "prev_hash": "674e68b6b3c42b36034b1b101c93e94efe0d1e58f839c40ef58fc11a033f43a8",
+        "seq": 5,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "link subject does not resolve to a live belief, value, or choice fact: 0000000000000000000000000000000000000000000000000000000000000000",
+      "label": "r2",
+      "outcome": "reject",
+      "reason": "claim-unresolvable",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "d1c8008a08299ccc17a357ac46d002c5e38058f4e3681ce4a1522462fcda9485",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "claim": "0000000000000000000000000000000000000000000000000000000000000000",
+              "relation": "supports",
+              "target": {
+                "hash": "6d5942f8ba597262222235955c7768e5591aef98d116480541c0a0d02caf3831",
+                "length": 4,
+                "offset": 0
+              }
+            },
+            "type": "link"
+          },
+          "reason": "claim-unresolvable"
+        },
+        "prev_hash": "fe1827b918f82050b2473b0de54ca427a87cd7b3e083df32f57f7e130163f296",
+        "seq": 6,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "link target is not a live artifact or belief: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "label": "r3",
+      "outcome": "reject",
+      "reason": "target-unresolvable",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "659cbc200bd8842f88e88d781a39ebdc9f90765f893e7a8fb78cd42ff8422862",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "claim": "0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f",
+              "relation": "supports",
+              "target": {
+                "hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                "length": 4,
+                "offset": 0
+              }
+            },
+            "type": "link"
+          },
+          "reason": "target-unresolvable"
+        },
+        "prev_hash": "d1c8008a08299ccc17a357ac46d002c5e38058f4e3681ce4a1522462fcda9485",
+        "seq": 7,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "relation must be one of: supports, contradicts",
+      "label": "r4",
+      "outcome": "reject",
+      "reason": "invalid-payload",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "f154945673a13bf7151e49e7728adc715468af72e3ceb2fdc54a288ef1ebbf2f",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "claim": "0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f",
+              "relation": "endorses",
+              "target": {
+                "hash": "6d5942f8ba597262222235955c7768e5591aef98d116480541c0a0d02caf3831",
+                "length": 4,
+                "offset": 0
+              }
+            },
+            "type": "link"
+          },
+          "reason": "invalid-payload"
+        },
+        "prev_hash": "659cbc200bd8842f88e88d781a39ebdc9f90765f893e7a8fb78cd42ff8422862",
+        "seq": 8,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "claim must be a 64-hex sha256 digest",
+      "label": "r5",
+      "outcome": "reject",
+      "reason": "invalid-payload",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "7996f77aa9ef7855a9e2a113516c7c1fd2a2c52300c3d45cd8680b5cd24fee9d",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "claim": "not-a-digest",
+              "relation": "supports",
+              "target": {
+                "hash": "6d5942f8ba597262222235955c7768e5591aef98d116480541c0a0d02caf3831",
+                "length": 4,
+                "offset": 0
+              }
+            },
+            "type": "link"
+          },
+          "reason": "invalid-payload"
+        },
+        "prev_hash": "f154945673a13bf7151e49e7728adc715468af72e3ceb2fdc54a288ef1ebbf2f",
+        "seq": 9,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "30e9a5a8ad6f9a955ae616a649513e98c9f47802b262a7ffb02bde5c028cee70",
+        "payload": {
+          "reason": "replaced",
+          "target": "99574457492315b18ae288a24128c3e225a6a5dacc97d1c18f01f498b6a06ae1"
+        },
+        "prev_hash": "7996f77aa9ef7855a9e2a113516c7c1fd2a2c52300c3d45cd8680b5cd24fee9d",
+        "seq": 10,
+        "type": "withdraw"
+      },
+      "label": "w1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "65fafe5aac0fb51678ce467010cd55b0a60ee416c8e40bd31621f9c48655e7c5",
+        "payload": {
+          "sha256": "feb97c2a28a98ae448432403c8305b3a2b58de44a570cc65a0e9ac324dffd19d"
+        },
+        "prev_hash": "30e9a5a8ad6f9a955ae616a649513e98c9f47802b262a7ffb02bde5c028cee70",
+        "seq": 11,
+        "type": "belief-added"
+      },
+      "label": "b2",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "e966ef9d4f391332adc88c58d2678078ed3f2eefbc595551e3d04f538453edba",
+        "payload": {
+          "claim": "feb97c2a28a98ae448432403c8305b3a2b58de44a570cc65a0e9ac324dffd19d",
+          "relation": "contradicts",
+          "target": {
+            "hash": "0faa8c86b363572a939de0904c3a2a337956f4c968c3b5714950fb6103428c5f",
+            "length": 3,
+            "offset": 0
+          }
+        },
+        "prev_hash": "65fafe5aac0fb51678ce467010cd55b0a60ee416c8e40bd31621f9c48655e7c5",
+        "seq": 12,
+        "type": "link"
+      },
+      "label": "l3",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "be293ae81370c76141805cee69f4941dea73a073ee73d769887fbef84bc4468c",
+        "payload": {
+          "sha256": "e2ebd491f5daddad24bc5daa113cb5a3c0e415e335197ed681f8d2f0628cb8c3",
+          "supersedes": "feb97c2a28a98ae448432403c8305b3a2b58de44a570cc65a0e9ac324dffd19d"
+        },
+        "prev_hash": "e966ef9d4f391332adc88c58d2678078ed3f2eefbc595551e3d04f538453edba",
+        "seq": 13,
+        "type": "belief-added"
+      },
+      "label": "b3",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "dc7ceeb97eff81939345de3a007a0e09d299002da4e22aae5da32c17a4fb7fa2",
+        "payload": {
+          "reason": "replaced",
+          "target": "be293ae81370c76141805cee69f4941dea73a073ee73d769887fbef84bc4468c"
+        },
+        "prev_hash": "be293ae81370c76141805cee69f4941dea73a073ee73d769887fbef84bc4468c",
+        "seq": 14,
+        "type": "withdraw"
+      },
+      "label": "w2",
+      "outcome": "accept"
+    }
+  ],
+  "verify": true,
+  "views": {
+    "check": [
+      {
+        "code": "store-schema-missing",
+        "message": "the store root topic '_root' does not exist",
+        "severity": "warning",
+        "subject": "_root"
+      }
+    ]
+  }
+}

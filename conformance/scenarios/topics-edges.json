@@ -1,0 +1,26 @@
+{
+  "comment": "The topic DAG: topic-create rules, subtopic and see-also edges, cycle and missing-topic rejections, name facts renaming a topic (latest wins), a withdrawn topic, and the graph renderers.",
+  "steps": [
+    {"label": "t1", "author": "human", "event": {"type": "topic-create", "payload": {"id": "_root", "name": "Store root"}}, "expect": "accept"},
+    {"label": "t2", "author": "human", "event": {"type": "topic-create", "payload": {"id": "t-alpha", "name": "Alpha"}}, "expect": "accept"},
+    {"label": "t3", "author": "human", "event": {"type": "topic-create", "payload": {"id": "t-beta"}}, "expect": "accept"},
+    {"label": "t4", "author": "human", "event": {"type": "topic-create", "payload": {"id": "t-gamma", "name": "Gamma"}}, "expect": "accept"},
+    {"label": "r1", "author": "human", "event": {"type": "topic-create", "payload": {"id": "t-same", "name": "t-same"}}, "expect": {"reject": "invalid-payload"}},
+    {"label": "e1", "author": "human", "event": {"type": "edge", "payload": {"from": "_root", "to": "t-alpha", "relation": "subtopic"}}, "expect": "accept"},
+    {"label": "e2", "author": "human", "event": {"type": "edge", "payload": {"from": "_root", "to": "t-beta", "relation": "subtopic"}}, "expect": "accept"},
+    {"label": "e3", "author": "human", "event": {"type": "edge", "payload": {"from": "t-alpha", "to": "t-gamma", "relation": "subtopic"}}, "expect": "accept"},
+    {"label": "e4", "author": "human", "event": {"type": "edge", "payload": {"from": "t-alpha", "to": "t-beta", "relation": "see-also"}}, "expect": "accept"},
+    {"label": "r2", "author": "human", "event": {"type": "edge", "payload": {"from": "t-gamma", "to": "_root", "relation": "subtopic"}}, "expect": {"reject": "subtopic-cycle"}},
+    {"label": "r3", "author": "human", "event": {"type": "edge", "payload": {"from": "t-alpha", "to": "t-alpha", "relation": "subtopic"}}, "expect": {"reject": "subtopic-cycle"}},
+    {"label": "r4", "author": "human", "event": {"type": "edge", "payload": {"from": "t-alpha", "to": "t-nope", "relation": "subtopic"}}, "expect": {"reject": "topic-missing"}},
+    {"label": "r5", "author": "human", "event": {"type": "edge", "payload": {"from": "_root", "to": "t-beta", "relation": "bogus"}}, "expect": {"reject": "invalid-payload"}},
+    {"label": "n1", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "Alpha Prime", "kind": "name", "value": "t-alpha"}}, "expect": "accept"},
+    {"label": "n2", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "Alpha Renamed", "kind": "name", "value": "t-alpha"}}, "expect": "accept"},
+    {"label": "w1", "author": "human", "event": {"type": "withdraw", "payload": {"target": "$event:t4", "reason": "replaced"}}, "expect": "accept"}
+  ],
+  "queries": [
+    {"search": {"query": "Alpha Prime"}},
+    {"search": {"query": "t-beta", "match": "phrase"}}
+  ],
+  "views": ["check", "graph"]
+}

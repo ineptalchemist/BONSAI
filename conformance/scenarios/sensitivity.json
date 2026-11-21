@@ -1,0 +1,25 @@
+{
+  "comment": "Sensitivity marks: levels, inheritance along supports links and fact cites (recomputed each fold), the root-only withdraw of a mark, an unlevelled mark (the empty-string reading in hits).",
+  "blobs": {
+    "secret": "Salary bands for the team.",
+    "pub": "Public roadmap notes.",
+    "belief1": "The roadmap depends on salary data."
+  },
+  "steps": [
+    {"label": "a1", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:secret", "source_uri": "vault/secret.md", "kind": "note"}}, "expect": "accept"},
+    {"label": "a2", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:pub", "source_uri": "vault/pub.md", "kind": "note"}}, "expect": "accept"},
+    {"label": "b1", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:belief1"}}, "expect": "accept"},
+    {"label": "l1", "author": "human", "event": {"type": "link", "payload": {"claim": "$blob:belief1", "target": {"hash": "$blob:secret", "offset": 0, "length": 6}, "relation": "supports"}}, "expect": "accept"},
+    {"label": "f1", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "hiring budget", "kind": "value", "value": "confidential", "cites": [{"hash": "$blob:secret", "offset": 0, "length": 6}]}}, "expect": "accept"},
+    {"label": "m1", "author": "root", "event": {"type": "sensitivity-mark", "payload": {"target": "$blob:secret", "level": "private"}}, "expect": "accept"},
+    {"label": "m2", "author": "human", "event": {"type": "sensitivity-mark", "payload": {"target": "$blob:pub", "level": "public"}}, "expect": "accept"},
+    {"label": "w1", "author": "human", "event": {"type": "withdraw", "payload": {"target": "$event:m2", "reason": "replaced"}}, "expect": {"reject": "forbidden"}},
+    {"label": "w2", "author": "root", "event": {"type": "withdraw", "payload": {"target": "$event:m2", "reason": "replaced"}}, "expect": "accept"},
+    {"label": "m3", "author": "root", "event": {"type": "sensitivity-mark", "payload": {"target": "$blob:pub"}}, "expect": "accept"}
+  ],
+  "queries": [
+    {"search": {"query": "salary"}},
+    {"search": {"query": "roadmap"}}
+  ],
+  "views": ["check"]
+}

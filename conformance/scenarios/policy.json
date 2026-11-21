@@ -1,0 +1,34 @@
+{
+  "comment": "Per-Trunk authority presets (D85): default suggestions, first-party direct agent writes with the ownership confine (target-not-owned), forbidden clearing the relaxable and proposal-only rows, latest-wins adoption, the pinned agent policy-set row, and policy-set structural rules.",
+  "blobs": {
+    "fpdoc": "First-party doc.",
+    "fpbel": "Agent belief in first-party.",
+    "hdoc": "Human doc.",
+    "hdoc2": "Human doc hijack.",
+    "fpdoc2": "Another doc."
+  },
+  "steps": [
+    {"label": "r0", "author": "agent", "event": {"type": "topic-create", "payload": {"id": "t-x"}}, "expect": {"reject": "forbidden"}},
+    {"label": "ps1", "author": "human", "event": {"type": "policy-set", "payload": {"agent": "first-party"}}, "expect": "accept"},
+    {"label": "a1", "author": "agent", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:fpdoc", "source_uri": "vault/fp.md", "kind": "note"}}, "expect": "accept"},
+    {"label": "b1", "author": "agent", "event": {"type": "belief-added", "payload": {"sha256": "$blob:fpbel"}}, "expect": "accept"},
+    {"label": "w1", "author": "agent", "event": {"type": "withdraw", "payload": {"target": "$event:b1", "reason": "replaced"}}, "expect": "accept"},
+    {"label": "r1", "author": "agent", "event": {"type": "withdraw", "payload": {"target": "$event:ps1", "reason": "replaced"}}, "expect": {"reject": "withdraw-target-invalid"}},
+    {"label": "h1", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:hdoc", "source_uri": "vault/h.md", "kind": "note"}}, "expect": "accept"},
+    {"label": "r2", "author": "agent", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:hdoc2", "source_uri": "vault/h.md", "supersedes": "$blob:hdoc"}}, "expect": {"reject": "target-not-owned"}},
+    {"label": "r2b", "author": "agent", "event": {"type": "withdraw", "payload": {"target": "$event:h1", "reason": "replaced"}}, "expect": {"reject": "target-not-owned"}},
+    {"label": "r3", "author": "agent", "event": {"type": "policy-set", "payload": {"agent": "forbidden"}}, "expect": {"reject": "approval-required"}},
+    {"label": "ps2", "author": "root", "event": {"type": "policy-set", "payload": {"agent": "forbidden"}}, "expect": "accept"},
+    {"label": "r4", "author": "agent", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:fpdoc2", "source_uri": "vault/fp2.md"}}, "expect": {"reject": "forbidden"}},
+    {"label": "r5", "author": "agent", "event": {"type": "fact-added", "payload": {"claim": "x", "kind": "choice", "value": "y", "reasonText": "z"}}, "expect": {"reject": "forbidden"}},
+    {"label": "ps3", "author": "root", "event": {"type": "policy-set", "payload": {"agent": "suggestions"}}, "expect": "accept"},
+    {"label": "r6", "author": "agent", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:fpdoc2", "source_uri": "vault/fp2.md"}}, "expect": {"reject": "approval-required"}},
+    {"label": "r7", "author": "root", "event": {"type": "policy-set", "payload": {"agent": "forbidden", "extra": 1}}, "expect": {"reject": "invalid-payload"}},
+    {"label": "r8", "author": "root", "event": {"type": "policy-set", "payload": {"agent": "open"}}, "expect": {"reject": "invalid-payload"}}
+  ],
+  "queries": [
+    {"search": {"query": "first-party", "origins": ["agent"]}},
+    {"search": {"query": "first-party", "approved": false}}
+  ],
+  "views": ["check"]
+}

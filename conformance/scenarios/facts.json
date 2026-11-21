@@ -1,0 +1,34 @@
+{
+  "comment": "Facts: value (cite-required) and choice (reasonText-required), fact-replaced latest-wins, a link naming a fact's claim id, NFC normalization of an NFD claim, and every fact-shaped structural rejection plus unknown-type and missing-author.",
+  "blobs": {
+    "ev": "Evidence for the value fact."
+  },
+  "steps": [
+    {"label": "a1", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:ev", "size": 29, "mime": "text/plain", "source_uri": "vault/ev.md", "kind": "note"}}, "expect": "accept"},
+    {"label": "f1", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "deploy target", "kind": "value", "value": "prod-eu", "cites": [{"hash": "$blob:ev", "offset": 0, "length": 8}]}}, "expect": "accept"},
+    {"label": "f2", "author": "human", "event": {"type": "fact-replaced", "payload": {"claim": "deploy target", "kind": "value", "value": "prod-us", "cites": [{"hash": "$blob:ev", "offset": 0, "length": 8}]}}, "expect": "accept"},
+    {"label": "f3", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "release strategy", "kind": "choice", "value": "staged", "reasonText": "Limits blast radius.", "cites": [{"hash": "$blob:ev", "offset": 0, "length": 8}]}}, "expect": "accept"},
+    {"label": "f4", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "review policy", "kind": "choice", "value": "two-eyes", "reasonText": "Compliance."}}, "expect": "accept"},
+    {"label": "l1", "author": "human", "event": {"type": "link", "payload": {"claim": "$claimid:deploy target", "target": {"hash": "$blob:ev", "offset": 0, "length": 8}, "relation": "supports"}}, "expect": "accept"},
+    {"label": "f5", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "café", "kind": "name", "value": "t-unrelated"}}, "expect": "accept"},
+    {"label": "r1", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "no cites", "kind": "value", "value": 1}}, "expect": {"reject": "fact-value-requires-cites"}},
+    {"label": "r2", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "no reason", "kind": "choice", "value": "x"}}, "expect": {"reject": "fact-choice-requires-reason"}},
+    {"label": "r2b", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "blank reason", "kind": "choice", "value": "x", "reasonText": "  "}}, "expect": {"reject": "fact-choice-requires-reason"}},
+    {"label": "r3", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "bad reason", "kind": "value", "value": 1, "reasonText": "x", "cites": [{"hash": "$blob:ev", "offset": 0, "length": 8}]}}, "expect": {"reject": "invalid-payload"}},
+    {"label": "r4", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "old decision", "kind": "decision", "value": "x"}}, "expect": {"reject": "fact-kind-retired"}},
+    {"label": "r5", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "nested", "kind": "value", "value": {"a": 1}, "cites": [{"hash": "$blob:ev", "offset": 0, "length": 8}]}}, "expect": {"reject": "invalid-payload"}},
+    {"label": "r6", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "bad cite", "kind": "value", "value": 1, "cites": [{"hash": "0000000000000000000000000000000000000000000000000000000000000000", "offset": 0, "length": 1}]}}, "expect": {"reject": "cites-unresolvable"}},
+    {"label": "r7", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "bad span", "kind": "value", "value": 1, "cites": [{"hash": "$blob:ev", "offset": 999, "length": 5}]}}, "expect": {"reject": "cites-unresolvable"}},
+    {"label": "r8", "author": "human", "event": {"type": "fact-added", "payload": {"kind": "value", "value": 1, "cites": [{"hash": "$blob:ev", "offset": 0, "length": 8}]}}, "expect": {"reject": "invalid-payload"}},
+    {"label": "r9", "author": "human", "event": {"type": "not-a-type", "payload": {}}, "expect": {"reject": "unknown-type"}},
+    {"label": "r10", "author": "", "event": {"type": "fact-added", "payload": {"claim": "x", "kind": "name", "value": "y"}}, "expect": {"reject": "missing-author"}}
+  ],
+  "queries": [
+    {"search": {"query": "deploy"}},
+    {"search": {"query": "staged"}},
+    {"search": {"query": "blast radius"}},
+    {"search": {"query": "café", "match": "phrase"}},
+    {"recall": {"query": "deployment strategy"}}
+  ],
+  "views": ["check"]
+}
