@@ -1,0 +1,8 @@
+[package]
+name = "bonsai-substrate"
+description = "identity, canonical JSON, CAS, events, log + write-gate, authority, trunk registry"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]

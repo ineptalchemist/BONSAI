@@ -1,0 +1,9 @@
+[package]
+name = "bonsai-projection"
+description = "fold, checkpoint, schema, conventions, graph, forks, batch"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+bonsai-substrate = { path = "../bonsai-substrate" }

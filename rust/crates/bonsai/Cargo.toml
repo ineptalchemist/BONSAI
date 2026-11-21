@@ -1,0 +1,11 @@
+[package]
+name = "bonsai"
+description = "the read/write contract facade (the only public import) + CLI"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+bonsai-projection = { path = "../bonsai-projection" }
+bonsai-retrieval = { path = "../bonsai-retrieval" }
+bonsai-substrate = { path = "../bonsai-substrate" }

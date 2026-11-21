@@ -1,0 +1,18 @@
+# Cargo workspace for the bonsai Rust port.
+# Layering is compile-enforced: substrate <- projection <- retrieval <- bonsai.
+# Spec: ~/.opencode/plan/bonsai-rust-port-2026-11-02.md (SS6, SS16).
+
+[workspace]
+resolver = "2"
+members = [
+    "crates/bonsai-substrate",
+    "crates/bonsai-projection",
+    "crates/bonsai-retrieval",
+    "crates/bonsai",
+    "crates/bonsai-watch",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+publish = false
