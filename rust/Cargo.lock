@@ -24,6 +24,7 @@ dependencies = [
  "bonsai-projection",
  "bonsai-retrieval",
  "bonsai-substrate",
+ "serde_json",
 ]
 
 [[package]]

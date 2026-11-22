@@ -2,6 +2,8 @@
 //! exact chain state. ``fold_to_json`` is the JSON-native rendering the
 //! conformance goldens pin.
 
+use std::collections::{HashMap, HashSet};
+
 use bonsai_substrate::identity::{canonical_json, Span};
 use bonsai_substrate::log::Log;
 use serde_json::{json, Map, Value};
@@ -163,6 +165,11 @@ pub fn save_checkpoint(folded: &Fold, head_hash: &str) -> Vec<u8> {
 }
 
 /// Whether a checkpoint matches a fresh re-fold of the log at its seq.
+///
+/// Lenient in the same way the reference is: the stored fold is reconstructed
+/// with defaults for fields that predate a later format, ``current`` is
+/// recomputed, and unknown keys are ignored — so an old-format checkpoint
+/// verifies rather than being spuriously invalidated.
 pub fn verify_checkpoint(data: &[u8], log: &Log) -> bool {
     if !log.verify() {
         return false;
@@ -182,7 +189,10 @@ pub fn verify_checkpoint(data: &[u8], log: &Log) -> bool {
     let Some(fold_doc) = document.get("fold") else {
         return false;
     };
-    if fold_doc.get("seq").and_then(Value::as_u64) != Some(seq) {
+    let Ok(loaded) = fold_from_json(fold_doc) else {
+        return false;
+    };
+    if loaded.seq != seq {
         return false;
     }
     if seq == 0 {
@@ -199,5 +209,254 @@ pub fn verify_checkpoint(data: &[u8], log: &Log) -> bool {
             }
         }
     }
-    fold_to_json(&crate::fold::fold(log, Some(seq))) == *fold_doc
+    crate::fold::fold(log, Some(seq)) == loaded
+}
+
+/// Reconstruct a checkpoint's ``Fold``; raises (returns Err) on malformed data.
+pub fn load_checkpoint(data: &[u8]) -> Result<Fold, ()> {
+    let document: Value = serde_json::from_slice(data).map_err(|_| ())?;
+    let fold_doc = document.get("fold").ok_or(())?;
+    let folded = fold_from_json(fold_doc)?;
+    if document.get("seq").and_then(Value::as_u64) != Some(folded.seq) {
+        return Err(());
+    }
+    Ok(folded)
+}
+
+/// Rebuild a ``Fold`` from a checkpoint's ``fold`` payload, with the same
+/// defaults as the reference: missing optional fields fall back, ``current``
+/// and ``superseded_by`` are recomputed, and unknown keys are ignored.
+fn fold_from_json(doc: &Value) -> Result<Fold, ()> {
+    use crate::fold::{
+        Artifact, Belief, Fact, Link, Provenance, Scar, Topic,
+    };
+    use bonsai_substrate::events::{ArtifactKind, FactKind, LinkRelation};
+
+    let obj = doc.as_object().ok_or(())?;
+    let seq = obj.get("seq").and_then(Value::as_u64).ok_or(())?;
+
+    let mut topics = HashMap::new();
+    for (tid, spec) in obj.get("topics").and_then(Value::as_object).ok_or(())? {
+        topics.insert(
+            tid.clone(),
+            Topic {
+                id: tid.clone(),
+                name: spec.get("name").and_then(Value::as_str).map(str::to_string),
+                subtopics: spec
+                    .get("subtopics")
+                    .and_then(Value::as_array)
+                    .ok_or(())?
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect(),
+                see_also: spec
+                    .get("see_also")
+                    .and_then(Value::as_array)
+                    .ok_or(())?
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect(),
+            },
+        );
+    }
+
+    let mut facts = HashMap::new();
+    for record in obj.get("facts").and_then(Value::as_array).ok_or(())? {
+        let kind = FactKind::from_str(record.get("kind").and_then(Value::as_str).ok_or(())?).ok_or(())?;
+        let claim_id = record.get("claim_id").and_then(Value::as_str).ok_or(())?.to_string();
+        let reason_text = match record.get("reason_text") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.clone()),
+            Some(_) => return Err(()),
+        };
+        let cites: Vec<Span> = record
+            .get("cites")
+            .and_then(Value::as_array)
+            .ok_or(())?
+            .iter()
+            .filter_map(Span::from_pointer)
+            .collect();
+        facts.insert(
+            (kind, claim_id.clone()),
+            Fact {
+                claim_id,
+                claim: record.get("claim").and_then(Value::as_str).ok_or(())?.to_string(),
+                kind,
+                value: record.get("value").cloned().unwrap_or(Value::Null),
+                cites: if cites.is_empty() { None } else { Some(cites) },
+                author: record.get("author").and_then(Value::as_str).ok_or(())?.to_string(),
+                seq: record.get("seq").and_then(Value::as_u64).ok_or(())?,
+                reason_text,
+            },
+        );
+    }
+
+    let mut artifacts = HashMap::new();
+    for (digest, spec) in obj.get("artifacts").and_then(Value::as_object).ok_or(())? {
+        artifacts.insert(
+            digest.clone(),
+            Artifact {
+                digest: digest.clone(),
+                size: match spec.get("size") {
+                    Some(Value::Null) | None => None,
+                    other => other.cloned(),
+                },
+                mime: spec.get("mime").and_then(Value::as_str).map(str::to_string),
+                source_uri: spec.get("source_uri").and_then(Value::as_str).map(str::to_string),
+                kind: spec.get("kind").and_then(Value::as_str).and_then(ArtifactKind::from_str),
+                author: spec.get("author").and_then(Value::as_str).ok_or(())?.to_string(),
+                seq: spec.get("seq").and_then(Value::as_u64).ok_or(())?,
+                supersedes: spec.get("supersedes").and_then(Value::as_str).map(str::to_string),
+                current: spec.get("current").and_then(Value::as_bool).unwrap_or(true),
+            },
+        );
+    }
+    let mut superseded_by: HashMap<String, Vec<String>> = HashMap::new();
+    for (digest, artifact) in &artifacts {
+        if let Some(sup) = &artifact.supersedes {
+            superseded_by.entry(sup.clone()).or_default().push(digest.clone());
+        }
+    }
+    for successors in superseded_by.values_mut() {
+        successors.sort();
+    }
+    for (digest, artifact) in artifacts.iter_mut() {
+        artifact.current = !superseded_by.contains_key(digest);
+    }
+
+    let mut beliefs = HashMap::new();
+    for (digest, spec) in obj.get("beliefs").and_then(Value::as_object).ok_or(())? {
+        beliefs.insert(
+            digest.clone(),
+            Belief {
+                digest: digest.clone(),
+                author: spec.get("author").and_then(Value::as_str).ok_or(())?.to_string(),
+                seq: spec.get("seq").and_then(Value::as_u64).ok_or(())?,
+                standing: spec.get("standing").and_then(Value::as_str).ok_or(())?.to_string(),
+                supersedes: spec.get("supersedes").and_then(Value::as_str).map(str::to_string),
+                current: spec.get("current").and_then(Value::as_bool).unwrap_or(true),
+                scarred_by: spec.get("scarred_by").and_then(Value::as_str).map(str::to_string),
+            },
+        );
+    }
+
+    let mut scars = Vec::new();
+    for spec in obj.get("scars").and_then(Value::as_array).unwrap_or(&vec![]) {
+        scars.push(Scar {
+            event: spec.get("event").and_then(Value::as_str).ok_or(())?.to_string(),
+            target: spec.get("target").and_then(Value::as_str).ok_or(())?.to_string(),
+            claim_key: match spec.get("claim_key") {
+                None | Some(Value::Null) => None,
+                Some(Value::Array(a)) => Some(a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()),
+                Some(_) => return Err(()),
+            },
+            reason_text: spec.get("reason_text").and_then(Value::as_str).map(str::to_string),
+            author: spec.get("author").and_then(Value::as_str).ok_or(())?.to_string(),
+            seq: spec.get("seq").and_then(Value::as_u64).ok_or(())?,
+            reversals: spec
+                .get("reversals")
+                .and_then(Value::as_array)
+                .unwrap_or(&vec![])
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect(),
+        });
+    }
+
+    let mut links = Vec::new();
+    for record in obj.get("links").and_then(Value::as_array).ok_or(())? {
+        links.push(Link {
+            claim: record.get("claim").and_then(Value::as_str).ok_or(())?.to_string(),
+            target: Span::from_pointer(record.get("target").ok_or(())?).ok_or(())?,
+            relation: LinkRelation::from_str(record.get("relation").and_then(Value::as_str).ok_or(())?).ok_or(())?,
+            author: record.get("author").and_then(Value::as_str).ok_or(())?.to_string(),
+            seq: record.get("seq").and_then(Value::as_u64).ok_or(())?,
+            target_kind: record.get("target_kind").and_then(Value::as_str).and_then(ArtifactKind::from_str),
+        });
+    }
+
+    let names: HashMap<String, String> = obj
+        .get("names")
+        .and_then(Value::as_object)
+        .ok_or(())?
+        .iter()
+        .map(|(k, v)| Ok((k.clone(), v.as_str().ok_or(())?.to_string())))
+        .collect::<Result<_, ()>>()?;
+    let sensitivity: HashMap<String, Option<String>> = obj
+        .get("sensitivity")
+        .and_then(Value::as_object)
+        .ok_or(())?
+        .iter()
+        .map(|(k, v)| match v {
+            Value::Null => Ok((k.clone(), None)),
+            Value::String(s) => Ok((k.clone(), Some(s.clone()))),
+            _ => Err(()),
+        })
+        .collect::<Result<_, ()>>()?;
+    let misc: Vec<String> = obj
+        .get("misc")
+        .and_then(Value::as_array)
+        .ok_or(())?
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect();
+
+    let mut provenance = HashMap::new();
+    for (key, spec) in obj.get("provenance").and_then(Value::as_object).cloned().unwrap_or_default() {
+        provenance.insert(
+            key.clone(),
+            Provenance {
+                origin: spec.get("origin").and_then(Value::as_str).ok_or(())?.to_string(),
+                authority: spec.get("authority").and_then(Value::as_str).ok_or(())?.to_string(),
+                approved_by: spec.get("approved_by").and_then(Value::as_str).map(str::to_string),
+                proposal: spec.get("proposal").and_then(Value::as_str).map(str::to_string),
+                batch: spec.get("batch").and_then(Value::as_str).map(str::to_string),
+                batch_size: spec.get("batch_size").and_then(Value::as_i64),
+                role: spec.get("role").and_then(Value::as_str).map(str::to_string),
+                note: spec.get("note").and_then(Value::as_str).map(str::to_string),
+            },
+        );
+    }
+    let batch_counts: HashMap<String, u64> = obj
+        .get("batch_counts")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(k, v)| (k, v.as_u64().unwrap_or(0)))
+        .collect();
+
+    let membership: HashMap<String, HashSet<String>> = obj
+        .get("membership")
+        .and_then(Value::as_object)
+        .ok_or(())?
+        .iter()
+        .map(|(k, v)| {
+            Ok((
+                k.clone(),
+                v.as_array()
+                    .ok_or(())?
+                    .iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect(),
+            ))
+        })
+        .collect::<Result<_, ()>>()?;
+
+    Ok(Fold {
+        seq,
+        topics,
+        membership,
+        artifacts,
+        beliefs,
+        links,
+        facts,
+        names,
+        sensitivity,
+        misc,
+        superseded_by,
+        scars,
+        provenance,
+        batch_counts,
+    })
 }

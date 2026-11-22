@@ -14,6 +14,7 @@ pub mod events;
 pub mod identity;
 pub mod log;
 pub mod text;
+pub mod trunk;
 
 pub use authority::{Actor, Policy};
 pub use cas::{Cas, LocalBackend};

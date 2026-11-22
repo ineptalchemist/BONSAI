@@ -25,6 +25,31 @@ pub struct Topic {
     pub see_also: HashSet<String>,
 }
 
+impl Topic {
+    /// Every topic above this one, transitively (computed on read, D7).
+    pub fn ancestors(&self, topics: &HashMap<String, Topic>) -> HashSet<String> {
+        let mut parents: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (topic_id, topic) in topics {
+            for child in &topic.subtopics {
+                parents.entry(child.as_str()).or_default().push(topic_id.as_str());
+            }
+        }
+        let mut found: HashSet<String> = HashSet::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+        seen.insert(self.id.as_str());
+        let mut stack = vec![self.id.as_str()];
+        while let Some(node) = stack.pop() {
+            for parent in parents.get(node).into_iter().flatten() {
+                if seen.insert(parent) {
+                    found.insert((*parent).to_string());
+                    stack.push(parent);
+                }
+            }
+        }
+        found
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Artifact {
     pub digest: String,
@@ -94,7 +119,7 @@ pub struct Provenance {
     pub note: Option<String>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Fold {
     pub seq: u64,
     pub topics: HashMap<String, Topic>,
@@ -337,6 +362,26 @@ impl Default for Provenance {
             note: None,
         }
     }
+}
+
+/// Provenance for one specific event (e.g. a superseded fact-history row).
+pub fn event_provenance(log: &Log, event: &Event) -> Provenance {
+    let mut approval: Option<Event> = None;
+    for candidate in log.events() {
+        if candidate.event_type == EventType::Approval
+            && candidate.payload.get("event").and_then(Value::as_str)
+                == Some(event.hash.as_str())
+        {
+            approval = Some(candidate);
+            break;
+        }
+    }
+    let proposal = approval
+        .as_ref()
+        .and_then(|a| a.payload.get("proposal"))
+        .and_then(Value::as_str)
+        .and_then(|p| log.get_by_hash(p));
+    derive_provenance(event, approval.as_ref(), proposal.as_ref())
 }
 
 /// Fold the log prefix ``[0..seq]`` (inclusive); ``seq=None`` folds all of it.

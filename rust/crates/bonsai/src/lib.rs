@@ -1,13 +1,206 @@
 //! bonsai: the read/write contract facade — the only surface a consumer
-//! couples to (port plan SS3, SS6). The CLI is a thin shell over this library
-//! so `bonsai-watch` and the CLI share operations (e.g. `refresh`).
-//!
-//! Port slice 5 (port plan SS8). Pre-cutover, the write side carries the
-//! safety rail: writes are refused against stores not marked as scratch
-//! (port plan SS16).
+//! (taproot) couples to. Read side: ``fold``, ``resolve``, ``verify``,
+//! ``verify_checkpoint``, plus the derived ``search``/``recall``. Write side:
+//! ``put``, ``append`` — the gate decides, a consumer forwards. The CLI is a
+//! thin shell over this library so it and ``bonsai-watch`` share operations.
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use bonsai_projection::checkpoint::{save_checkpoint, verify_checkpoint};
+use bonsai_projection::fold::{fold, Fold};
+use bonsai_projection::checkpoint::fold_to_json;
+use bonsai_retrieval::recall::{recall as recall_records, Rated};
+use bonsai_retrieval::search::{search as search_records, Hit};
+use bonsai_substrate::cas::Cas;
+use bonsai_substrate::events::EventType;
+use bonsai_substrate::log::{AppendResult, Log};
+use serde_json::Value;
+
+/// The read/write split over a CAS and a Log.
+pub struct Contract {
+    cas: Cas,
+    log: Log,
+}
+
+impl Contract {
+    pub fn new(path: impl AsRef<Path>, cas: Cas) -> Contract {
+        Contract {
+            cas: cas.clone(),
+            log: Log::new(path, cas),
+        }
+    }
+
+    pub fn cas(&self) -> &Cas {
+        &self.cas
+    }
+
+    pub fn log(&self) -> &Log {
+        &self.log
+    }
+
+    // ------------------------------------------------------------ read side
+
+    /// The fold of the log prefix ``[0..seq]`` (inclusive); None folds all.
+    pub fn fold(&self, seq: Option<u64>) -> Fold {
+        fold(&self.log, seq)
+    }
+
+    /// The fold as JSON-native data — the checkpoint's own rendering.
+    pub fn fold_json(&self, seq: Option<u64>) -> Value {
+        fold_to_json(&self.fold(seq))
+    }
+
+    /// The head event's hash, or None on an empty log.
+    pub fn head_hash(&self) -> Option<String> {
+        self.log.head().map(|h| h.hash)
+    }
+
+    /// Serialize a checkpoint of the fold at ``seq`` (default: the whole log).
+    pub fn checkpoint(&self, seq: Option<u64>) -> Vec<u8> {
+        let folded = self.fold(seq);
+        let anchor = if folded.seq == 0 {
+            String::new()
+        } else {
+            self.log.event_at(folded.seq).map(|e| e.hash).unwrap_or_default()
+        };
+        save_checkpoint(&folded, &anchor)
+    }
+
+    /// Bytes for a digest; ``None`` when absent.
+    pub fn resolve(&self, digest: &str) -> Option<Vec<u8>> {
+        self.cas.get(digest).ok()
+    }
+
+    /// The exact sub-slice a span names; ``None`` when absent or out of range.
+    pub fn read_span(&self, hash: &str, offset: usize, length: usize) -> Option<Vec<u8>> {
+        self.cas.read_span(hash, offset, length).ok()
+    }
+
+    /// Whether the chain (and, with ``blobs``, its content) is intact.
+    pub fn verify(&self, blobs: bool) -> bool {
+        if !self.log.verify() {
+            return false;
+        }
+        if !blobs {
+            return true;
+        }
+        let mut digests: HashSet<String> = HashSet::new();
+        for event in self.log.events() {
+            if matches!(event.event_type, EventType::ArtifactArrived | EventType::BeliefAdded) {
+                if let Some(d) = event.payload.get("sha256").and_then(Value::as_str) {
+                    digests.insert(d.to_string());
+                }
+            }
+        }
+        digests.iter().all(|d| self.cas.verify(d))
+    }
+
+    /// Whether a checkpoint matches a fresh re-fold of this log.
+    pub fn verify_checkpoint(&self, data: &[u8]) -> bool {
+        verify_checkpoint(data, &self.log)
+    }
+
+    /// The Trunk's current agent privilege preset (D85).
+    pub fn policy(&mut self) -> &'static str {
+        self.log.policy_preset()
+    }
+
+    /// Whether ``actor`` may author this event under the current policy.
+    pub fn may_write(&mut self, actor: &str, type_: &str, relation: Option<&str>) -> bool {
+        self.log.may_write(actor, type_, relation)
+    }
+
+    /// Find records matching ``query`` in a fixed order; never ranked.
+    #[allow(clippy::too_many_arguments)]
+    pub fn search(
+        &self,
+        query: &str,
+        only: Option<&HashSet<&str>>,
+        kinds: Option<&HashSet<&str>>,
+        origins: Option<&HashSet<&str>>,
+        approved: Option<bool>,
+        match_: &str,
+        any_terms: bool,
+        case_sensitive: bool,
+    ) -> Vec<Hit> {
+        let folded = self.fold(None);
+        let resolve = |d: &str| self.resolve(d);
+        search_records(
+            &folded,
+            &resolve,
+            query,
+            only,
+            kinds,
+            origins,
+            approved,
+            match_,
+            any_terms,
+            case_sensitive,
+        )
+    }
+
+    /// Rank records matching ``query``; candidate generation, not an answer.
+    pub fn recall(
+        &self,
+        query: &str,
+        only: Option<&HashSet<&str>>,
+        kinds: Option<&HashSet<&str>>,
+        require_all: bool,
+    ) -> Vec<Rated> {
+        let folded = self.fold(None);
+        let resolve = |d: &str| self.resolve(d);
+        recall_records(&folded, &resolve, query, only, kinds, require_all)
+    }
+
+    // ----------------------------------------------------------- write side
+
+    /// Store bytes in the CAS; returns the digest.
+    pub fn put(&self, data: &[u8]) -> String {
+        self.cas.put(data)
+    }
+
+    /// Relay a write to the gate. The gate decides; refusals are recorded.
+    pub fn append(&mut self, event: &Value, author: &str) -> AppendResult {
+        self.log.append(event, author)
+    }
+}
+
+pub use bonsai_projection::fold::Fold as ContractFold;
+pub use bonsai_retrieval::search::Hit as SearchHit;
+pub use bonsai_retrieval::recall::Rated as RecallRated;
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use bonsai_substrate::log::AppendResult;
+
+    fn temp_store(name: &str) -> std::path::PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!("bonsai-contract-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
     #[test]
-    fn smoke() {}
+    fn contract_round_trip() {
+        let dir = temp_store("smoke");
+        let cas = Cas::local(dir.join("cas"));
+        let mut contract = Contract::new(dir.join("log.db"), cas);
+        let digest = contract.put(b"hello world");
+        let event = serde_json::json!({
+            "type": "artifact-arrived",
+            "payload": {"sha256": digest, "source_uri": "vault/x.md", "kind": "note"},
+        });
+        match contract.append(&event, "human") {
+            AppendResult::Accept(_) => {}
+            AppendResult::Reject(r) => panic!("unexpected reject: {:?}", r.reason),
+        }
+        assert!(contract.verify(true));
+        assert_eq!(contract.fold(None).artifacts.len(), 1);
+        let cp = contract.checkpoint(None);
+        assert!(contract.verify_checkpoint(&cp));
+        assert_eq!(contract.search("hello", None, None, None, None, "terms", false, false).len(), 1);
+    }
 }
