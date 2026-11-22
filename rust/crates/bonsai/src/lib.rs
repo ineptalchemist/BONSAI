@@ -170,6 +170,9 @@ pub use bonsai_projection::fold::Fold as ContractFold;
 pub use bonsai_retrieval::search::Hit as SearchHit;
 pub use bonsai_retrieval::recall::Rated as RecallRated;
 
+pub mod cli;
+pub mod pyjson;
+
 #[cfg(test)]
 mod tests {
     use super::*;
