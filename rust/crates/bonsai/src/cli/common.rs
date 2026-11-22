@@ -33,7 +33,7 @@ pub fn short(value: &str, full: bool) -> String {
     }
 }
 
-fn registry() -> Result<TrunkRegistry, CliError> {
+pub fn registry() -> Result<TrunkRegistry, CliError> {
     TrunkRegistry::load(None).map_err(|e| CliError(e.to_string()))
 }
 
@@ -99,6 +99,17 @@ pub fn open(root: &Path) -> Contract {
 
 pub fn read_bytes(path: &str) -> Result<Vec<u8>, CliError> {
     std::fs::read(path).map_err(|e| CliError(e.to_string()))
+}
+
+/// Write restored bytes owner-only (0600).
+pub fn write_restored(destination: &str, data: &[u8]) -> Result<(), CliError> {
+    std::fs::write(destination, data).map_err(|e| CliError(e.to_string()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(destination, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
 }
 
 pub fn blob_size(contract: &Contract, digest: &str) -> Result<usize, CliError> {

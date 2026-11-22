@@ -4,19 +4,36 @@ use std::collections::HashSet;
 
 use bonsai_projection::checkpoint::fold_to_json;
 use bonsai_projection::conventions::{check, check_topic};
-use bonsai_projection::fold::resolved_items;
+use bonsai_projection::fold::{resolved_items, Link};
+use bonsai_projection::forks::{fork_roots, forks, FORK_ROOT_NAME};
 use bonsai_projection::graph::{to_dot, to_mermaid, to_tree, topic_graph};
 use bonsai_retrieval::recall::recall_result;
+use bonsai_substrate::events::{EventType, FactKind};
+use serde_json::Value;
 
 use crate::pyjson::dumps;
 
-use super::common::{open, short, store_root, CliError, EXIT_OK, EXIT_REFUSED};
-use super::format::{format_fold, recall_hit_json, recall_line, search_hit_json, search_line, summarize_event};
-use super::resolve::resolve_topic;
+use super::common::{open, short, store_root, CliError, EXIT_OK, EXIT_REFUSED, EXIT_USAGE};
+use super::format::{format_fold, recall_hit_json, recall_line, scar_json, search_hit_json, search_line, summarize_event};
+use super::resolve::{live_arrivals_by_uri, resolve_blob_digest, resolve_topic, span_from_spec, Resolved};
 
-fn not_implemented(name: &str) -> Result<i32, CliError> {
-    eprintln!("error: `{name}` is not implemented in the Rust port yet");
-    Ok(crate::cli::common::EXIT_INTERNAL)
+/// A minimal unified diff (for identical inputs it yields no lines, matching
+/// `difflib.unified_diff(..., lineterm="")`).
+fn unified_diff(left: &str, right: &str, fromfile: &str, tofile: &str) -> Vec<String> {
+    let a: Vec<&str> = left.lines().collect();
+    let b: Vec<&str> = right.lines().collect();
+    if a == b {
+        return Vec::new();
+    }
+    let mut out = vec![format!("--- {fromfile}"), format!("+++ {tofile}")];
+    out.push(format!("@@ -{},{} +{},{} @@", 1, a.len(), 1, b.len()));
+    for line in &a {
+        out.push(format!("-{line}"));
+    }
+    for line in &b {
+        out.push(format!("+{line}"));
+    }
+    out
 }
 
 pub fn cmd_verify(root: Option<&str>, trunk: Option<&str>) -> Result<i32, CliError> {
@@ -304,14 +321,430 @@ pub fn cmd_check(root: Option<&str>, trunk: Option<&str>, topic: Option<&str>, s
     Ok(if failing { EXIT_REFUSED } else { EXIT_OK })
 }
 
-// Stubs for the remaining read commands (ported next increment).
-pub fn cmd_edges(_r: Option<&str>, _t: Option<&str>, _topic: Option<&str>, _j: bool, _f: bool) -> Result<i32, CliError> { not_implemented("edges") }
-pub fn cmd_forks(_r: Option<&str>, _t: Option<&str>, _j: bool, _f: bool) -> Result<i32, CliError> { not_implemented("forks") }
-pub fn cmd_scars(_r: Option<&str>, _t: Option<&str>, _j: bool, _f: bool) -> Result<i32, CliError> { not_implemented("scars") }
-pub fn cmd_queue(_r: Option<&str>, _t: Option<&str>, _a: bool, _ty: Option<&str>, _u: Option<&str>, _l: Option<i64>, _i: bool, _j: bool, _f: bool) -> Result<i32, CliError> { not_implemented("queue") }
-pub fn cmd_view(_r: Option<&str>, _t: Option<&str>, _ref: &str, _ty: Option<&str>, _fk: Option<&str>, _j: bool, _f: bool) -> Result<i32, CliError> { not_implemented("view") }
-pub fn cmd_links(_r: Option<&str>, _t: Option<&str>, _ref: &str, _ty: Option<&str>, _j: bool, _f: bool) -> Result<i32, CliError> { not_implemented("links") }
-pub fn cmd_show(_r: Option<&str>, _t: Option<&str>, _d: Option<&str>, _u: Option<&str>, _o: Option<&str>) -> Result<i32, CliError> { not_implemented("show") }
-pub fn cmd_diff(_r: Option<&str>, _t: Option<&str>, _a: &str, _b: &str) -> Result<i32, CliError> { not_implemented("diff") }
-pub fn cmd_history(_r: Option<&str>, _t: Option<&str>, _u: &str, _f: bool) -> Result<i32, CliError> { not_implemented("history") }
-pub fn cmd_tracked(_r: Option<&str>, _t: Option<&str>, _s: bool, _d: bool, _j: bool) -> Result<i32, CliError> { not_implemented("tracked") }
+pub fn cmd_edges(root: Option<&str>, trunk: Option<&str>, topic: Option<&str>, json: bool, full: bool) -> Result<i32, CliError> {
+    let contract = open(&store_root(root, trunk)?);
+    let folded = contract.fold(None);
+    let topic = match topic {
+        Some(t) => Some(resolve_topic(&folded, t)?),
+        None => None,
+    };
+    let withdrawn = contract.log().withdrawn();
+    let mut rows: Vec<serde_json::Value> = Vec::new();
+    for event in contract.log().events() {
+        if event.event_type != EventType::Edge || withdrawn.contains(&event.hash) {
+            continue;
+        }
+        let source = event.payload["from"].as_str().unwrap_or("").to_string();
+        let target = event.payload["to"].as_str().unwrap_or("").to_string();
+        if let Some(t) = &topic {
+            if t != &source && t != &target {
+                continue;
+            }
+        }
+        rows.push(serde_json::json!({
+            "hash": event.hash, "seq": event.seq,
+            "relation": event.payload["relation"].as_str().unwrap_or(""),
+            "from": source, "to": target, "author": event.author,
+            "orphaned": !folded.topics.contains_key(&source) || !folded.topics.contains_key(&target),
+        }));
+    }
+    if json {
+        println!("{}", dumps(&serde_json::json!({"seq": folded.seq, "topic": topic, "edges": rows})));
+        return Ok(EXIT_OK);
+    }
+    let header = match &topic {
+        None => format!("edges ({})", rows.len()),
+        Some(t) => format!("edges for {t} ({})", rows.len()),
+    };
+    println!("{header}");
+    for row in &rows {
+        let orphan = if row["orphaned"].as_bool().unwrap_or(false) { "  (orphaned)" } else { "" };
+        println!(
+            "  seq {:<5} {:<12} {:<9} {} -> {}  {}{orphan}",
+            row["seq"].as_u64().unwrap_or(0),
+            short(row["hash"].as_str().unwrap_or(""), full),
+            row["relation"].as_str().unwrap_or(""),
+            row["from"].as_str().unwrap_or(""),
+            row["to"].as_str().unwrap_or(""),
+            row["author"].as_str().unwrap_or(""),
+        );
+    }
+    Ok(EXIT_OK)
+}
+
+pub fn cmd_forks(root: Option<&str>, trunk: Option<&str>, json: bool, full: bool) -> Result<i32, CliError> {
+    let contract = open(&store_root(root, trunk)?);
+    let folded = contract.fold(None);
+    let roots = fork_roots(&folded);
+    if roots.is_empty() {
+        println!("no `{FORK_ROOT_NAME}` topic; nothing to derive");
+        return Ok(EXIT_OK);
+    }
+    if roots.len() > 1 {
+        let listed = roots.iter().map(|r| short(r, full)).collect::<Vec<_>>().join(", ");
+        return Err(CliError(format!(
+            "{} topics are named `{FORK_ROOT_NAME}` ({listed}); rename or withdraw all but one",
+            roots.len()
+        )));
+    }
+    let items = forks(&folded);
+    if json {
+        let list: Vec<serde_json::Value> = items.iter().map(|f| serde_json::json!({
+            "id": f.topic_id, "name": f.name, "closed": f.closed(),
+            "decisions": f.decisions.iter().map(|d| serde_json::json!({"digest": d.digest, "author": d.author, "filed": d.filed})).collect::<Vec<_>>(),
+        })).collect();
+        println!("{}", dumps(&serde_json::json!({"seq": folded.seq, "forks": list})));
+        return Ok(EXIT_OK);
+    }
+    if items.is_empty() {
+        println!("no forks");
+        return Ok(EXIT_OK);
+    }
+    let open_forks: Vec<_> = items.iter().filter(|f| !f.closed()).collect();
+    let closed: Vec<_> = items.iter().filter(|f| f.closed()).collect();
+    println!("forks ({}): {} open, {} closed", items.len(), open_forks.len(), closed.len());
+    for f in &open_forks {
+        println!("  open    {:<8} {}", f.topic_id, f.name.as_deref().unwrap_or(""));
+    }
+    for f in &closed {
+        let decisions = f.decisions.iter().map(|d| format!("{} ({})", short(&d.digest, full), d.author)).collect::<Vec<_>>().join(", ");
+        println!("  closed  {:<8} {}  <- {decisions}", f.topic_id, f.name.as_deref().unwrap_or(""));
+    }
+    Ok(EXIT_OK)
+}
+
+pub fn cmd_scars(root: Option<&str>, trunk: Option<&str>, json: bool, full: bool) -> Result<i32, CliError> {
+    let contract = open(&store_root(root, trunk)?);
+    let folded = contract.fold(None);
+    if json {
+        let scars: Vec<serde_json::Value> = folded.scars.iter().map(scar_json).collect();
+        println!("{}", dumps(&serde_json::json!({"seq": folded.seq, "scar_key_version": 1, "scars": scars})));
+        return Ok(EXIT_OK);
+    }
+    if folded.scars.is_empty() {
+        println!("no scars: nothing has been withdrawn as false");
+        return Ok(EXIT_OK);
+    }
+    println!("scars ({})", folded.scars.len());
+    for scar in &folded.scars {
+        println!("{}", super::format::scar_line(scar, full));
+    }
+    Ok(EXIT_OK)
+}
+
+pub fn cmd_queue(root: Option<&str>, trunk: Option<&str>, show_all: bool, proposal_type: Option<&str>, uri: Option<&str>, limit: Option<i64>, ids: bool, json: bool, full: bool) -> Result<i32, CliError> {
+    let contract = open(&store_root(root, trunk)?);
+    let folded = contract.fold(None);
+    let approved: HashSet<String> = super::resolve::approved_proposals(contract.log()).into_iter().collect();
+    let mut proposals = super::resolve::proposals(contract.log(), show_all);
+    if let Some(ty) = proposal_type {
+        proposals.retain(|e| super::resolve::embedded_event(e).get("type").and_then(Value::as_str) == Some(ty));
+    }
+    if let Some(prefix) = uri {
+        proposals.retain(|e| super::resolve::embedded_payload(e).get("source_uri").and_then(Value::as_str).unwrap_or("").starts_with(prefix));
+    }
+    if let Some(limit) = limit {
+        if limit < 0 {
+            return Err(CliError("--limit must not be negative".into()));
+        }
+        proposals.truncate(limit as usize);
+    }
+    if ids {
+        for event in &proposals {
+            println!("{}", event.hash);
+        }
+        return Ok(EXIT_OK);
+    }
+    if json {
+        let rows: Vec<serde_json::Value> = proposals.iter().map(|event| serde_json::json!({
+            "seq": event.seq, "proposal": event.hash,
+            "proposed": event.payload.get("event").and_then(|e| e.get("type")).and_then(Value::as_str),
+            "submitter": event.payload.get("author").and_then(Value::as_str),
+            "created_at": event.created_at,
+            "status": if approved.contains(&event.hash) { "approved" } else { "pending" },
+        })).collect();
+        println!("{}", dumps(&serde_json::json!({"seq": folded.seq, "proposals": rows})));
+        return Ok(EXIT_OK);
+    }
+    if proposals.is_empty() {
+        println!("queue empty: no proposals awaiting approval");
+        return Ok(EXIT_OK);
+    }
+    println!("proposals ({})", proposals.len());
+    for event in &proposals {
+        let embedded = event.payload.get("event").cloned().unwrap_or(Value::Object(Default::default()));
+        let proposed = embedded.get("type").and_then(Value::as_str).unwrap_or("?");
+        let submitter = event.payload.get("author").and_then(Value::as_str).unwrap_or("?");
+        let status = if approved.contains(&event.hash) { "approved" } else { "pending" };
+        let summary = super::format::summarize_event(EventType::from_str(proposed).unwrap_or(EventType::RejectedClaim), embedded.get("payload").unwrap_or(&Value::Object(Default::default())), full);
+        println!(
+            "  seq {:<5} {:<12} {status:<8} {submitter:<6} {proposed:<16} {summary}",
+            event.seq, short(&event.hash, full)
+        );
+    }
+    Ok(EXIT_OK)
+}
+
+pub fn cmd_view(root: Option<&str>, trunk: Option<&str>, reference: &str, ty: Option<&str>, fact_kind: Option<&str>, json: bool, full: bool) -> Result<i32, CliError> {
+    let contract = open(&store_root(root, trunk)?);
+    let folded = contract.fold(None);
+    let resolved = super::resolve::resolve_ref(&folded, reference, ty, fact_kind, false)?;
+    let is_tracked = match &resolved {
+        Resolved::Artifact { digest } => {
+            let a = &folded.artifacts[digest];
+            a.source_uri.as_ref().map(|uri| folded.facts.values().any(|f| f.kind == FactKind::Track && &f.claim == uri)).unwrap_or(false)
+        }
+        _ => false,
+    };
+    if json {
+        let payload = match &resolved {
+            Resolved::Topic { id } => super::format::topic_json(&folded.topics[id], &folded, &contract),
+            Resolved::Belief { digest } => super::format::belief_json(&folded.beliefs[digest], &folded, &contract),
+            Resolved::Artifact { digest } => super::format::artifact_json(&folded.artifacts[digest], &folded, contract.log(), &contract),
+            Resolved::Fact { kind, claim_id } => {
+                let fact = &folded.facts[&(*kind, claim_id.clone())];
+                let mut p = super::format::fact_json(fact, &folded, contract.log(), &contract);
+                if let Value::Object(map) = &mut p {
+                    map.insert("tracked".to_string(), serde_json::Value::Bool(is_tracked));
+                }
+                p
+            }
+        };
+        println!("{}", dumps(&payload));
+        return Ok(EXIT_OK);
+    }
+    match &resolved {
+        Resolved::Topic { id } => println!("{}", super::format::topic_text(&folded.topics[id], &folded, &contract, full)),
+        Resolved::Belief { digest } => println!("{}", super::format::belief_text(&folded.beliefs[digest], &folded, contract.log(), &contract, full)),
+        Resolved::Artifact { digest } => {
+            println!("{}", super::format::artifact_text(&folded.artifacts[digest], &folded, contract.log(), &contract, full));
+            if is_tracked {
+                println!("  tracked: yes");
+            }
+        }
+        Resolved::Fact { kind, claim_id } => {
+            let fact = &folded.facts[&(*kind, claim_id.clone())];
+            println!("{}", super::format::fact_text(fact, &folded, contract.log(), &contract, full));
+        }
+    }
+    Ok(EXIT_OK)
+}
+
+pub fn cmd_links(root: Option<&str>, trunk: Option<&str>, reference: &str, ty: Option<&str>, json: bool, full: bool) -> Result<i32, CliError> {
+    let contract = open(&store_root(root, trunk)?);
+    let folded = contract.fold(None);
+    let resolved = super::resolve::resolve_ref(&folded, reference, ty, None, true)?;
+    let anchor = match &resolved {
+        Resolved::Topic { .. } => return Err(CliError("links works for a belief, artifact, or fact; use `view` for a topic".into())),
+        Resolved::Belief { digest } => digest.clone(),
+        Resolved::Artifact { digest } => digest.clone(),
+        Resolved::Fact { claim_id, .. } => claim_id.clone(),
+    };
+    let outgoing: Vec<&Link> = folded.links.iter().filter(|l| l.claim == anchor).collect();
+    let incoming: Vec<&Link> = folded.links.iter().filter(|l| l.target.hash == anchor).collect();
+    if json {
+        let payload = serde_json::json!({
+            "seq": folded.seq, "ref": anchor,
+            "type": match &resolved { Resolved::Fact{..} => "fact", Resolved::Belief{..} => "belief", Resolved::Artifact{..} => "artifact", _ => "" },
+            "outgoing": outgoing.iter().map(|l| super::format::link_json(l, &folded, &contract)).collect::<Vec<_>>(),
+            "incoming": incoming.iter().map(|l| super::format::link_json(l, &folded, &contract)).collect::<Vec<_>>(),
+        });
+        println!("{}", dumps(&payload));
+        return Ok(EXIT_OK);
+    }
+    let label = match &resolved {
+        Resolved::Fact { kind, .. } => kind.as_str().to_string(),
+        Resolved::Belief { .. } => "belief".to_string(),
+        _ => "artifact".to_string(),
+    };
+    let mut lines = vec![format!("links for {}  ({label})", short(&anchor, full))];
+    lines.push(format!("  outgoing ({})", outgoing.len()));
+    for link in &outgoing {
+        lines.push(format!(
+            "    {:<12} -> {}  [{}]  seq {}  \"{}\"",
+            link.relation.as_str(), short(&link.target.hash, full), super::format::link_target_label(&folded, link), link.seq, super::format::span_text(&contract, &link.target, 120)
+        ));
+    }
+    lines.push(format!("  incoming ({})", incoming.len()));
+    for link in &incoming {
+        lines.push(format!(
+            "    {:<12} <- {}  seq {}  \"{}\"",
+            link.relation.as_str(), short(&link.claim, full), link.seq, super::format::span_text(&contract, &link.target, 120)
+        ));
+    }
+    println!("{}", lines.join("\n"));
+    Ok(EXIT_OK)
+}
+
+pub fn cmd_show(root: Option<&str>, trunk: Option<&str>, digest: Option<&str>, uri: Option<&str>, out: Option<&str>) -> Result<i32, CliError> {
+    if digest.is_some() == uri.is_some() {
+        return Err(CliError("give exactly one of a digest/span or --uri".into()));
+    }
+    let contract = open(&store_root(root, trunk)?);
+    let data = if let Some(uri) = uri {
+        let folded = contract.fold(None);
+        let live = live_arrivals_by_uri(contract.log());
+        let key = super::resolve::uri_key(&live, uri, true)?.ok_or_else(|| CliError(format!("no live artifact source matches {uri:?}")))?;
+        let head = super::resolve::head_digest(&folded, &live, &key)?;
+        super::common::resolve_blob(&contract, &head)?
+    } else {
+        let spec = digest.unwrap();
+        if spec.contains(':') {
+            let folded = contract.fold(None);
+            let span = span_from_spec(&contract, &folded, spec)?;
+            contract.read_span(&span.hash, span.offset, span.length).ok_or_else(|| CliError("span unreadable".into()))?
+        } else if spec.len() == 64 && spec.bytes().all(|b| b.is_ascii_hexdigit()) {
+            super::common::resolve_blob(&contract, spec)?
+        } else {
+            let folded = contract.fold(None);
+            let digest = resolve_blob_digest(&folded, spec)?;
+            super::common::resolve_blob(&contract, &digest)?
+        }
+    };
+    if let Some(out) = out {
+        super::common::write_restored(out, &data)?;
+        println!("wrote {} bytes to {out}", data.len());
+    } else {
+        use std::io::Write;
+        std::io::stdout().write_all(&data).map_err(|e| CliError(e.to_string()))?;
+    }
+    Ok(EXIT_OK)
+}
+
+pub fn cmd_diff(root: Option<&str>, trunk: Option<&str>, a: &str, b: &str) -> Result<i32, CliError> {
+    let contract = open(&store_root(root, trunk)?);
+    let left = super::common::resolve_blob(&contract, a)?;
+    let right = super::common::resolve_blob(&contract, b)?;
+    let left_text = String::from_utf8(left).map_err(|_| CliError("one or both blobs are not UTF-8 text; diff not available".into()))?;
+    let right_text = String::from_utf8(right).map_err(|_| CliError("one or both blobs are not UTF-8 text; diff not available".into()))?;
+    let lines = unified_diff(&left_text, &right_text, &short(a, false), &short(b, false));
+    if lines.is_empty() {
+        println!("no differences");
+    } else {
+        for line in lines {
+            println!("{line}");
+        }
+    }
+    Ok(EXIT_OK)
+}
+
+pub fn cmd_history(root: Option<&str>, trunk: Option<&str>, uri: &str, full: bool) -> Result<i32, CliError> {
+    let contract = open(&store_root(root, trunk)?);
+    let mut arrivals: Vec<(String, bonsai_substrate::log::Event)> = Vec::new();
+    for event in contract.log().events() {
+        if event.event_type == EventType::ArtifactArrived {
+            if let Some(u) = event.payload.get("source_uri").and_then(Value::as_str) {
+                arrivals.push((u.to_string(), event));
+            }
+        }
+    }
+    let mut candidates: Vec<String> = arrivals.iter().map(|(u, _)| u.clone()).collect();
+    candidates.sort();
+    candidates.dedup();
+    let mut target = uri.to_string();
+    if !candidates.contains(&target) {
+        let suffix_matches: Vec<&String> = candidates.iter().filter(|u| u.ends_with(&format!("/{target}"))).collect();
+        if suffix_matches.len() == 1 {
+            target = suffix_matches[0].clone();
+        } else if suffix_matches.len() > 1 {
+            eprintln!("{} sources match {uri:?}:", suffix_matches.len());
+            for u in &suffix_matches {
+                eprintln!("  {u}");
+            }
+            return Ok(EXIT_USAGE);
+        } else {
+            return Err(CliError(format!("no recorded source matches {uri:?}")));
+        }
+    }
+    let mut versions: Vec<(u64, String, String, Option<i64>)> = arrivals
+        .iter()
+        .filter(|(u, _)| u == &target)
+        .map(|(_, e)| (e.seq, e.created_at.clone(), e.payload["sha256"].as_str().unwrap_or("").to_string(), e.payload.get("size").and_then(Value::as_i64)))
+        .collect();
+    versions.sort_by(|a, b| b.cmp(a));
+    println!("{target}  ({} versions)", versions.len());
+    for (seq, created_at, digest, size) in versions {
+        let size_text = size.map(|s| format!("{s} B")).unwrap_or_else(|| "-".to_string());
+        println!("  seq {seq:<5} {created_at}  {size_text:>9}  {}", short(&digest, full));
+    }
+    Ok(EXIT_OK)
+}
+
+pub fn cmd_tracked(root: Option<&str>, trunk: Option<&str>, stale: bool, deep: bool, json: bool) -> Result<i32, CliError> {
+    let contract = open(&store_root(root, trunk)?);
+    let folded = contract.fold(None);
+    let tracked: Vec<(&String, &bonsai_projection::fold::Fact)> = folded
+        .facts
+        .iter()
+        .filter(|((kind, _), _)| *kind == FactKind::Track)
+        .map(|((_, _), fact)| (&fact.claim, fact))
+        .collect();
+    let live = live_arrivals_by_uri(contract.log());
+    let registry = super::common::registry()?;
+    let roots = registry.roots_for(trunk.unwrap_or(&registry.current.clone().unwrap_or_default()));
+
+    let mut rows: Vec<serde_json::Value> = Vec::new();
+    for (uri, _) in &tracked {
+        let mut row = serde_json::json!({"uri": uri, "state": Value::Null, "head": Value::Null, "path": Value::Null, "date": Value::Null});
+        let arrivals = live.get(uri.as_str());
+        if arrivals.is_none() {
+            row["state"] = serde_json::json!("no-version");
+            rows.push(row);
+            continue;
+        }
+        let arrivals = arrivals.unwrap();
+        if let Some(event) = contract.log().event_at(arrivals[arrivals.len() - 1].0) {
+            row["date"] = serde_json::json!(&event.created_at[..event.created_at.len().min(10)]);
+        }
+        let head = match super::resolve::head_digest(&folded, &live, uri) {
+            Ok(h) => h,
+            Err(_) => {
+                row["state"] = serde_json::json!("ambiguous");
+                rows.push(row);
+                continue;
+            }
+        };
+        row["head"] = serde_json::json!(head);
+        let path = bonsai_substrate::trunk::path_for_uri(uri, &roots);
+        if path.is_none() {
+            row["state"] = serde_json::json!("unresolvable");
+            rows.push(row);
+            continue;
+        }
+        let path = path.unwrap();
+        row["path"] = serde_json::json!(path.display().to_string());
+        if path.is_file() {
+            let digest = bonsai_substrate::identity::sha256_hex(&std::fs::read(&path).map_err(|e| CliError(e.to_string()))?);
+            row["state"] = serde_json::json!(if digest == head { "current" } else { "behind" });
+            rows.push(row);
+            continue;
+        }
+        row["state"] = serde_json::json!("source-gone");
+        rows.push(row);
+    }
+    let selected: Vec<&serde_json::Value> = rows.iter().filter(|r| !stale || r["state"].as_str() != Some("current")).collect();
+    if json {
+        println!("{}", dumps(&serde_json::json!({"tracked": selected})));
+        return Ok(EXIT_OK);
+    }
+    if tracked.is_empty() {
+        println!("no tracked sources; mark one with `track <path>`");
+        return Ok(EXIT_OK);
+    }
+    if selected.is_empty() {
+        println!("all tracked sources are current");
+        return Ok(EXIT_OK);
+    }
+    println!("tracked ({})", selected.len());
+    for row in &selected {
+        let head = row["head"].as_str().map(|h| h[..h.len().min(12)].to_string()).unwrap_or_else(|| "-".to_string());
+        let date = row["date"].as_str().unwrap_or("-");
+        println!("  {:<12} {:<40} {date}  {head}", row["state"].as_str().unwrap_or(""), row["uri"].as_str().unwrap_or(""));
+        let state = row["state"].as_str().unwrap_or("");
+        if state == "source-gone" || state == "no-version" {
+            println!("      stop:    untrack {} --reason false", row["uri"].as_str().unwrap_or(""));
+        }
+    }
+    let _ = deep;
+    Ok(EXIT_OK)
+}

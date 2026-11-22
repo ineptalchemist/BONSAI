@@ -45,6 +45,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_events_hash ON events(hash);
 const SELECT: &str =
     "SELECT seq, type, payload, author, prev_hash, hash, created_at FROM events";
 
+/// The store's high-water event seq, read without opening a full ``Log``.
+pub fn event_count(path: impl AsRef<Path>) -> Result<u64, rusqlite::Error> {
+    let conn = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let n: i64 = conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM events", [], |r| r.get(0))?;
+    Ok(n as u64)
+}
+
 /// A chained event. ``created_at`` is wall-clock metadata, deliberately not
 /// chained (and excluded from goldens).
 #[derive(Debug, Clone)]
@@ -221,6 +231,14 @@ impl Log {
                 AppendResult::Accept(Accept { event: chained })
             }
             Err(r) => AppendResult::Reject(self.record_refusal_internal(event, author, r)),
+        }
+    }
+
+    /// Whether a write would be accepted, without appending or recording.
+    pub fn preflight(&mut self, event: &Value, author: &str) -> Option<Reject> {
+        match self.gate(event, author) {
+            Ok(_) => None,
+            Err(r) => Some(r),
         }
     }
 
@@ -894,7 +912,7 @@ impl Log {
         digests
     }
 
-    fn newer_uri_version(
+    pub fn newer_uri_version(
         &self,
         uri: &str,
         after_seq: u64,

@@ -29,6 +29,11 @@ pub fn valid_name(name: &str) -> bool {
     }
 }
 
+/// A source-root label is one clean path component (same shape as a Trunk name).
+pub fn valid_root_label(label: &str) -> bool {
+    valid_name(label)
+}
+
 fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }

@@ -76,7 +76,7 @@ pub fn resolve_topic(folded: &Fold, reference: &str) -> Result<String, CliError>
     Ok(matches[0].clone())
 }
 
-fn uri_key<T>(candidates: &HashMap<String, T>, reference: &str, missing_ok: bool) -> Result<Option<String>, CliError> {
+pub fn uri_key<T>(candidates: &HashMap<String, T>, reference: &str, missing_ok: bool) -> Result<Option<String>, CliError> {
     if candidates.contains_key(reference) {
         return Ok(Some(reference.to_string()));
     }
@@ -130,7 +130,7 @@ fn live_item_ids(folded: &Fold, artifacts_only: bool) -> Vec<String> {
     ids
 }
 
-fn match_digest_prefix(candidates: &[String], reference: &str, noun: &str) -> Result<String, CliError> {
+pub fn match_digest_prefix(candidates: &[String], reference: &str, noun: &str) -> Result<String, CliError> {
     let lowered = reference.to_lowercase();
     let mut matches: Vec<String> = candidates
         .iter()
@@ -174,7 +174,15 @@ pub fn live_arrivals_by_uri(log: &Log) -> HashMap<String, Vec<(u64, String)>> {
     out
 }
 
-fn head_digest(folded: &Fold, live: &HashMap<String, Vec<(u64, String)>>, uri: &str) -> Result<String, CliError> {
+/// The most recent *live* arrival digest per source_uri.
+pub fn latest_arrivals(log: &Log) -> HashMap<String, String> {
+    live_arrivals_by_uri(log)
+        .into_iter()
+        .map(|(uri, arrivals)| (uri, arrivals.last().unwrap().1.clone()))
+        .collect()
+}
+
+pub fn head_digest(folded: &Fold, live: &HashMap<String, Vec<(u64, String)>>, uri: &str) -> Result<String, CliError> {
     let arrivals = live.get(uri).ok_or_else(|| CliError(format!("no live artifact for source uri {uri:?}")))?;
     let mut digests: Vec<&String> = arrivals.iter().map(|(_, d)| d).collect();
     digests.dedup();
@@ -458,4 +466,58 @@ pub fn resolve_ref(
         }
         _ => unreachable!(),
     }
+}
+
+/// The pending proposal event hash named by exactly one selector.
+pub fn resolve_proposal(
+    log: &Log,
+    proposal: Option<&str>,
+    uri: Option<&str>,
+    digest: Option<&str>,
+    last: bool,
+) -> Result<String, CliError> {
+    if let Some(proposal) = proposal {
+        return resolve_event_hash(log, proposal);
+    }
+    let pending = proposals(log, false);
+    if pending.is_empty() {
+        return Err(CliError("queue empty: no proposals awaiting approval".into()));
+    }
+    if last {
+        return Ok(pending.last().unwrap().hash.clone());
+    }
+    if let Some(uri) = uri {
+        let mut by_uri: HashMap<String, Vec<Event>> = HashMap::new();
+        for event in &pending {
+            if let Some(source) = embedded_payload(event).get("source_uri").and_then(Value::as_str) {
+                by_uri.entry(source.to_string()).or_default().push(event.clone());
+            }
+        }
+        let keys: HashMap<String, ()> = by_uri.keys().map(|k| (k.clone(), ())).collect();
+        let key = uri_key(&keys, uri, true)?.ok_or_else(|| CliError(format!("no pending proposal carries a source uri matching {uri:?}")))?;
+        let matches = &by_uri[&key];
+        if matches.len() > 1 {
+            let mut lines = vec![format!("{} pending proposals carry {key:?}; approve by hash:", matches.len())];
+            lines.extend(matches.iter().map(|e| format!("  {}  seq {}", &e.hash[..12], e.seq)));
+            return Err(CliError(lines.join("\n")));
+        }
+        return Ok(matches[0].hash.clone());
+    }
+    if let Some(digest) = digest {
+        let wanted = digest.to_lowercase();
+        let matches: Vec<&Event> = pending
+            .iter()
+            .filter(|e| embedded_payload(e).get("sha256").and_then(Value::as_str).map(|s| s.starts_with(&wanted)).unwrap_or(false))
+            .collect();
+        if matches.is_empty() {
+            return Err(CliError(format!("no pending proposal carries a digest matching {digest:?}")));
+        }
+        if matches.len() > 1 {
+            let mut lines = vec![format!("{} pending proposals match {digest:?}; pass more characters:", matches.len())];
+            lines.extend(matches.iter().map(|e| format!("  {}  seq {}", &e.hash[..12], e.seq)));
+            return Err(CliError(lines.join("\n")));
+        }
+        return Ok(matches[0].hash.clone());
+    }
+    Err(CliError("name the proposal once: a hash, --uri, --digest, or --last".into()))
 }
