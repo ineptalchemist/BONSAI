@@ -66,7 +66,7 @@ pub enum Command {
         topic: String,
         item: Option<String>,
         #[arg(long)] under: Vec<String>,
-        #[arg(long, name = "except")] except: Vec<String>,
+        #[arg(long = "except")] except: Vec<String>,
         #[arg(long)] dry_run: bool,
     },
     Unlink {
@@ -102,7 +102,7 @@ pub enum Command {
     Scars { #[arg(long)] json: bool, #[arg(long)] full: bool },
     Queue {
         #[arg(long)] all: bool,
-        #[arg(long, name = "type")] proposal_type: Option<String>,
+        #[arg(long = "type")] proposal_type: Option<String>,
         #[arg(long)] uri: Option<String>,
         #[arg(long)] limit: Option<i64>,
         #[arg(long)] ids: bool,
@@ -119,7 +119,7 @@ pub enum Command {
         #[arg(long)] kind: Option<String>,
         #[arg(long)] note: Option<String>,
         #[arg(long)] batch: bool,
-        #[arg(long, name = "type")] ty: Option<String>,
+        #[arg(long = "type")] ty: Option<String>,
         #[arg(long)] limit: Option<i64>,
         #[arg(long)] dry_run: bool,
         #[arg(long)] plan: Option<String>,
@@ -127,21 +127,21 @@ pub enum Command {
     },
     View {
         reference: String,
-        #[arg(long, name = "type")] ty: Option<String>,
+        #[arg(long = "type")] ty: Option<String>,
         #[arg(long)] fact_kind: Option<String>,
         #[arg(long)] json: bool,
         #[arg(long)] full: bool,
     },
     Links {
         reference: String,
-        #[arg(long, name = "type")] ty: Option<String>,
+        #[arg(long = "type")] ty: Option<String>,
         #[arg(long)] json: bool,
         #[arg(long)] full: bool,
     },
     Names { name: Option<String>, #[arg(long)] json: bool },
     Search {
         query: String,
-        #[arg(long, name = "in")] only: Vec<String>,
+        #[arg(long = "in")] only: Vec<String>,
         #[arg(long)] origin: Vec<String>,
         #[arg(long)] approved: bool,
         #[arg(long)] unapproved: bool,
@@ -156,7 +156,7 @@ pub enum Command {
     Recall {
         query: String,
         #[arg(long)] all: bool,
-        #[arg(long, name = "in")] only: Vec<String>,
+        #[arg(long = "in")] only: Vec<String>,
         #[arg(long)] kind: Vec<String>,
         #[arg(long, default_value = "50")] limit: i64,
         #[arg(long)] json: bool,
@@ -236,7 +236,7 @@ fn dispatch(cli: Cli) -> Result<i32, CliError> {
         Plant { name, path } => Ok(write::cmd_plant(&name, path.as_deref())),
         Climb { name, json } => Ok(write::cmd_climb(name.as_deref(), json)),
         Chop { name, delete, force } => Ok(write::cmd_chop(&name, delete, force)),
-        Roots { action, label, path, json } => Ok(write::cmd_roots(action.as_deref(), label.as_deref(), path.as_deref(), json)),
+        Roots { action, label, path, json } => Ok(write::cmd_roots(root, trunk, action.as_deref(), label.as_deref(), path.as_deref(), json)),
         Arrive { file, uri, mime, kind, supersedes, no_supersede } => {
             Ok(write::cmd_arrive(root, trunk, author, &file, uri.as_deref(), mime.as_deref(), kind.as_deref(), supersedes.as_deref(), no_supersede))
         }

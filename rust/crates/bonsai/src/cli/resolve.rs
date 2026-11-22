@@ -3,6 +3,7 @@
 //! ambiguity rather than guessing.
 
 use std::collections::HashMap;
+use bonsai_substrate::identity::py_repr_str;
 
 use bonsai_projection::fold::{Artifact, Fold};
 use bonsai_substrate::events::{EventType, FactKind, RejectReason};
@@ -65,11 +66,12 @@ pub fn resolve_topic(folded: &Fold, reference: &str) -> Result<String, CliError>
     }
     let matches = topic_matches(folded, reference);
     if matches.is_empty() {
-        return Err(CliError(format!("no topic matches {reference:?}")));
+        return Err(CliError(format!("no topic matches {}", py_repr_str(reference))));
     }
     if matches.len() > 1 {
         return Err(CliError(format!(
-            "ambiguous topic {reference:?}; candidates: {}",
+            "ambiguous topic {}; candidates: {}",
+            py_repr_str(reference),
             matches.join(", ")
         )));
     }
@@ -88,7 +90,7 @@ pub fn uri_key<T>(candidates: &HashMap<String, T>, reference: &str, missing_ok: 
     let mut suffix = suffix;
     suffix.sort();
     if suffix.len() > 1 {
-        let mut lines = vec![format!("{} source uris match {reference:?}:", suffix.len())];
+        let mut lines = vec![format!("{} source uris match {}:", suffix.len(), py_repr_str(reference))];
         lines.extend(suffix.iter().map(|uri| format!("  {uri}")));
         lines.push("pass the full uri".to_string());
         return Err(CliError(lines.join("\n")));
@@ -97,7 +99,7 @@ pub fn uri_key<T>(candidates: &HashMap<String, T>, reference: &str, missing_ok: 
         if missing_ok {
             return Ok(None);
         }
-        return Err(CliError(format!("no live artifact source matches {reference:?}")));
+        return Err(CliError(format!("no live artifact source matches {}", py_repr_str(reference))));
     }
     Ok(Some(suffix[0].clone()))
 }
@@ -142,11 +144,12 @@ pub fn match_digest_prefix(candidates: &[String], reference: &str, noun: &str) -
         return Ok(matches[0].clone());
     }
     if matches.is_empty() {
-        return Err(CliError(format!("no live {noun} digest matches {reference:?}")));
+        return Err(CliError(format!("no live {noun} digest matches {}", py_repr_str(reference))));
     }
     let mut lines = vec![format!(
-        "{} live {noun} digests match {reference:?}; pass more characters:",
-        matches.len()
+        "{} live {noun} digests match {}; pass more characters:",
+        matches.len(),
+        py_repr_str(reference)
     )];
     lines.extend(matches.iter().map(|d| format!("  {d}")));
     Err(CliError(lines.join("\n")))
@@ -183,7 +186,7 @@ pub fn latest_arrivals(log: &Log) -> HashMap<String, String> {
 }
 
 pub fn head_digest(folded: &Fold, live: &HashMap<String, Vec<(u64, String)>>, uri: &str) -> Result<String, CliError> {
-    let arrivals = live.get(uri).ok_or_else(|| CliError(format!("no live artifact for source uri {uri:?}")))?;
+    let arrivals = live.get(uri).ok_or_else(|| CliError(format!("no live artifact for source uri {}", py_repr_str(uri))))?;
     let mut digests: Vec<&String> = arrivals.iter().map(|(_, d)| d).collect();
     digests.dedup();
     let current: Vec<&String> = digests
@@ -194,14 +197,14 @@ pub fn head_digest(folded: &Fold, live: &HashMap<String, Vec<(u64, String)>>, ur
         return Ok(current[0].clone());
     }
     if current.len() > 1 {
-        let mut lines = vec![format!("{} current heads for {uri:?}; pass a digest:", current.len())];
+        let mut lines = vec![format!("{} current heads for {}; pass a digest:", current.len(), py_repr_str(uri))];
         lines.extend(current.iter().map(|d| format!("  {d}")));
         lines.push("view/history show the versions".to_string());
         return Err(CliError(lines.join("\n")));
     }
     let latest = arrivals.last().map(|(_, d)| d.clone()).unwrap();
     if !folded.artifacts.contains_key(&latest) {
-        return Err(CliError(format!("no live artifact for source uri {uri:?}")));
+        return Err(CliError(format!("no live artifact for source uri {}", py_repr_str(uri))));
     }
     Ok(latest)
 }
@@ -227,7 +230,7 @@ pub fn resolve_item(
         }
     }
     let kinds = if artifacts_only { "artifact" } else { "artifact, belief, or fact" };
-    Err(CliError(format!("unresolved item: no live {kinds} matches {reference:?}")))
+    Err(CliError(format!("unresolved item: no live {kinds} matches {}", py_repr_str(reference))))
 }
 
 pub fn resolve_event_hash(log: &Log, spec: &str) -> Result<String, CliError> {
@@ -235,7 +238,7 @@ pub fn resolve_event_hash(log: &Log, spec: &str) -> Result<String, CliError> {
         return Ok(spec.to_string());
     }
     if !is_hex_prefix(spec) {
-        return Err(CliError(format!("not an event hash or unique prefix: {spec:?}")));
+        return Err(CliError(format!("not an event hash or unique prefix: {}", py_repr_str(spec))));
     }
     let lowered = spec.to_lowercase();
     let mut matches: Vec<String> = log
@@ -249,9 +252,9 @@ pub fn resolve_event_hash(log: &Log, spec: &str) -> Result<String, CliError> {
         return Ok(matches[0].clone());
     }
     if matches.is_empty() {
-        return Err(CliError(format!("no event hash starts with {spec:?}")));
+        return Err(CliError(format!("no event hash starts with {}", py_repr_str(spec))));
     }
-    let mut lines = vec![format!("{} event hashes start with {spec:?}; pass more characters:", matches.len())];
+    let mut lines = vec![format!("{} event hashes start with {}; pass more characters:", matches.len(), py_repr_str(spec))];
     lines.extend(matches.iter().map(|h| format!("  {h}")));
     Err(CliError(lines.join("\n")))
 }
@@ -261,7 +264,7 @@ pub fn resolve_blob_digest(folded: &Fold, spec: &str) -> Result<String, CliError
         return Ok(spec.to_string());
     }
     if !is_hex_prefix(spec) {
-        return Err(CliError(format!("not a digest or unique digest prefix: {spec:?}")));
+        return Err(CliError(format!("not a digest or unique digest prefix: {}", py_repr_str(spec))));
     }
     let mut candidates: Vec<String> = folded.artifacts.keys().cloned().collect();
     candidates.extend(folded.beliefs.keys().cloned());
@@ -276,9 +279,9 @@ pub fn resolve_blob_digest(folded: &Fold, spec: &str) -> Result<String, CliError
         return Ok(matches[0].clone());
     }
     if matches.is_empty() {
-        return Err(CliError(format!("no live artifact or belief digest starts with {spec:?}")));
+        return Err(CliError(format!("no live artifact or belief digest starts with {}", py_repr_str(spec))));
     }
-    let mut lines = vec![format!("{} live digests start with {spec:?}; pass more characters:", matches.len())];
+    let mut lines = vec![format!("{} live digests start with {}; pass more characters:", matches.len(), py_repr_str(spec))];
     lines.extend(matches.iter().map(|d| format!("  {d}")));
     Err(CliError(lines.join("\n")))
 }
@@ -286,16 +289,16 @@ pub fn resolve_blob_digest(folded: &Fold, spec: &str) -> Result<String, CliError
 pub fn span_from_spec(contract: &Contract, folded: &Fold, spec: &str) -> Result<Span, CliError> {
     let parts: Vec<&str> = spec.split(':').collect();
     if parts.len() > 3 {
-        return Err(CliError(format!("bad span {spec:?} (expected HASH[:OFFSET[:LENGTH]])")));
+        return Err(CliError(format!("bad span {} (expected HASH[:OFFSET[:LENGTH]])", py_repr_str(spec))));
     }
     let digest = resolve_blob_digest(folded, parts[0])?;
     let offset = if parts.len() > 1 && !parts[1].is_empty() {
-        parts[1].parse::<i64>().map_err(|_| CliError(format!("bad span {spec:?} (offsets must be integers)")))?
+        parts[1].parse::<i64>().map_err(|_| CliError(format!("bad span {} (offsets must be integers)", py_repr_str(spec))))?
     } else {
         0
     };
     let length = if parts.len() > 2 && !parts[2].is_empty() {
-        Some(parts[2].parse::<i64>().map_err(|_| CliError(format!("bad span {spec:?} (offsets must be integers)")))?)
+        Some(parts[2].parse::<i64>().map_err(|_| CliError(format!("bad span {} (offsets must be integers)", py_repr_str(spec))))?)
     } else {
         None
     };
@@ -441,14 +444,14 @@ pub fn resolve_ref(
     }
 
     if matches.len() > 1 {
-        return Err(CliError(format!("ambiguous reference {reference:?}")));
+        return Err(CliError(format!("ambiguous reference {}", py_repr_str(reference))));
     }
     if matches.is_empty() {
         let wanted = match effective_hint {
             Some(k) => format!("no {k} matches"),
             None => "no record matches".to_string(),
         };
-        return Err(CliError(format!("{wanted} {reference:?}")));
+        return Err(CliError(format!("{wanted} {}", py_repr_str(reference))));
     }
     match matches[0].0.as_str() {
         "topic" => Ok(Resolved::Topic { id: matches[0].1.clone() }),
@@ -462,7 +465,7 @@ pub fn resolve_ref(
                     return Ok(Resolved::Fact { kind: *kind, claim_id });
                 }
             }
-            Err(CliError(format!("no fact matches {reference:?}")))
+            Err(CliError(format!("no fact matches {}", py_repr_str(reference))))
         }
         _ => unreachable!(),
     }
@@ -494,10 +497,10 @@ pub fn resolve_proposal(
             }
         }
         let keys: HashMap<String, ()> = by_uri.keys().map(|k| (k.clone(), ())).collect();
-        let key = uri_key(&keys, uri, true)?.ok_or_else(|| CliError(format!("no pending proposal carries a source uri matching {uri:?}")))?;
+        let key = uri_key(&keys, uri, true)?.ok_or_else(|| CliError(format!("no pending proposal carries a source uri matching {}", py_repr_str(uri))))?;
         let matches = &by_uri[&key];
         if matches.len() > 1 {
-            let mut lines = vec![format!("{} pending proposals carry {key:?}; approve by hash:", matches.len())];
+            let mut lines = vec![format!("{} pending proposals carry {}; approve by hash:", matches.len(), py_repr_str(key))];
             lines.extend(matches.iter().map(|e| format!("  {}  seq {}", &e.hash[..12], e.seq)));
             return Err(CliError(lines.join("\n")));
         }
@@ -510,10 +513,10 @@ pub fn resolve_proposal(
             .filter(|e| embedded_payload(e).get("sha256").and_then(Value::as_str).map(|s| s.starts_with(&wanted)).unwrap_or(false))
             .collect();
         if matches.is_empty() {
-            return Err(CliError(format!("no pending proposal carries a digest matching {digest:?}")));
+            return Err(CliError(format!("no pending proposal carries a digest matching {}", py_repr_str(digest))));
         }
         if matches.len() > 1 {
-            let mut lines = vec![format!("{} pending proposals match {digest:?}; pass more characters:", matches.len())];
+            let mut lines = vec![format!("{} pending proposals match {}; pass more characters:", matches.len(), py_repr_str(digest))];
             lines.extend(matches.iter().map(|e| format!("  {}  seq {}", &e.hash[..12], e.seq)));
             return Err(CliError(lines.join("\n")));
         }

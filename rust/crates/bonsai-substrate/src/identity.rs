@@ -230,7 +230,8 @@ impl Span {
 ///
 /// Used to match the reference's ``{x!r}`` interpolations in gate detail
 /// strings (an author or an event type). Printable non-ASCII stays literal.
-pub fn py_repr_str(s: &str) -> String {
+pub fn py_repr_str(s: impl AsRef<str>) -> String {
+    let s = s.as_ref();
     let mut out = String::with_capacity(s.len() + 2);
     out.push('\'');
     for c in s.chars() {

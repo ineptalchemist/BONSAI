@@ -164,13 +164,31 @@ impl Contract {
     pub fn append(&mut self, event: &Value, author: &str) -> AppendResult {
         self.log.append(event, author)
     }
+
+    /// Whether a write would be accepted, without appending or recording.
+    pub fn preflight(&mut self, event: &Value, author: &str) -> Option<bonsai_substrate::log::Reject> {
+        self.log.preflight(event, author)
+    }
+
+    /// Record an approval-preflight refusal the caller determined.
+    pub fn record_refusal(
+        &mut self,
+        event: &Value,
+        author: &str,
+        reason: bonsai_substrate::events::RejectReason,
+        detail: Option<&str>,
+    ) -> AppendResult {
+        self.log.record_refusal(event, author, reason, detail)
+    }
 }
 
 pub use bonsai_projection::fold::Fold as ContractFold;
 pub use bonsai_retrieval::search::Hit as SearchHit;
 pub use bonsai_retrieval::recall::Rated as RecallRated;
+pub use bonsai_substrate::trunk::{default_config_path, TrunkRegistry};
 
 pub mod cli;
+pub mod ops;
 pub mod pyjson;
 
 #[cfg(test)]

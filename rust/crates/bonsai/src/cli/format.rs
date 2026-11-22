@@ -5,7 +5,7 @@ use bonsai_projection::fold::{
     resolved_items, Fold, Link, Provenance, Scar,
 };
 use bonsai_substrate::events::{EventType, FactKind, LinkRelation};
-use bonsai_substrate::identity::{py_repr_value, Span};
+use bonsai_substrate::identity::{py_repr_str, py_repr_value, Span};
 use bonsai_substrate::log::Log;
 use serde_json::{json, Value};
 
@@ -370,7 +370,7 @@ pub fn format_fold(folded: &Fold, contract: &Contract, full: bool) -> String {
         let mut names: Vec<&String> = folded.names.keys().collect();
         names.sort();
         for name in names {
-            lines.push(format!("  {name:?} -> {}", folded.names[name]));
+            lines.push(format!("  {} -> {}", py_repr_str(name), folded.names[name]));
         }
     }
 

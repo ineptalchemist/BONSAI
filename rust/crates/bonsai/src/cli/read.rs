@@ -1,6 +1,7 @@
 //! Read-only commands: navigation, search, projections, and the log.
 
 use std::collections::HashSet;
+use bonsai_substrate::identity::py_repr_str;
 
 use bonsai_projection::checkpoint::fold_to_json;
 use bonsai_projection::conventions::{check, check_topic};
@@ -124,7 +125,7 @@ pub fn cmd_names(root: Option<&str>, trunk: Option<&str>, name: Option<&str>, js
         let mut names: Vec<(&String, &String)> = folded.names.iter().collect();
         names.sort();
         for (n, id) in names {
-            println!("  {n:?} -> {id}");
+            println!("  {} -> {id}", py_repr_str(&n));
         }
         return Ok(EXIT_OK);
     }
@@ -133,11 +134,11 @@ pub fn cmd_names(root: Option<&str>, trunk: Option<&str>, name: Option<&str>, js
     if target.is_none() {
         let matches = super::resolve::topic_matches(&folded, name);
         if matches.len() > 1 {
-            return Err(CliError(format!("ambiguous name {name:?}; matches topics: {}", matches.join(", "))));
+            return Err(CliError(format!("ambiguous name {}; matches topics: {}", py_repr_str(name), matches.join(", "))));
         }
         target = matches.into_iter().next();
     }
-    let target = target.ok_or_else(|| CliError(format!("no name or topic matches {name:?}")))?;
+    let target = target.ok_or_else(|| CliError(format!("no name or topic matches {}", py_repr_str(name))))?;
     if json {
         println!("{}", dumps(&serde_json::json!({"name": name, "id": target})));
     } else {
@@ -584,7 +585,7 @@ pub fn cmd_show(root: Option<&str>, trunk: Option<&str>, digest: Option<&str>, u
     let data = if let Some(uri) = uri {
         let folded = contract.fold(None);
         let live = live_arrivals_by_uri(contract.log());
-        let key = super::resolve::uri_key(&live, uri, true)?.ok_or_else(|| CliError(format!("no live artifact source matches {uri:?}")))?;
+        let key = super::resolve::uri_key(&live, uri, true)?.ok_or_else(|| CliError(format!("no live artifact source matches {}", py_repr_str(uri))))?;
         let head = super::resolve::head_digest(&folded, &live, &key)?;
         super::common::resolve_blob(&contract, &head)?
     } else {
@@ -647,13 +648,13 @@ pub fn cmd_history(root: Option<&str>, trunk: Option<&str>, uri: &str, full: boo
         if suffix_matches.len() == 1 {
             target = suffix_matches[0].clone();
         } else if suffix_matches.len() > 1 {
-            eprintln!("{} sources match {uri:?}:", suffix_matches.len());
+            eprintln!("{} sources match {}:", suffix_matches.len(), py_repr_str(&uri));
             for u in &suffix_matches {
                 eprintln!("  {u}");
             }
             return Ok(EXIT_USAGE);
         } else {
-            return Err(CliError(format!("no recorded source matches {uri:?}")));
+            return Err(CliError(format!("no recorded source matches {}", py_repr_str(uri))));
         }
     }
     let mut versions: Vec<(u64, String, String, Option<i64>)> = arrivals

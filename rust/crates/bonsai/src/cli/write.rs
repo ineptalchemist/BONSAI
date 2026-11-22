@@ -1,12 +1,14 @@
 //! Writes and store administration.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use bonsai_substrate::identity::py_repr_str;
+use std::path::{Path, PathBuf};
 
+use bonsai_projection::batch::{batch_conflicts, batch_token};
 use bonsai_projection::fold::{lineage_component, membership_key};
 use bonsai_substrate::events::{content_id, identity_projection, EventType, FactKind, RejectReason, NOTE_MAX};
-use bonsai_substrate::identity::{claim_id, sha256_hex};
-use bonsai_substrate::log::{event_count, AppendResult};
+use bonsai_substrate::identity::{canonical_json, claim_id, py_repr_value, sha256_hex};
+use bonsai_substrate::log::{event_count, AppendResult, Log};
 use bonsai_substrate::trunk::{
     default_store_path, path_for_uri, uri_for_path, valid_name, valid_root_label, TrunkRegistry,
 };
@@ -15,16 +17,17 @@ use serde_json::Value;
 use crate::Contract;
 
 use super::common::{
-    author, open, read_bytes, registry, store_root, write, CliError, EXIT_INTERNAL, EXIT_OK,
+    author, open, read_bytes, registry, short, store_root, write, CliError, EXIT_INTERNAL, EXIT_OK,
     EXIT_REFUSED,
 };
 use super::format::summarize_event;
 use super::resolve::{
-    approved_proposals, latest_arrivals, live_arrivals_by_uri, match_digest_prefix, proposal_label,
-    resolve_item, resolve_proposal, resolve_topic, uri_key,
+    approved_proposals, embedded_event, embedded_payload, latest_arrivals, live_arrivals_by_uri,
+    match_digest_prefix, proposal_label, proposals, resolve_item, resolve_proposal, resolve_topic,
+    uri_key,
 };
 
-fn guess_mime(name: &str) -> Option<&'static str> {
+pub fn guess_mime(name: &str) -> Option<&'static str> {
     let ext = name.rsplit('.').next().unwrap_or("").to_lowercase();
     Some(match ext.as_str() {
         "md" | "markdown" => "text/markdown",
@@ -47,10 +50,63 @@ fn guess_mime(name: &str) -> Option<&'static str> {
     })
 }
 
+/// Python ``fnmatch.fnmatch`` for ``*`` and ``?`` (``*`` matches ``/`` too, as
+/// the reference's regex translation does). Character classes are unsupported.
+fn fnmatch(pattern: &str, text: &str) -> bool {
+    fn m(p: &[char], t: &[char]) -> bool {
+        match p.split_first() {
+            None => t.is_empty(),
+            Some(('*', rest)) => (0..=t.len()).any(|i| m(rest, &t[i..])),
+            Some(('?', rest)) => !t.is_empty() && m(rest, &t[1..]),
+            Some((c, rest)) => !t.is_empty() && t[0] == *c && m(rest, &t[1..]),
+        }
+    }
+    m(&pattern.chars().collect::<Vec<_>>(), &text.chars().collect::<Vec<_>>())
+}
+
+/// Walk ``root`` (no symlink descent), skip hidden dirs/files, apply the
+/// include/exclude globs, return matching files in path order.
+fn scan(root: &Path, include: &[String], exclude: &[String]) -> Result<Vec<PathBuf>, CliError> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    fn walk(dir: &Path, root: &Path, include: &[String], exclude: &[String], found: &mut Vec<PathBuf>) -> Result<(), CliError> {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+            .map_err(|e| CliError(e.to_string()))?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .collect();
+        entries.sort();
+        for path in entries {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let symlink = path.is_symlink();
+            if path.is_dir() && !symlink {
+                if name.starts_with('.') {
+                    continue;
+                }
+                walk(&path, root, include, exclude, found)?;
+            } else if path.is_file() && !symlink {
+                let rel = path.strip_prefix(root).map_err(|_| CliError("path".into()))?;
+                let rel_str = rel.to_string_lossy();
+                if rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
+                    continue;
+                }
+                if !include.iter().any(|p| fnmatch(p, &rel_str)) {
+                    continue;
+                }
+                if exclude.iter().any(|p| fnmatch(p, &rel_str)) {
+                    continue;
+                }
+                found.push(path);
+            }
+        }
+        Ok(())
+    }
+    walk(root, root, include, exclude, &mut found)?;
+    Ok(found)
+}
+
 fn parse_scalar(text: &str) -> Result<Value, CliError> {
     match serde_json::from_str::<Value>(text) {
         Ok(Value::Number(n)) if n.as_f64().map(|f| !f.is_finite()).unwrap_or(false) => Err(CliError(
-            format!("{text:?} is not a finite JSON number (quote it to store the literal text)"),
+            format!("{} is not a finite JSON number (quote it to store the literal text)", py_repr_str(text)),
         )),
         Ok(v @ (Value::Null | Value::Bool(_) | Value::String(_) | Value::Number(_))) => Ok(v),
         _ => Ok(Value::String(text.to_string())),
@@ -60,15 +116,15 @@ fn parse_scalar(text: &str) -> Result<Value, CliError> {
 fn parse_cite(contract: &Contract, spec: &str) -> Result<Value, CliError> {
     let parts: Vec<&str> = spec.split(':').collect();
     if parts.len() > 3 {
-        return Err(CliError(format!("bad --cite {spec:?} (expected HASH[:OFFSET[:LENGTH]])")));
+        return Err(CliError(format!("bad --cite {} (expected HASH[:OFFSET[:LENGTH]])", py_repr_str(spec))));
     }
     let offset = if parts.len() > 1 && !parts[1].is_empty() {
-        parts[1].parse::<i64>().map_err(|_| CliError(format!("bad --cite {spec:?} (offsets must be integers)")))?
+        parts[1].parse::<i64>().map_err(|_| CliError(format!("bad --cite {} (offsets must be integers)", py_repr_str(spec))))?
     } else {
         0
     };
     let length = if parts.len() > 2 && !parts[2].is_empty() {
-        Some(parts[2].parse::<i64>().map_err(|_| CliError(format!("bad --cite {spec:?} (offsets must be integers)")))?)
+        Some(parts[2].parse::<i64>().map_err(|_| CliError(format!("bad --cite {} (offsets must be integers)", py_repr_str(spec))))?)
     } else {
         None
     };
@@ -113,7 +169,9 @@ pub fn cmd_init(root: Option<&str>, trunk: Option<&str>) -> i32 {
 
 pub fn cmd_put(root: Option<&str>, trunk: Option<&str>, file: &str) -> i32 {
     match (|| -> Result<_, CliError> {
-        let contract = open(&store_root(root, trunk)?);
+        let r = store_root(root, trunk)?;
+        super::common::write_guard(&r)?;
+        let contract = open(&r);
         let data = read_bytes(file)?;
         println!("{}", contract.put(&data));
         Ok(())
@@ -129,11 +187,11 @@ pub fn cmd_put(root: Option<&str>, trunk: Option<&str>, file: &str) -> i32 {
 pub fn cmd_plant(name: &str, path: Option<&str>) -> i32 {
     match (|| -> Result<_, CliError> {
         if !valid_name(name) {
-            return Err(CliError(format!("invalid Trunk name {name:?} (letters, digits, '.', '_', '-')")));
+            return Err(CliError(format!("invalid Trunk name {} (letters, digits, '.', '_', '-')", py_repr_str(name))));
         }
         let mut registry = registry()?;
         if let Some(existing) = registry.get(name).cloned() {
-            return Err(CliError(format!("a Trunk named {name:?} is already registered at {}", existing.display())));
+            return Err(CliError(format!("a Trunk named {} is already registered at {}", py_repr_str(name), existing.display())));
         }
         let path = match path {
             Some(p) => PathBuf::from(p),
@@ -144,8 +202,8 @@ pub fn cmd_plant(name: &str, path: Option<&str>) -> i32 {
         registry.set_current(name.to_string());
         registry.save().map_err(|e| CliError(e.to_string()))?;
         let n = contract.log().head().map(|h| h.seq).unwrap_or(0);
-        println!("planted {name:?} at {} ({n} events)", path.display());
-        println!("climbed into {name:?}");
+        println!("planted {} at {} ({n} events)", py_repr_str(&name), path.display());
+        println!("climbed into {}", py_repr_str(&name));
         Ok(())
     })() {
         Ok(()) => EXIT_OK,
@@ -160,13 +218,13 @@ pub fn cmd_climb(name: Option<&str>, json: bool) -> i32 {
     match (|| -> Result<_, CliError> {
         let mut registry = registry()?;
         if let Some(name) = name {
-            let path = registry.get(name).cloned().ok_or_else(|| CliError(format!("no Trunk named {name:?}; run `climb` to list them")))?;
+            let path = registry.get(name).cloned().ok_or_else(|| CliError(format!("no Trunk named {}; run `climb` to list them", py_repr_str(name))))?;
             if !path.is_dir() {
-                return Err(CliError(format!("Trunk {name:?} points at a missing directory: {}", path.display())));
+                return Err(CliError(format!("Trunk {} points at a missing directory: {}", py_repr_str(name), path.display())));
             }
             registry.set_current(name.to_string());
             registry.save().map_err(|e| CliError(e.to_string()))?;
-            println!("climbed into {name:?} ({})", path.display());
+            println!("climbed into {} ({})", py_repr_str(&name), path.display());
             return Ok(());
         }
         let mut rows: Vec<(String, PathBuf)> = registry.trunks.iter().map(|(n, p)| (n.clone(), p.clone())).collect();
@@ -206,7 +264,7 @@ pub fn cmd_climb(name: Option<&str>, json: bool) -> i32 {
 pub fn cmd_chop(name: &str, delete: bool, force: bool) -> i32 {
     match (|| -> Result<_, CliError> {
         let mut registry = registry()?;
-        let path = registry.get(name).cloned().ok_or_else(|| CliError(format!("no Trunk named {name:?}")))?;
+        let path = registry.get(name).cloned().ok_or_else(|| CliError(format!("no Trunk named {}", py_repr_str(name))))?;
         if force && !delete {
             return Err(CliError("--force requires --delete".into()));
         }
@@ -218,7 +276,7 @@ pub fn cmd_chop(name: &str, delete: bool, force: bool) -> i32 {
                 return Err(CliError(format!("{} does not look like a bonsai store (no log.db); not deleting", path.display())));
             }
             let events = event_count(path.join("log.db")).map_err(|e| CliError(e.to_string()))?;
-            println!("chopping {name:?} — will permanently delete {} ({events} events)", path.display());
+            println!("chopping {} — will permanently delete {} ({events} events)", py_repr_str(&name), path.display());
             if !force {
                 return Err(CliError(format!("pass --force to confirm deleting {}", path.display())));
             }
@@ -232,13 +290,13 @@ pub fn cmd_chop(name: &str, delete: bool, force: bool) -> i32 {
         registry.save().map_err(|e| CliError(e.to_string()))?;
         if delete {
             std::fs::remove_dir_all(&path).map_err(|e| CliError(format!("could not delete {}: {e}", path.display())))?;
-            println!("chopped {name:?} and deleted {}", path.display());
+            println!("chopped {} and deleted {}", py_repr_str(&name), path.display());
         } else {
-            println!("chopped {name:?} (store left at {})", path.display());
+            println!("chopped {} (store left at {})", py_repr_str(&name), path.display());
         }
         if was_current {
             if let Some(cur) = &registry.current {
-                println!("now in {cur:?}");
+                println!("now in {}", py_repr_str(&cur));
             } else {
                 println!("no Trunks left; bare commands now use the default store (~/.bonsai)");
             }
@@ -253,12 +311,15 @@ pub fn cmd_chop(name: &str, delete: bool, force: bool) -> i32 {
     }
 }
 
-pub fn cmd_roots(action: Option<&str>, label: Option<&str>, path: Option<&str>, json: bool) -> i32 {
+pub fn cmd_roots(root: Option<&str>, trunk: Option<&str>, action: Option<&str>, label: Option<&str>, path: Option<&str>, json: bool) -> i32 {
     match (|| -> Result<_, CliError> {
+        if root.is_some() {
+            return Err(CliError("roots are registered per Trunk; use --trunk, not --root".into()));
+        }
         let mut registry = registry()?;
-        let trunk = registry.current.clone().ok_or_else(|| CliError("no current Trunk; climb into one or pass --trunk".into()))?;
+        let trunk = trunk.map(str::to_string).or_else(|| std::env::var("BONSAI_TRUNK").ok()).or_else(|| registry.current.clone()).ok_or_else(|| CliError("no current Trunk; climb into one or pass --trunk".into()))?;
         if registry.get(&trunk).is_none() {
-            return Err(CliError(format!("no Trunk named {trunk:?}; run `climb` to list them")));
+            return Err(CliError(format!("no Trunk named {}; run `climb` to list them", py_repr_str(trunk))));
         }
         let mapping = registry.roots_for(&trunk);
         if action.is_none() {
@@ -268,10 +329,10 @@ pub fn cmd_roots(action: Option<&str>, label: Option<&str>, path: Option<&str>, 
                 return Ok(());
             }
             if mapping.is_empty() {
-                println!("no roots registered for {trunk:?}; add one: bonsai roots add <label> <path>");
+                println!("no roots registered for {}; add one: bonsai roots add <label> <path>", py_repr_str(&trunk));
                 return Ok(());
             }
-            println!("roots for {trunk:?} ({})", mapping.len());
+            println!("roots for {} ({})", py_repr_str(&trunk), mapping.len());
             for (l, p) in &mapping {
                 println!("  {l:<20} {}", p.display());
             }
@@ -279,7 +340,7 @@ pub fn cmd_roots(action: Option<&str>, label: Option<&str>, path: Option<&str>, 
         }
         let (label, path) = (label.ok_or_else(|| CliError("`roots add` needs a label and an absolute path".into()))?, path.ok_or_else(|| CliError("`roots add` needs a label and an absolute path".into()))?);
         if !valid_root_label(label) {
-            return Err(CliError(format!("invalid root label {label:?} (one path component: letters, digits, '.', '_', '-')")));
+            return Err(CliError(format!("invalid root label {} (one path component: letters, digits, '.', '_', '-')", py_repr_str(label))));
         }
         let p = PathBuf::from(path);
         if !p.is_absolute() {
@@ -291,12 +352,12 @@ pub fn cmd_roots(action: Option<&str>, label: Option<&str>, path: Option<&str>, 
         let resolved = p.canonicalize().map_err(|e| CliError(e.to_string()))?;
         if let Some(existing) = mapping.get(label) {
             if existing.canonicalize().ok() != Some(resolved.clone()) {
-                return Err(CliError(format!("Trunk {trunk:?} already has root {label:?} at {}; choose another label", existing.display())));
+                return Err(CliError(format!("Trunk {} already has root {} at {}; choose another label", py_repr_str(trunk), py_repr_str(label), existing.display())));
             }
         }
         registry.add_root(trunk.clone(), label.to_string(), resolved.clone());
         registry.save().map_err(|e| CliError(e.to_string()))?;
-        println!("root {label:?} -> {} ({trunk:?})", resolved.display());
+        println!("root {} -> {} ({})", py_repr_str(&label), resolved.display(), py_repr_str(&trunk));
         Ok(())
     })() {
         Ok(()) => EXIT_OK,
@@ -314,6 +375,7 @@ pub fn cmd_arrive(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
+        super::common::write_guard(&r)?;
         let data = read_bytes(file)?;
         let digest = contract.put(&data);
         let mut payload = serde_json::json!({"sha256": digest, "size": data.len()});
@@ -365,10 +427,11 @@ pub fn cmd_rekind(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
+        super::common::write_guard(&r)?;
         let folded = contract.fold(None);
         let digest = resolve_item(&folded, reference, true, Some(&live_arrivals_by_uri(contract.log())))?;
         if !folded.artifacts.contains_key(&digest) {
-            return Err(CliError(format!("{reference:?} is not a live artifact")));
+            return Err(CliError(format!("{} is not a live artifact", py_repr_str(reference))));
         }
         let code = write(&mut contract, &serde_json::json!({"type": "artifact-arrived", "payload": {"sha256": digest.clone(), "kind": kind}}), &author, &r);
         if code == EXIT_OK {
@@ -389,6 +452,7 @@ pub fn cmd_believe(root: Option<&str>, trunk: Option<&str>, author_: Option<&str
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
+        super::common::write_guard(&r)?;
         let digest = contract.put(text.as_bytes());
         let mut payload = serde_json::json!({"sha256": digest});
         if let Some(s) = supersedes {
@@ -412,6 +476,7 @@ pub fn cmd_cite(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, 
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
+        super::common::write_guard(&r)?;
         let offset = offset.unwrap_or(0);
         let length = length.unwrap_or(super::common::blob_size(&contract, target)? as i64 - offset);
         let relation = relation.unwrap_or("supports");
@@ -431,6 +496,7 @@ pub fn cmd_topic(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>,
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
+        super::common::write_guard(&r)?;
         let mut payload = serde_json::json!({"id": id});
         if let Some(n) = name {
             payload["name"] = Value::String(n.to_string());
@@ -458,6 +524,7 @@ fn append_edge(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, f
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
+        super::common::write_guard(&r)?;
         let folded = contract.fold(None);
         let source = resolve_topic(&folded, first)?;
         let target = resolve_topic(&folded, second)?;
@@ -477,6 +544,7 @@ pub fn cmd_fact(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, 
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
+        super::common::write_guard(&r)?;
         let mut payload = serde_json::json!({"claim": claim, "kind": kind, "value": parse_scalar(value)?});
         if let Some(reason) = reason {
             payload["reasonText"] = Value::String(reason.to_string());
@@ -500,6 +568,7 @@ pub fn cmd_link(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, 
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
+        super::common::write_guard(&r)?;
         let folded = contract.fold(None);
         let topic_id = resolve_topic(&folded, topic)?;
         let item = item.ok_or_else(|| CliError("link needs an item or --under".into()))?;
@@ -520,6 +589,7 @@ pub fn cmd_unlink(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
+        super::common::write_guard(&r)?;
         let folded = contract.fold(None);
         let topic_id = resolve_topic(&folded, topic)?;
         let candidates = unlink_candidates(&folded, contract.log(), item);
@@ -535,7 +605,7 @@ pub fn cmd_unlink(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>
             .map(|e| e.hash.clone())
             .collect();
         if targets.is_empty() {
-            return Err(CliError(format!("no link of {item:?} in topic {topic_id:?}")));
+            return Err(CliError(format!("no link of {} in topic {}", py_repr_str(item), py_repr_str(topic_id))));
         }
         for target in &targets {
             let mut payload = serde_json::json!({"target": target, "reason": reason});
@@ -547,7 +617,7 @@ pub fn cmd_unlink(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>
                 return Ok(code);
             }
         }
-        println!("unlinked {item:?} from {topic_id:?} ({} event(s) withdrawn)", targets.len());
+        println!("unlinked {} from {} ({} event(s) withdrawn)", py_repr_str(&item), py_repr_str(&topic_id), targets.len());
         Ok(EXIT_OK)
     })() {
         Ok(code) => code,
@@ -581,6 +651,7 @@ pub fn cmd_withdraw(root: Option<&str>, trunk: Option<&str>, author_: Option<&st
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
+        super::common::write_guard(&r)?;
         let target = resolve_withdraw_target(&contract, target)?;
         let mut payload = serde_json::json!({"target": target, "reason": reason});
         if let Some(t) = text {
@@ -602,12 +673,12 @@ fn resolve_withdraw_target(contract: &Contract, spec: &str) -> Result<String, Cl
     }
     let folded = contract.fold(None);
     if let Some(a) = folded.artifacts.get(spec) {
-        return contract.log().event_at(a.seq).map(|e| e.hash).ok_or_else(|| CliError(format!("the live event for {spec:?} is missing from the log")));
+        return contract.log().event_at(a.seq).map(|e| e.hash).ok_or_else(|| CliError(format!("the live event for {} is missing from the log", py_repr_str(spec))));
     }
     if let Some(b) = folded.beliefs.get(spec) {
-        return contract.log().event_at(b.seq).map(|e| e.hash).ok_or_else(|| CliError(format!("the live event for {spec:?} is missing from the log")));
+        return contract.log().event_at(b.seq).map(|e| e.hash).ok_or_else(|| CliError(format!("the live event for {} is missing from the log", py_repr_str(spec))));
     }
-    Err(CliError(format!("no event or live artifact/belief matches {spec:?} (pass an event hash from `bonsai log --full`)")))
+    Err(CliError(format!("no event or live artifact/belief matches {} (pass an event hash from `bonsai log --full`)", py_repr_str(spec))))
 }
 
 pub fn cmd_mark(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, target: &str, level: Option<&str>) -> i32 {
@@ -615,6 +686,7 @@ pub fn cmd_mark(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, 
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
+        super::common::write_guard(&r)?;
         let mut payload = serde_json::json!({"target": target});
         if let Some(l) = level {
             payload["level"] = Value::String(l.to_string());
@@ -667,11 +739,12 @@ pub fn cmd_track(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>,
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
+        super::common::write_guard(&r)?;
         let registry = registry()?;
         let roots = registry.roots_for(&current_trunk_name(&registry, trunk));
         let candidate = PathBuf::from(reference);
         let (uri, path) = if candidate.is_absolute() || candidate.exists() {
-            let m = uri_for_path(&candidate, &roots).ok_or_else(|| CliError(format!("{reference:?} is under no registered root; run `roots add <label> <path>` first")))?;
+            let m = uri_for_path(&candidate, &roots).ok_or_else(|| CliError(format!("{} is under no registered root; run `roots add <label> <path>` first", py_repr_str(reference))))?;
             (m.1, candidate.canonicalize().ok())
         } else {
             let live: HashMap<String, Vec<(u64, String)>> = live_arrivals_by_uri(contract.log());
@@ -682,7 +755,7 @@ pub fn cmd_track(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>,
                     let p = path_for_uri(&m, &roots);
                     (m, p)
                 }
-                None => return Err(CliError(format!("{reference:?} is neither an existing path under a registered root nor a recorded source URI"))),
+                None => return Err(CliError(format!("{} is neither an existing path under a registered root nor a recorded source URI", py_repr_str(reference)))),
             }
         };
         let folded = contract.fold(None);
@@ -694,15 +767,15 @@ pub fn cmd_track(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>,
         let head = latest_arrivals(contract.log()).get(&uri).cloned();
         let is_agent = author == "agent";
         if is_agent && head.is_none() {
-            return Err(CliError(format!("{uri:?} has no live arrival; an agent may only track an existing document (a human must arrive the first version)")));
+            return Err(CliError(format!("{} has no live arrival; an agent may only track an existing document (a human must arrive the first version)", py_repr_str(&uri))));
         }
         let mut arrived = false;
         if !is_agent {
             let mut data: Option<Vec<u8>> = None;
             if head.is_none() {
-                let p = path.ok_or_else(|| CliError(format!("{uri:?} has no live arrival and no readable file; register a root or arrive the bytes first")))?;
+                let p = path.clone().ok_or_else(|| CliError(format!("{} has no live arrival and no readable file; register a root or arrive the bytes first", py_repr_str(&uri))))?;
                 if !p.is_file() {
-                    return Err(CliError(format!("{uri:?} has no live arrival and no readable file; register a root or arrive the bytes first")));
+                    return Err(CliError(format!("{} has no live arrival and no readable file; register a root or arrive the bytes first", py_repr_str(&uri))));
                 }
                 data = Some(std::fs::read(&p).map_err(|e| CliError(e.to_string()))?);
             } else if let Some(p) = &path {
@@ -719,6 +792,9 @@ pub fn cmd_track(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>,
                     k = head.as_ref().and_then(|h| folded.artifacts.get(h)).and_then(|a| a.kind).map(|kk| kk.as_str().to_string()).or_else(|| Some("note".to_string()));
                 }
                 let mut payload = serde_json::json!({"sha256": contract.put(&data), "size": data.len(), "source_uri": uri.clone()});
+                if let Some(m) = path.as_ref().and_then(|p| p.file_name()).and_then(|n| n.to_str()).and_then(guess_mime) {
+                    payload["mime"] = Value::String(m.to_string());
+                }
                 if let Some(k) = &k {
                     payload["kind"] = Value::String(k.clone());
                 }
@@ -753,9 +829,10 @@ pub fn cmd_untrack(root: Option<&str>, trunk: Option<&str>, author_: Option<&str
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
+        super::common::write_guard(&r)?;
         let folded = contract.fold(None);
         let tracked: HashMap<String, ()> = folded.facts.iter().filter(|((k, _), _)| *k == FactKind::Track).map(|((_, _), f)| (f.claim.clone(), ())).collect();
-        let match_ = uri_key(&tracked, uri, true)?.ok_or_else(|| CliError(format!("not tracked: {uri:?}")))?;
+        let match_ = uri_key(&tracked, uri, true)?.ok_or_else(|| CliError(format!("not tracked: {}", py_repr_str(uri))))?;
         let withdrawn = contract.log().withdrawn();
         let targets: Vec<String> = contract.log().events().iter()
             .filter(|e| {
@@ -767,7 +844,7 @@ pub fn cmd_untrack(root: Option<&str>, trunk: Option<&str>, author_: Option<&str
             .map(|e| e.hash.clone())
             .collect();
         if targets.is_empty() {
-            return Err(CliError(format!("not tracked: {match_:?}")));
+            return Err(CliError(format!("not tracked: {}", py_repr_str(match_))));
         }
         for target in &targets {
             let mut payload = serde_json::json!({"target": target, "reason": reason});
@@ -790,14 +867,271 @@ pub fn cmd_untrack(root: Option<&str>, trunk: Option<&str>, author_: Option<&str
     }
 }
 
-pub fn cmd_refresh(_root: Option<&str>, _trunk: Option<&str>, _dry_run: bool) -> i32 {
-    eprintln!("error: `refresh` is not implemented in the Rust port yet");
-    EXIT_INTERNAL
+pub fn cmd_refresh(root: Option<&str>, trunk: Option<&str>, dry_run: bool) -> i32 {
+    match (|| -> Result<_, CliError> {
+        let r = store_root(root, trunk)?;
+        let mut contract = open(&r);
+        super::common::write_guard(&r)?;
+        let registry = registry()?;
+        let trunk_name = trunk.map(str::to_string).or_else(|| std::env::var("BONSAI_TRUNK").ok()).or_else(|| registry.current.clone()).unwrap_or_default();
+        let roots = registry.roots_for(&trunk_name);
+        let folded = contract.fold(None);
+        let tracked: HashSet<String> = folded.facts.iter().filter(|((k, _), _)| *k == FactKind::Track).map(|((_, _), f)| f.claim.clone()).collect();
+        let latest = latest_arrivals(contract.log());
+
+        let mut would: Vec<(String, Value)> = Vec::new();
+        let mut current = 0usize;
+        let mut unrefreshable: Vec<(String, String)> = Vec::new();
+        for uri in { let mut v: Vec<&String> = tracked.iter().collect(); v.sort(); v } {
+            let path = path_for_uri(uri, &roots);
+            if path.is_none() {
+                unrefreshable.push((uri.clone(), "unresolvable".to_string()));
+                continue;
+            }
+            let path = path.unwrap();
+            if !path.is_file() {
+                unrefreshable.push((uri.clone(), "source-gone".to_string()));
+                continue;
+            }
+            let data = std::fs::read(&path).map_err(|e| CliError(e.to_string()))?;
+            let digest = sha256_hex(&data);
+            let head = latest.get(uri).cloned();
+            if head.as_deref() == Some(digest.as_str()) {
+                current += 1;
+                continue;
+            }
+            let inherited = head.as_ref().and_then(|h| folded.artifacts.get(h)).and_then(|a| a.kind).map(|k| k.as_str().to_string());
+            let mut payload = serde_json::json!({
+                "sha256": if dry_run { digest.clone() } else { contract.put(&data) },
+                "size": data.len(),
+                "source_uri": uri.clone(),
+            });
+            if let Some(m) = guess_mime(path.file_name().unwrap_or_default().to_string_lossy().as_ref()) {
+                payload["mime"] = Value::String(m.to_string());
+            }
+            if let Some(h) = &head {
+                payload["supersedes"] = Value::String(h.clone());
+            }
+            if let Some(k) = &inherited {
+                payload["kind"] = Value::String(k.clone());
+            }
+            would.push((uri.clone(), payload));
+        }
+
+        for (uri, status) in &unrefreshable {
+            println!("  {status:<12} {uri}");
+        }
+        for (uri, _) in &would {
+            println!("  {:<12} {uri}", "behind");
+        }
+
+        if dry_run {
+            println!("{} would refresh; dry run, nothing committed", would.len());
+            return Ok(EXIT_OK);
+        }
+
+        let events: Vec<(Value, String)> = would.iter().map(|(uri, payload)| (serde_json::json!({"type": "artifact-arrived", "payload": payload}), uri.clone())).collect();
+        for (event, uri) in &events {
+            if let Some(refusal) = contract.preflight(event, "system") {
+                super::common::print_reject(refusal.reason, refusal.detail.as_deref(), refusal.proposal.as_deref(), Some(&r), &format!(" for {uri}"));
+                eprintln!("nothing committed; pre-flight refused the batch");
+                return Ok(EXIT_REFUSED);
+            }
+        }
+        for (event, uri) in &events {
+            if let AppendResult::Reject(rej) = contract.append(event, "system") {
+                super::common::print_reject(rej.reason, rej.detail.as_deref(), rej.proposal.as_deref(), Some(&r), &format!(" for {uri}"));
+                eprintln!("internal: a pre-flighted arrival was refused; earlier arrivals are committed");
+                return Ok(EXIT_INTERNAL);
+            }
+        }
+        println!("{} refreshed, {current} current, {} unrefreshable", would.len(), unrefreshable.len());
+        Ok(EXIT_OK)
+    })() {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e}");
+            super::common::EXIT_USAGE
+        }
+    }
 }
 
-pub fn cmd_sync(_root: Option<&str>, _trunk: Option<&str>, _author: Option<&str>, _directory: &str, _include: Vec<String>, _exclude: Vec<String>, _uri_prefix: Option<&str>, _kind: Option<&str>, _kind_all: Option<&str>, _dry_run: bool, _propose: bool, _no_supersede: bool) -> i32 {
-    eprintln!("error: `sync` is not implemented in the Rust port yet");
-    EXIT_INTERNAL
+pub fn cmd_sync(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, directory: &str, include: Vec<String>, exclude: Vec<String>, uri_prefix: Option<&str>, kind: Option<&str>, kind_all: Option<&str>, dry_run: bool, propose: bool, no_supersede: bool) -> i32 {
+    match (|| -> Result<_, CliError> {
+        if kind.is_some() && kind_all.is_some() {
+            return Err(CliError("pass --kind or --kind-all, not both".into()));
+        }
+        let r = store_root(root, trunk)?;
+        let mut contract = open(&r);
+        super::common::write_guard(&r)?;
+        let sync_author = if propose {
+            let a = author(author_)?.to_string();
+            if a != "agent" {
+                return Err(CliError("sync --propose requires --author agent".into()));
+            }
+            if contract.policy() != "suggestions" {
+                return Err(CliError(format!("sync --propose requires the 'suggestions' policy (current: {})", contract.policy())));
+            }
+            a
+        } else if !dry_run && author(author_)? == "agent" {
+            return Err(CliError("bulk sync is human/root only: one command would queue N agent proposals; use --propose to queue them deliberately".into()));
+        } else {
+            author(author_)?.to_string()
+        };
+        let root_dir = PathBuf::from(directory);
+        if !root_dir.is_dir() {
+            return Err(CliError(format!("not a directory: {}", root_dir.display())));
+        }
+        let prefix = uri_prefix.map(str::to_string).unwrap_or_else(|| root_dir.file_name().unwrap_or_default().to_string_lossy().to_string());
+        let include = if include.is_empty() { vec!["*.md".to_string()] } else { include };
+        let latest = latest_arrivals(contract.log());
+        let folded = contract.fold(None);
+        let files = scan(&root_dir, &include, &exclude)?;
+
+        let mut arrivals: Vec<(String, String, String, usize, Option<&'static str>, Option<String>, Option<String>)> = Vec::new();
+        let mut rekinds: HashMap<String, (Option<String>, Vec<String>)> = HashMap::new();
+        for path in &files {
+            let data = std::fs::read(path).map_err(|e| CliError(e.to_string()))?;
+            let rel = path.strip_prefix(&root_dir).map_err(|_| CliError("path".into()))?.to_string_lossy().to_string();
+            let uri = if prefix.is_empty() { rel.clone() } else { format!("{prefix}/{rel}") };
+            let digest = if dry_run { sha256_hex(&data) } else { contract.put(&data) };
+            let previous = latest.get(&uri).cloned();
+            let prior_kind = previous.as_ref().and_then(|p| folded.artifacts.get(p)).and_then(|a| a.kind);
+            let prior = prior_kind.map(|k| k.as_str().to_string());
+            if previous.as_deref() == Some(digest.as_str()) {
+                if let Some(ka) = kind_all {
+                    if prior.as_deref() != Some(ka) {
+                        let entry = rekinds.entry(digest.clone()).or_insert((prior.clone(), Vec::new()));
+                        entry.1.push(uri.clone());
+                    }
+                }
+                continue;
+            }
+            let mime = guess_mime(path.file_name().unwrap_or_default().to_string_lossy().as_ref());
+            let supersedes = if previous.is_some() && !no_supersede { previous.clone() } else { None };
+            let effective = if kind_all.is_some() {
+                kind_all.map(str::to_string)
+            } else if prior.is_some() {
+                prior.clone()
+            } else {
+                kind.map(str::to_string)
+            };
+            let status = if previous.is_some() { "changed" } else { "new" };
+            arrivals.push((status.to_string(), uri, digest, data.len(), mime, supersedes, effective));
+        }
+        if kind_all.is_some() {
+            let covered: HashSet<&String> = arrivals.iter().map(|(_, _, d, _, _, _, _)| d).collect();
+            rekinds.retain(|digest, _| !covered.contains(digest));
+        }
+
+        println!("scanning {}  ({} files match)", root_dir.display(), files.len());
+        let mut lines: Vec<String> = arrivals.iter().map(|(status, uri, _d, _s, _m, _sup, k)| format!("  {status:<8} {uri}  [{}]", k.as_deref().unwrap_or("-"))).collect();
+        for digest in { let mut v: Vec<&String> = rekinds.keys().collect(); v.sort(); v } {
+            let (prior, uris) = &rekinds[digest];
+            lines.push(format!("  rekind   {}  [{} -> {}]  {}", &digest[..12], prior.as_deref().unwrap_or("-"), kind_all.unwrap_or(""), uris.iter().cloned().collect::<Vec<_>>().join(", ")));
+        }
+        for line in lines.iter().take(40) {
+            println!("{line}");
+        }
+        if lines.len() > 40 {
+            println!("  ... (+{} more)", lines.len() - 40);
+        }
+
+        let mut seqs: Vec<u64> = Vec::new();
+        if !dry_run {
+            let mut events: Vec<(Value, String)> = Vec::new();
+            for (status, uri, digest, size, mime, supersedes, kind) in &arrivals {
+                let mut payload = serde_json::json!({"sha256": digest, "size": size});
+                if let Some(m) = mime {
+                    payload["mime"] = Value::String(m.to_string());
+                }
+                if let Some(k) = kind {
+                    payload["kind"] = Value::String(k.clone());
+                }
+                if let Some(s) = supersedes {
+                    payload["supersedes"] = Value::String(s.clone());
+                }
+                payload["source_uri"] = Value::String(uri.clone());
+                let _ = status;
+                events.push((serde_json::json!({"type": "artifact-arrived", "payload": payload}), uri.clone()));
+            }
+            for digest in { let mut v: Vec<&String> = rekinds.keys().collect(); v.sort(); v } {
+                let (_prior, uris) = &rekinds[digest];
+                let label = uris.iter().cloned().collect::<Vec<_>>().join(", ");
+                events.push((serde_json::json!({"type": "artifact-arrived", "payload": {"sha256": digest, "kind": kind_all}}), label));
+            }
+
+            if propose {
+                let pending: HashSet<Vec<u8>> = proposals(contract.log(), false).iter().map(|e| canonical_json(&embedded_event(e)).unwrap_or_default()).collect();
+                let mut pending = pending;
+                let mut proposed = 0usize;
+                let mut skipped = 0usize;
+                let mut failures = 0usize;
+                for (event, label) in &events {
+                    let key = canonical_json(event).unwrap_or_default();
+                    if pending.contains(&key) {
+                        skipped += 1;
+                        continue;
+                    }
+                    pending.insert(key);
+                    match contract.append(event, &sync_author) {
+                        AppendResult::Reject(rej) if rej.reason == RejectReason::ApprovalRequired => proposed += 1,
+                        AppendResult::Reject(rej) if rej.reason == RejectReason::Forbidden => {
+                            failures += 1;
+                            eprintln!("  forbidden {label}: {}", rej.detail.as_deref().unwrap_or(""));
+                        }
+                        AppendResult::Reject(rej) => {
+                            failures += 1;
+                            eprintln!("  refused {label}: {}: {}", rej.reason.as_str(), rej.detail.as_deref().unwrap_or(""));
+                        }
+                        AppendResult::Accept(_) => {
+                            failures += 1;
+                            eprintln!("  landed {label} unexpectedly; the policy allowed it");
+                        }
+                    }
+                }
+                println!("{proposed} proposals recorded; {skipped} already pending; {} blobs cached (unreferenced until approved)", arrivals.len());
+                return Ok(if failures > 0 { EXIT_REFUSED } else { EXIT_OK });
+            }
+
+            for (event, label) in &events {
+                if let Some(refusal) = contract.preflight(event, &sync_author) {
+                    super::common::print_reject(refusal.reason, refusal.detail.as_deref(), refusal.proposal.as_deref(), Some(&r), &format!(" for {label}"));
+                    eprintln!("nothing committed; pre-flight refused the batch");
+                    return Ok(EXIT_REFUSED);
+                }
+            }
+            for (event, label) in &events {
+                match contract.append(event, &sync_author) {
+                    AppendResult::Reject(rej) => {
+                        super::common::print_reject(rej.reason, rej.detail.as_deref(), rej.proposal.as_deref(), Some(&r), &format!(" for {label}"));
+                        eprintln!("internal: a pre-flighted arrival was refused; earlier arrivals are committed");
+                        return Ok(EXIT_INTERNAL);
+                    }
+                    AppendResult::Accept(a) => seqs.push(a.event.seq),
+                }
+            }
+        }
+
+        let new_count = arrivals.iter().filter(|(s, ..)| s == "new").count();
+        let changed_count = arrivals.len() - new_count;
+        let unchanged = files.len() - arrivals.len();
+        let summary = format!("{unchanged} unchanged, {new_count} new, {changed_count} changed, {} kind-only", rekinds.len());
+        if dry_run {
+            println!("{summary}; dry run, nothing committed");
+        } else if !seqs.is_empty() {
+            println!("{summary}; committed {} arrivals (seq {}..{})", seqs.len(), seqs[0], seqs[seqs.len() - 1]);
+        } else {
+            println!("{summary}; nothing to commit");
+        }
+        Ok(EXIT_OK)
+    })() {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e}");
+            super::common::EXIT_USAGE
+        }
+    }
 }
 
 // ------------------------------------------------------------ approval
@@ -817,11 +1151,7 @@ fn approval_payload(proposal: &str, accepted: &str, role: Option<&str>, batch: O
     payload
 }
 
-pub fn cmd_approve(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, proposal: Option<&str>, uri: Option<&str>, digest: Option<&str>, last: bool, edit: Option<&str>, _mime: Option<&str>, _kind: Option<&str>, note: Option<&str>, batch: bool, _ty: Option<&str>, _limit: Option<i64>, _dry_run: bool, _plan: Option<&str>, _full: bool) -> i32 {
-    if batch || _ty.is_some() || _limit.is_some() || _dry_run || _plan.is_some() {
-        eprintln!("error: `approve --batch` is not implemented in the Rust port yet (single approve works)");
-        return EXIT_INTERNAL;
-    }
+pub fn cmd_approve(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, proposal: Option<&str>, uri: Option<&str>, digest: Option<&str>, last: bool, edit: Option<&str>, mime: Option<&str>, kind: Option<&str>, note: Option<&str>, batch: bool, ty: Option<&str>, limit: Option<i64>, dry_run: bool, plan: Option<&str>, full: bool) -> i32 {
     match (|| -> Result<_, CliError> {
         let author = author(author_)?.to_string();
         if author == "agent" {
@@ -832,12 +1162,25 @@ pub fn cmd_approve(root: Option<&str>, trunk: Option<&str>, author_: Option<&str
                 return Err(CliError(format!("--note must be at most {NOTE_MAX} characters")));
             }
         }
+        if batch {
+            return approve_batch(root, trunk, &author, uri, ty, limit, dry_run, plan, note, full);
+        }
+        if plan.is_some() || dry_run {
+            return Err(CliError("--plan/--dry-run are only valid with --batch".into()));
+        }
+        if ty.is_some() || limit.is_some() {
+            return Err(CliError("--type/--limit are only valid with --batch".into()));
+        }
+        if (mime.is_some() || kind.is_some()) && edit.is_none() {
+            return Err(CliError("--mime/--kind require --edit".into()));
+        }
         let selectors = proposal.is_some() as u8 + uri.is_some() as u8 + digest.is_some() as u8 + last as u8;
         if selectors != 1 {
             return Err(CliError("name the proposal once: a hash, --uri, --digest, or --last".into()));
         }
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
+        super::common::write_guard(&r)?;
         let proposal_hash = resolve_proposal(contract.log(), proposal, uri, digest, last)?;
         let proposal_event = contract.log().get_by_hash(&proposal_hash).ok_or_else(|| CliError(format!("no event matches {}", &proposal_hash[..12])))?;
         if proposal_event.event_type != EventType::RejectedClaim || proposal_event.payload.get("reason").and_then(Value::as_str) != Some(RejectReason::ApprovalRequired.as_str()) {
@@ -851,10 +1194,7 @@ pub fn cmd_approve(root: Option<&str>, trunk: Option<&str>, author_: Option<&str
             return Err(CliError(format!("proposal {} carries no embedded event", &proposal_hash[..12])));
         }
         let event = match edit {
-            Some(path) => {
-                let amended = coauthor_event(&mut contract, &embedded, path)?;
-                amended
-            }
+            Some(path) => coauthor_event(&mut contract, &embedded, path, mime, kind)?,
             None => embedded.clone(),
         };
         let role = edit.map(|_| "coauthor");
@@ -887,8 +1227,7 @@ pub fn cmd_approve(root: Option<&str>, trunk: Option<&str>, author_: Option<&str
     }
 }
 
-fn coauthor_event(contract: &mut Contract, embedded: &Value, edit_path: &str) -> Result<Value, CliError> {
-    let event_type = embedded.get("type").and_then(Value::as_str).unwrap_or("");
+fn coauthor_event(contract: &mut Contract, embedded: &Value, edit_path: &str, mime: Option<&str>, kind: Option<&str>) -> Result<Value, CliError> {    let event_type = embedded.get("type").and_then(Value::as_str).unwrap_or("");
     let payload_in = embedded.get("payload").cloned().unwrap_or(Value::Object(Default::default()));
     if event_type == "artifact-arrived" {
         if payload_in.get("source_uri").and_then(Value::as_str).unwrap_or("").is_empty() {
@@ -899,10 +1238,12 @@ fn coauthor_event(contract: &mut Contract, embedded: &Value, edit_path: &str) ->
         if let Some(sup) = payload_in.get("supersedes").and_then(Value::as_str) {
             payload["supersedes"] = Value::String(sup.to_string());
         }
-        if let Some(m) = payload_in.get("mime").and_then(Value::as_str).or_else(|| guess_mime(edit_path)) {
+        let mime_effective = mime.or_else(|| payload_in.get("mime").and_then(Value::as_str)).or_else(|| guess_mime(edit_path));
+        if let Some(m) = mime_effective {
             payload["mime"] = Value::String(m.to_string());
         }
-        if let Some(k) = payload_in.get("kind").and_then(Value::as_str) {
+        let kind_effective = kind.or_else(|| payload_in.get("kind").and_then(Value::as_str));
+        if let Some(k) = kind_effective {
             payload["kind"] = Value::String(k.to_string());
         }
         let amended = serde_json::json!({"type": "artifact-arrived", "payload": payload});
@@ -938,7 +1279,10 @@ fn coauthor_event(contract: &mut Contract, embedded: &Value, edit_path: &str) ->
         let allowed = ["value", "reasonText", "cites"];
         let unknown: Vec<String> = edited.as_object().unwrap().keys().filter(|k| !allowed.contains(&k.as_str())).cloned().collect();
         if !unknown.is_empty() {
-            return Err(CliError(format!("a fact edit may set only value, reasonText, cites (claim and kind are fixed by the proposal); got: {:?}", unknown)));
+            let mut sorted = unknown.clone();
+            sorted.sort();
+            let list = Value::Array(sorted.into_iter().map(Value::String).collect());
+            return Err(CliError(format!("a fact edit may set only value, reasonText, cites (claim and kind are fixed by the proposal); got: {}", py_repr_value(&list))));
         }
         let kind = payload_in.get("kind").and_then(Value::as_str).ok_or_else(|| CliError("the proposal carries no editable fact kind".into()))?;
         if !matches!(FactKind::from_str(kind), Some(FactKind::Value) | Some(FactKind::Choice)) {
@@ -961,4 +1305,241 @@ fn coauthor_event(contract: &mut Contract, embedded: &Value, edit_path: &str) ->
     } else {
         Err(CliError(format!("a {event_type} proposal cannot be edited; approve it verbatim")))
     }
+}
+
+// ------------------------------------------------------------ batch approval
+
+fn stale_supersedes(folded: &bonsai_projection::fold::Fold, embedded: &Value) -> Option<String> {
+    let payload = embedded.get("payload").cloned().unwrap_or(Value::Object(Default::default()));
+    let target = payload.get("supersedes").and_then(Value::as_str)?;
+    let own_digest = payload.get("sha256").and_then(Value::as_str);
+    let event_type = embedded.get("type").and_then(Value::as_str).unwrap_or("");
+    let successors: Vec<String> = match EventType::from_str(event_type) {
+        Some(EventType::ArtifactArrived) => folded
+            .superseded_by
+            .get(target)
+            .map(|v| v.iter().filter(|d| Some(d.as_str()) != own_digest).cloned().collect())
+            .unwrap_or_default(),
+        Some(EventType::BeliefAdded) => folded
+            .beliefs
+            .values()
+            .filter(|b| b.supersedes.as_deref() == Some(target) && b.digest.as_str() != own_digest.unwrap_or(""))
+            .map(|b| b.digest.clone())
+            .collect(),
+        _ => Vec::new(),
+    };
+    if successors.is_empty() {
+        None
+    } else {
+        Some(target.to_string())
+    }
+}
+
+fn stale_lineage(folded: &bonsai_projection::fold::Fold, log: &Log, embedded: &Value, proposal_seq: u64) -> Option<String> {
+    let payload = embedded.get("payload").cloned().unwrap_or(Value::Object(Default::default()));
+    if payload.get("supersedes").and_then(Value::as_str).is_some() {
+        let stale = stale_supersedes(folded, embedded);
+        if let Some(s) = stale {
+            return Some(format!("the supersedes target {} already has a live successor", &s[..s.len().min(12)]));
+        }
+        return None;
+    }
+    if embedded.get("type").and_then(Value::as_str) != Some(EventType::ArtifactArrived.as_str()) {
+        return None;
+    }
+    let uri = payload.get("source_uri").and_then(Value::as_str)?;
+    if uri.is_empty() {
+        return None;
+    }
+    if log.newer_uri_version(uri, proposal_seq, payload.get("sha256").and_then(Value::as_str), "") {
+        return Some(format!("the document {} gained a version after this proposal", py_repr_str(uri)));
+    }
+    None
+}
+
+fn conflict_label(key: &str) -> String {
+    if let Some(uri) = key.strip_prefix("artifact:") {
+        format!("versions of {}", py_repr_str(uri))
+    } else if let Some(rest) = key.strip_prefix("fact:") {
+        let (kind, claim) = rest.split_once(':').unwrap_or(("?", rest));
+        format!("{kind} proposals for claim {}", &claim[..claim.len().min(12)])
+    } else {
+        key.to_string()
+    }
+}
+
+fn print_batch_plan(selected: &[bonsai_substrate::log::Event], token: &str, full: bool) {
+    println!("batch plan ({} proposals)", selected.len());
+    for event in selected {
+        let embedded = embedded_event(event);
+        let ty = EventType::from_str(embedded.get("type").and_then(Value::as_str).unwrap_or("")).unwrap_or(EventType::RejectedClaim);
+        println!(
+            "  seq {:<5} {:<12} {}",
+            event.seq,
+            short(&event.hash, full),
+            summarize_event(ty, embedded.get("payload").unwrap_or(&Value::Object(Default::default())), full)
+        );
+    }
+    println!("batch token: {token}");
+}
+
+#[allow(clippy::too_many_arguments)]
+fn batch_command(root: Option<&str>, trunk: Option<&str>, author: &str, ty: &str, uri: Option<&str>, limit: Option<i64>, note: Option<&str>, token: &str) -> String {
+    let mut parts: Vec<String> = vec!["bonsai".to_string()];
+    if let Some(root) = root {
+        parts.push("--root".to_string());
+        parts.push(root.to_string());
+    } else if let Some(trunk) = trunk {
+        parts.push("--trunk".to_string());
+        parts.push(trunk.to_string());
+    }
+    parts.push("--author".to_string());
+    parts.push(author.to_string());
+    parts.push("approve".to_string());
+    parts.push("--batch".to_string());
+    parts.push("--type".to_string());
+    parts.push(ty.to_string());
+    if let Some(uri) = uri {
+        parts.push("--uri".to_string());
+        parts.push(uri.to_string());
+    }
+    if let Some(limit) = limit {
+        parts.push("--limit".to_string());
+        parts.push(limit.to_string());
+    }
+    if let Some(note) = note {
+        parts.push("--note".to_string());
+        parts.push(note.to_string());
+    }
+    parts.push("--plan".to_string());
+    parts.push(token.to_string());
+    parts.join(" ")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn approve_batch(root: Option<&str>, trunk: Option<&str>, author: &str, uri: Option<&str>, ty: Option<&str>, limit: Option<i64>, dry_run: bool, plan: Option<&str>, note: Option<&str>, full: bool) -> Result<i32, CliError> {
+    let ty = ty.ok_or_else(|| CliError("--batch requires --type (one content type per batch)".into()))?;
+    if !matches!(
+        EventType::from_str(ty),
+        Some(EventType::ArtifactArrived) | Some(EventType::BeliefAdded) | Some(EventType::FactAdded) | Some(EventType::FactReplaced)
+    ) {
+        return Err(CliError(format!("--batch approves content only; {ty} is not a content type")));
+    }
+    if uri.is_some() && ty != EventType::ArtifactArrived.as_str() {
+        return Err(CliError("--uri filters artifact proposals; omit it for this type".into()));
+    }
+    let r = store_root(root, trunk)?;
+    let mut contract = open(&r);
+        super::common::write_guard(&r)?;
+    let pending = proposals(contract.log(), false);
+    let mut matched: Vec<bonsai_substrate::log::Event> = pending
+        .iter()
+        .filter(|e| embedded_event(e).get("type").and_then(Value::as_str) == Some(ty))
+        .cloned()
+        .collect();
+    if let Some(prefix) = uri {
+        matched.retain(|e| embedded_payload(e).get("source_uri").and_then(Value::as_str).unwrap_or("").starts_with(prefix));
+    }
+    if let Some(limit) = limit {
+        if limit < 0 {
+            return Err(CliError("--limit must not be negative".into()));
+        }
+        matched.truncate(limit as usize);
+    }
+    if matched.is_empty() {
+        println!("no pending proposals match; nothing to approve");
+        return Ok(EXIT_OK);
+    }
+
+    let all_conflicts = batch_conflicts(&pending.iter().map(|e| (e.hash.clone(), embedded_event(e))).collect::<Vec<_>>());
+    let selected_hashes: HashSet<String> = matched.iter().map(|e| e.hash.clone()).collect();
+    let mut conflict_for: HashMap<String, String> = HashMap::new();
+    for (key, hashes) in &all_conflicts {
+        for h in hashes {
+            if selected_hashes.contains(h) {
+                conflict_for.insert(h.clone(), key.clone());
+            }
+        }
+    }
+    let conflicted: HashSet<String> = conflict_for.keys().cloned().collect();
+    let shown: Vec<(&String, &Vec<String>)> = all_conflicts.iter().filter(|(_, hashes)| hashes.iter().any(|h| selected_hashes.contains(h))).collect();
+    let mut shown = shown;
+    shown.sort();
+    let token = batch_token(&{ let mut v: Vec<String> = selected_hashes.iter().cloned().collect(); v.sort(); v }, &{ let mut v: Vec<String> = conflicted.iter().cloned().collect(); v.sort(); v });
+
+    if dry_run {
+        print_batch_plan(&matched, &token, full);
+        for (key, hashes) in shown {
+            eprintln!(
+                "warning: {} {}; this batch refuses the selected ones — approve one by hash and leave the rest queued",
+                hashes.len(),
+                conflict_label(key)
+            );
+        }
+        let safe: Vec<&bonsai_substrate::log::Event> = matched.iter().filter(|e| !conflicted.contains(&e.hash)).collect();
+        if !safe.is_empty() {
+            println!("dry run, nothing approved; next: {}", batch_command(root, trunk, author, ty, uri, limit, note, &token));
+        } else {
+            println!("dry run, nothing approved; resolve the conflicts first");
+        }
+        return Ok(EXIT_OK);
+    }
+    let plan = plan.ok_or_else(|| CliError("run --dry-run first; pass the printed --plan <token>".into()))?;
+    if plan != token {
+        print_batch_plan(&matched, &token, full);
+        return Err(CliError("the pending set changed since the dry run; review the new plan and re-run with its token".into()));
+    }
+
+    let folded = contract.fold(None);
+    let mut claimed: HashSet<String> = HashSet::new();
+    let mut landed = 0usize;
+    let mut failures: Vec<(String, String)> = Vec::new();
+    for event in &matched {
+        let embedded = embedded_event(event);
+        if conflicted.contains(&event.hash) {
+            let detail = format!("{}; approve one", conflict_label(&conflict_for[&event.hash]));
+            contract.record_refusal(&serde_json::json!({"type": "approval", "payload": {"proposal": event.hash}}), author, RejectReason::ApprovalBatchConflict, Some(&detail));
+            failures.push((event.hash.clone(), detail));
+            continue;
+        }
+        let target = embedded.get("payload").and_then(|p| p.get("supersedes")).and_then(Value::as_str).map(str::to_string);
+        let attempt = serde_json::json!({"type": "approval", "payload": {"proposal": event.hash}});
+        if let Some(t) = &target {
+            if claimed.contains(t) {
+                let detail = format!("supersedes target {} claimed twice in this batch", &t[..t.len().min(12)]);
+                contract.record_refusal(&attempt, author, RejectReason::ApprovalBatchConflict, Some(&detail));
+                failures.push((event.hash.clone(), detail));
+                continue;
+            }
+        }
+        if let Some(stale) = stale_lineage(&folded, contract.log(), &embedded, event.seq) {
+            contract.record_refusal(&attempt, author, RejectReason::ApprovalLineageStale, Some(&stale));
+            failures.push((event.hash.clone(), stale));
+            continue;
+        }
+        if let Some(t) = &target {
+            claimed.insert(t.clone());
+        }
+        match contract.append(&embedded, author) {
+            AppendResult::Reject(rej) => {
+                failures.push((event.hash.clone(), format!("accepted: {}", rej.reason.as_str())));
+                continue;
+            }
+            AppendResult::Accept(a) => {
+                let link = contract.append(
+                    &serde_json::json!({"type": "approval", "payload": approval_payload(&event.hash, &a.event.hash, None, Some(&token), Some(matched.len() as i64), note)}),
+                    author,
+                );
+                match link {
+                    AppendResult::Reject(rej) => failures.push((event.hash.clone(), format!("approval: {}", rej.reason.as_str()))),
+                    AppendResult::Accept(_) => landed += 1,
+                }
+            }
+        }
+    }
+    println!("approved {landed} of {} (batch {})", matched.len(), &token[..12]);
+    for (proposal_hash, detail) in &failures {
+        eprintln!("  failed {}: {detail}", &proposal_hash[..12]);
+    }
+    Ok(if failures.is_empty() { EXIT_OK } else { EXIT_REFUSED })
 }

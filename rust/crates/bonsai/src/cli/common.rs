@@ -1,6 +1,7 @@
 //! Shared CLI plumbing: store resolution, opening, writes, and labels.
 
 use std::path::{Path, PathBuf};
+use bonsai_substrate::identity::py_repr_str;
 
 use bonsai_substrate::cas::Cas;
 use bonsai_substrate::events::RejectReason;
@@ -40,11 +41,12 @@ pub fn registry() -> Result<TrunkRegistry, CliError> {
 fn trunk_path(name: &str) -> Result<PathBuf, CliError> {
     let registry = registry()?;
     let path = registry.get(name).cloned().ok_or_else(|| {
-        CliError(format!("no Trunk named {name:?}; run `climb` to list them"))
+        CliError(format!("no Trunk named {}; run `climb` to list them", py_repr_str(name)))
     })?;
     if !path.is_dir() {
         return Err(CliError(format!(
-            "Trunk {name:?} points at a missing directory: {}",
+            "Trunk {} points at a missing directory: {}",
+            py_repr_str(name),
             path.display()
         )));
     }
@@ -152,6 +154,22 @@ pub fn print_reject(
     );
 }
 
+/// The pre-cutover write safety-rail: the Rust build refuses writes to a store
+/// unless it is marked as scratch. Reads are always allowed. Removed at cutover.
+pub fn write_guard(root: &Path) -> Result<(), CliError> {
+    if std::env::var("BONSAI_SCRATCH_OK").as_deref() == Ok("1") {
+        return Ok(());
+    }
+    if root.join(".scratch-ok").exists() {
+        return Ok(());
+    }
+    Err(CliError(format!(
+        "refusing to write to {}: the Rust build is pre-cutover and writes only to scratch stores (set BONSAI_SCRATCH_OK=1, or `touch {}/.scratch-ok`)",
+        root.display(),
+        root.display()
+    )))
+}
+
 /// Relay a write; print the outcome and return the exit code.
 pub fn write(
     contract: &mut Contract,
@@ -159,6 +177,10 @@ pub fn write(
     author: &str,
     root: &Path,
 ) -> i32 {
+    if let Err(e) = write_guard(root) {
+        eprintln!("error: {e}");
+        return EXIT_USAGE;
+    }
     match contract.append(event, author) {
         AppendResult::Reject(r) => {
             print_reject(r.reason, r.detail.as_deref(), r.proposal.as_deref(), Some(root), "");
