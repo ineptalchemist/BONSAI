@@ -52,6 +52,8 @@ fn write_value(
             let text = n.to_string();
             if text.contains('.') || text.contains('e') || text.contains('E') {
                 out.push_str(&py_repr_float(n.as_f64().unwrap_or(0.0)));
+            } else if text == "-0" {
+                out.push('0');
             } else {
                 out.push_str(&text);
             }

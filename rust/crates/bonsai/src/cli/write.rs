@@ -27,25 +27,52 @@ use super::resolve::{
     uri_key,
 };
 
+/// Python ``mimetypes.guess_type`` (strict table subset). ``mime`` is chained, so
+/// this must match CPython 3.12's ``types_map`` for the extensions it covers;
+/// the full table is not vendored (see the port plan's known approximations).
 pub fn guess_mime(name: &str) -> Option<&'static str> {
     let ext = name.rsplit('.').next().unwrap_or("").to_lowercase();
     Some(match ext.as_str() {
         "md" | "markdown" => "text/markdown",
-        "txt" => "text/plain",
+        "txt" | "c" | "h" | "bat" | "ksh" | "pl" => "text/plain",
+        "py" => "text/x-python",
+        "sh" => "application/x-sh",
         "json" => "application/json",
-        "toml" => "application/toml",
+        "xml" => "text/xml",
+        "rst" => "text/x-rst",
+        "tex" => "text/x-tex",
+        "srt" => "application/x-subrip",
+        "tsv" => "text/tab-separated-values",
+        "vtt" => "text/vtt",
+        "vcf" => "text/vcard",
+        "eml" => "message/rfc822",
         "csv" => "text/csv",
         "html" | "htm" => "text/html",
         "css" => "text/css",
-        "js" => "text/javascript",
+        "js" | "mjs" => "text/javascript",
         "pdf" => "application/pdf",
         "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
+        "jpg" | "jpeg" | "jpe" => "image/jpeg",
         "gif" => "image/gif",
-        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "tiff" | "tif" => "image/tiff",
+        "ico" => "image/x-icon",
+        "svg" | "svgz" => "image/svg+xml",
         "mp4" => "video/mp4",
+        "mov" | "qt" => "video/quicktime",
+        "avi" => "video/x-msvideo",
+        "mpeg" | "mpg" | "m1v" | "mpa" | "mpe" => "video/mpeg",
         "mp3" => "audio/mpeg",
+        "wav" => "audio/x-wav",
         "webm" => "video/webm",
+        "wasm" => "application/wasm",
+        "zip" => "application/zip",
+        "tar" => "application/x-tar",
+        "xls" => "application/vnd.ms-excel",
+        "doc" => "application/msword",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "ps" | "ai" | "eps" => "application/postscript",
+        "exe" | "bin" | "so" | "o" | "dll" => "application/octet-stream",
         _ => return None,
     })
 }
@@ -104,6 +131,15 @@ fn scan(root: &Path, include: &[String], exclude: &[String]) -> Result<Vec<PathB
 }
 
 fn parse_scalar(text: &str) -> Result<Value, CliError> {
+    // Python's json.loads accepts these constants as non-finite floats; refuse
+    // them before a write, as the reference does.
+    let trimmed = text.trim();
+    if matches!(trimmed, "NaN" | "Infinity" | "-Infinity") {
+        return Err(CliError(format!(
+            "{} is not a finite JSON number (quote it to store the literal text)",
+            py_repr_str(text)
+        )));
+    }
     match serde_json::from_str::<Value>(text) {
         Ok(Value::Number(n)) if n.as_f64().map(|f| !f.is_finite()).unwrap_or(false) => Err(CliError(
             format!("{} is not a finite JSON number (quote it to store the literal text)", py_repr_str(text)),
@@ -272,10 +308,17 @@ pub fn cmd_chop(name: &str, delete: bool, force: bool) -> i32 {
             if path.is_symlink() {
                 return Err(CliError(format!("refusing to delete {}: it is a symlink", path.display())));
             }
+            let resolved = path.canonicalize().unwrap_or_else(|_| path.clone());
+            let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+            let home_resolved = home.canonicalize().unwrap_or(home);
+            if resolved == home_resolved || resolved == PathBuf::from("/") {
+                return Err(CliError(format!("refusing to delete {}", resolved.display())));
+            }
             if !(path.join("log.db")).exists() {
                 return Err(CliError(format!("{} does not look like a bonsai store (no log.db); not deleting", path.display())));
             }
-            let events = event_count(path.join("log.db")).map_err(|e| CliError(e.to_string()))?;
+            let events = event_count(path.join("log.db"))
+                .map_err(|e| CliError(format!("cannot read the event count from {}: {e}", path.join("log.db").display())))?;
             println!("chopping {} — will permanently delete {} ({events} events)", py_repr_str(&name), path.display());
             if !force {
                 return Err(CliError(format!("pass --force to confirm deleting {}", path.display())));
@@ -707,7 +750,7 @@ pub fn cmd_policy(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>
         let mut contract = open(&r);
         if set.is_none() {
             if json {
-                println!("{}", crate::pyjson::dumps(&serde_json::json!({"agent": contract.policy()})));
+                println!("{}", crate::pyjson::dumps_opts(&serde_json::json!({"agent": contract.policy()}), None, true, true));
             } else {
                 println!("agent: {}", contract.policy());
             }
@@ -867,8 +910,9 @@ pub fn cmd_untrack(root: Option<&str>, trunk: Option<&str>, author_: Option<&str
     }
 }
 
-pub fn cmd_refresh(root: Option<&str>, trunk: Option<&str>, dry_run: bool) -> i32 {
+pub fn cmd_refresh(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, dry_run: bool) -> i32 {
     match (|| -> Result<_, CliError> {
+        let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
         super::common::write_guard(&r)?;
@@ -932,14 +976,14 @@ pub fn cmd_refresh(root: Option<&str>, trunk: Option<&str>, dry_run: bool) -> i3
 
         let events: Vec<(Value, String)> = would.iter().map(|(uri, payload)| (serde_json::json!({"type": "artifact-arrived", "payload": payload}), uri.clone())).collect();
         for (event, uri) in &events {
-            if let Some(refusal) = contract.preflight(event, "system") {
+            if let Some(refusal) = contract.preflight(event, &author) {
                 super::common::print_reject(refusal.reason, refusal.detail.as_deref(), refusal.proposal.as_deref(), Some(&r), &format!(" for {uri}"));
                 eprintln!("nothing committed; pre-flight refused the batch");
                 return Ok(EXIT_REFUSED);
             }
         }
         for (event, uri) in &events {
-            if let AppendResult::Reject(rej) = contract.append(event, "system") {
+            if let AppendResult::Reject(rej) = contract.append(event, &author) {
                 super::common::print_reject(rej.reason, rej.detail.as_deref(), rej.proposal.as_deref(), Some(&r), &format!(" for {uri}"));
                 eprintln!("internal: a pre-flighted arrival was refused; earlier arrivals are committed");
                 return Ok(EXIT_INTERNAL);
@@ -1163,7 +1207,7 @@ pub fn cmd_approve(root: Option<&str>, trunk: Option<&str>, author_: Option<&str
             }
         }
         if batch {
-            return approve_batch(root, trunk, &author, uri, ty, limit, dry_run, plan, note, full);
+            return approve_batch(root, trunk, &author, uri, ty, limit, dry_run, plan, note, full, edit, proposal, digest, last);
         }
         if plan.is_some() || dry_run {
             return Err(CliError("--plan/--dry-run are only valid with --batch".into()));
@@ -1193,17 +1237,42 @@ pub fn cmd_approve(root: Option<&str>, trunk: Option<&str>, author_: Option<&str
         if !embedded.is_object() {
             return Err(CliError(format!("proposal {} carries no embedded event", &proposal_hash[..12])));
         }
+        // Warn when another pending proposal would collide with this one.
+        let pending_conflicts = batch_conflicts(&proposals(contract.log(), false).iter().map(|e| (e.hash.clone(), embedded_event(e))).collect::<Vec<_>>());
+        for (key, hashes) in &pending_conflicts {
+            if hashes.contains(&proposal_hash) {
+                eprintln!(
+                    "warning: other {} are pending; approving both would fork the document or overwrite the value. Approve one and leave the others queued.",
+                    conflict_label(key)
+                );
+                break;
+            }
+        }
+        let role = edit.map(|_| "coauthor");
         let event = match edit {
             Some(path) => coauthor_event(&mut contract, &embedded, path, mime, kind)?,
             None => embedded.clone(),
         };
-        let role = edit.map(|_| "coauthor");
-        println!("proposal {}: {}", &proposal_hash[..12], summarize_event(EventType::from_str(event.get("type").and_then(Value::as_str).unwrap_or("")).unwrap_or(EventType::RejectedClaim), event.get("payload").unwrap_or(&Value::Object(Default::default())), true));
+        // Pre-validate the gate's lineage-currency check before the first append.
+        if let Some(stale) = stale_lineage(&contract.fold(None), contract.log(), &event, proposal_event.seq) {
+            let mut attempt = serde_json::json!({"type": "approval", "payload": {"proposal": proposal_hash.clone()}});
+            if role.is_some() {
+                attempt["payload"]["role"] = Value::String(role.unwrap().to_string());
+            }
+            let recorded = contract.record_refusal(&attempt, &author, RejectReason::ApprovalLineageStale, Some(&stale));
+            let rec_hash = match &recorded {
+                AppendResult::Reject(r) => r.proposal.as_deref().map(|p| &p[..p.len().min(12)]).unwrap_or(""),
+                AppendResult::Accept(_) => "",
+            };
+            eprintln!("refused (approval-lineage-stale): {stale}; re-propose against the current head (recorded {rec_hash})");
+            return Ok(EXIT_REFUSED);
+        }
+        println!("proposal {}: {}", &proposal_hash[..12], summarize_event(EventType::from_str(embedded.get("type").and_then(Value::as_str).unwrap_or("")).unwrap_or(EventType::RejectedClaim), embedded.get("payload").unwrap_or(&Value::Object(Default::default())), true));
         if role == Some("coauthor") {
             println!("co-authorship: the accepted content is your edited version");
         }
         if let AppendResult::Reject(rej) = contract.append(&event, &author) {
-            super::common::print_reject(rej.reason, rej.detail.as_deref(), rej.proposal.as_deref(), Some(&r), "");
+            super::common::print_reject(rej.reason, rej.detail.as_deref(), rej.proposal.as_deref(), None, "");
             return Ok(EXIT_REFUSED);
         }
         let accepted = match contract.log().head() {
@@ -1212,7 +1281,7 @@ pub fn cmd_approve(root: Option<&str>, trunk: Option<&str>, author_: Option<&str
         };
         let link_payload = approval_payload(&proposal_hash, &accepted.hash, role, None, None, note);
         if let AppendResult::Reject(rej) = contract.append(&serde_json::json!({"type": "approval", "payload": link_payload}), &author) {
-            super::common::print_reject(rej.reason, rej.detail.as_deref(), rej.proposal.as_deref(), Some(&r), "");
+            super::common::print_reject(rej.reason, rej.detail.as_deref(), rej.proposal.as_deref(), None, "");
             return Ok(EXIT_REFUSED);
         }
         let approval_seq = contract.log().head().map(|h| h.seq).unwrap_or(0);
@@ -1255,6 +1324,9 @@ fn coauthor_event(contract: &mut Contract, embedded: &Value, edit_path: &str, mi
         }
         Ok(amended)
     } else if event_type == "belief-added" {
+        if mime.is_some() || kind.is_some() {
+            return Err(CliError("--mime/--kind apply to an edited artifact only".into()));
+        }
         let data = read_bytes(edit_path)?;
         let mut payload = serde_json::json!({"sha256": contract.put(&data)});
         if let Some(sup) = payload_in.get("supersedes").and_then(Value::as_str) {
@@ -1272,6 +1344,9 @@ fn coauthor_event(contract: &mut Contract, embedded: &Value, edit_path: &str, mi
         }
         Ok(amended)
     } else if event_type == "fact-added" || event_type == "fact-replaced" {
+        if mime.is_some() || kind.is_some() {
+            return Err(CliError("--mime/--kind apply to an edited artifact only".into()));
+        }
         let edited: Value = serde_json::from_str(&String::from_utf8(read_bytes(edit_path)?).map_err(|_| CliError("a fact edit file must be UTF-8 JSON: {value, reasonText, cites}".into()))?).map_err(|_| CliError("a fact edit file must be UTF-8 JSON: {value, reasonText, cites}".into()))?;
         if !edited.is_object() {
             return Err(CliError("a fact edit file must hold a JSON object".into()));
@@ -1417,8 +1492,14 @@ fn batch_command(root: Option<&str>, trunk: Option<&str>, author: &str, ty: &str
 }
 
 #[allow(clippy::too_many_arguments)]
-fn approve_batch(root: Option<&str>, trunk: Option<&str>, author: &str, uri: Option<&str>, ty: Option<&str>, limit: Option<i64>, dry_run: bool, plan: Option<&str>, note: Option<&str>, full: bool) -> Result<i32, CliError> {
+fn approve_batch(root: Option<&str>, trunk: Option<&str>, author: &str, uri: Option<&str>, ty: Option<&str>, limit: Option<i64>, dry_run: bool, plan: Option<&str>, note: Option<&str>, full: bool, edit: Option<&str>, proposal: Option<&str>, digest: Option<&str>, last: bool) -> Result<i32, CliError> {
+    if edit.is_some() {
+        return Err(CliError("--edit is per item; it cannot be combined with --batch".into()));
+    }
     let ty = ty.ok_or_else(|| CliError("--batch requires --type (one content type per batch)".into()))?;
+    if proposal.is_some() || digest.is_some() || last {
+        return Err(CliError("--batch selects by --type/--uri/--limit; drop the single selector".into()));
+    }
     if !matches!(
         EventType::from_str(ty),
         Some(EventType::ArtifactArrived) | Some(EventType::BeliefAdded) | Some(EventType::FactAdded) | Some(EventType::FactReplaced)

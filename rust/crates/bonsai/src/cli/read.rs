@@ -230,6 +230,19 @@ pub fn cmd_search(
     let kind_set = (!kind.is_empty()).then(|| kind.iter().map(|s| s.as_str()).collect::<HashSet<_>>());
     let origin_set = (!origin.is_empty()).then(|| origin.iter().map(|s| s.as_str()).collect::<HashSet<_>>());
     let approved_opt = if approved { Some(true) } else if unapproved { Some(false) } else { None };
+    // The reference's search() validation, raised before any results.
+    if match_ != "terms" && match_ != "phrase" {
+        return Err(CliError(format!("unknown match mode {}; use terms or phrase", py_repr_str(match_))));
+    }
+    if case_sensitive && match_ != "phrase" {
+        return Err(CliError("--case-sensitive is phrase-only; add --phrase".into()));
+    }
+    if any && match_ != "terms" {
+        return Err(CliError("--any is terms-only".into()));
+    }
+    if kind_set.is_some() && only_set.as_ref().is_some_and(|o| o.iter().any(|t| *t != "artifact")) {
+        return Err(CliError("--kind is artifact-only; use --in artifact or omit --in".into()));
+    }
     let hits = contract.search(query, only_set.as_ref(), kind_set.as_ref(), origin_set.as_ref(), approved_opt, match_, any, case_sensitive);
     let hits: Vec<_> = hits.into_iter().take(limit.max(0) as usize).collect();
     if json {
@@ -256,6 +269,9 @@ pub fn cmd_recall(
     let folded = contract.fold(None);
     let only_set = (!only.is_empty()).then(|| only.iter().map(|s| s.as_str()).collect::<HashSet<_>>());
     let kind_set = (!kind.is_empty()).then(|| kind.iter().map(|s| s.as_str()).collect::<HashSet<_>>());
+    if kind_set.is_some() && only_set.as_ref().is_some_and(|o| o.iter().any(|t| *t != "artifact")) {
+        return Err(CliError("--kind is artifact-only; use --in artifact or omit --in".into()));
+    }
     let resolve = |d: &str| contract.resolve(d);
     let result = recall_result(&folded, &resolve, query, only_set.as_ref(), kind_set.as_ref(), require_all);
     let hits = &result.results[..result.results.len().min(limit.max(0) as usize)];
@@ -405,11 +421,11 @@ pub fn cmd_forks(root: Option<&str>, trunk: Option<&str>, json: bool, full: bool
     let closed: Vec<_> = items.iter().filter(|f| f.closed()).collect();
     println!("forks ({}): {} open, {} closed", items.len(), open_forks.len(), closed.len());
     for f in &open_forks {
-        println!("  open    {:<8} {}", f.topic_id, f.name.as_deref().unwrap_or(""));
+        println!("{}", format!("  open    {:<8} {}", f.topic_id, f.name.as_deref().unwrap_or("")).trim_end());
     }
     for f in &closed {
         let decisions = f.decisions.iter().map(|d| format!("{} ({})", short(&d.digest, full), d.author)).collect::<Vec<_>>().join(", ");
-        println!("  closed  {:<8} {}  <- {decisions}", f.topic_id, f.name.as_deref().unwrap_or(""));
+        println!("{}", format!("  closed  {:<8} {}  <- {decisions}", f.topic_id, f.name.as_deref().unwrap_or("")).trim_end());
     }
     Ok(EXIT_OK)
 }
@@ -501,14 +517,16 @@ pub fn cmd_view(root: Option<&str>, trunk: Option<&str>, reference: &str, ty: Op
         let payload = match &resolved {
             Resolved::Topic { id } => super::format::topic_json(&folded.topics[id], &folded, &contract),
             Resolved::Belief { digest } => super::format::belief_json(&folded.beliefs[digest], &folded, &contract),
-            Resolved::Artifact { digest } => super::format::artifact_json(&folded.artifacts[digest], &folded, contract.log(), &contract),
-            Resolved::Fact { kind, claim_id } => {
-                let fact = &folded.facts[&(*kind, claim_id.clone())];
-                let mut p = super::format::fact_json(fact, &folded, contract.log(), &contract);
+            Resolved::Artifact { digest } => {
+                let mut p = super::format::artifact_json(&folded.artifacts[digest], &folded, contract.log(), &contract);
                 if let Value::Object(map) = &mut p {
                     map.insert("tracked".to_string(), serde_json::Value::Bool(is_tracked));
                 }
                 p
+            }
+            Resolved::Fact { kind, claim_id } => {
+                let fact = &folded.facts[&(*kind, claim_id.clone())];
+                super::format::fact_json(fact, &folded, contract.log(), &contract)
             }
         };
         println!("{}", dumps(&payload));
@@ -682,10 +700,17 @@ pub fn cmd_tracked(root: Option<&str>, trunk: Option<&str>, stale: bool, deep: b
         .collect();
     let live = live_arrivals_by_uri(contract.log());
     let registry = super::common::registry()?;
-    let roots = registry.roots_for(trunk.unwrap_or(&registry.current.clone().unwrap_or_default()));
+    let trunk_name = trunk
+        .map(str::to_string)
+        .or_else(|| std::env::var("BONSAI_TRUNK").ok())
+        .or_else(|| registry.current.clone())
+        .unwrap_or_default();
+    let roots = registry.roots_for(&trunk_name);
 
+    let mut uris: Vec<&String> = tracked.iter().map(|(uri, _)| *uri).collect();
+    uris.sort();
     let mut rows: Vec<serde_json::Value> = Vec::new();
-    for (uri, _) in &tracked {
+    for uri in uris {
         let mut row = serde_json::json!({"uri": uri, "state": Value::Null, "head": Value::Null, "path": Value::Null, "date": Value::Null});
         let arrivals = live.get(uri.as_str());
         if arrivals.is_none() {
@@ -721,6 +746,15 @@ pub fn cmd_tracked(root: Option<&str>, trunk: Option<&str>, stale: bool, deep: b
             continue;
         }
         row["state"] = serde_json::json!("source-gone");
+        if deep {
+            let label = uri.split('/').next().unwrap_or("").to_string();
+            if let Some(root) = roots.get(&label) {
+                if let Some(moved) = find_digest(root, &head, &path) {
+                    row["state"] = serde_json::json!("moved");
+                    row["path"] = serde_json::json!(moved.display().to_string());
+                }
+            }
+        }
         rows.push(row);
     }
     let selected: Vec<&serde_json::Value> = rows.iter().filter(|r| !stale || r["state"].as_str() != Some("current")).collect();
@@ -742,10 +776,43 @@ pub fn cmd_tracked(root: Option<&str>, trunk: Option<&str>, stale: bool, deep: b
         let date = row["date"].as_str().unwrap_or("-");
         println!("  {:<12} {:<40} {date}  {head}", row["state"].as_str().unwrap_or(""), row["uri"].as_str().unwrap_or(""));
         let state = row["state"].as_str().unwrap_or("");
-        if state == "source-gone" || state == "no-version" {
+        if state == "moved" {
+            println!("      moved to {}", row["path"].as_str().unwrap_or(""));
+            println!("      re-bind: track {}", row["path"].as_str().unwrap_or(""));
+            println!("      then:    untrack {} --reason replaced", row["uri"].as_str().unwrap_or(""));
+        } else if state == "source-gone" || state == "no-version" {
             println!("      stop:    untrack {} --reason false", row["uri"].as_str().unwrap_or(""));
         }
     }
-    let _ = deep;
     Ok(EXIT_OK)
+}
+
+/// Find a file under ``root`` whose bytes hash to ``digest`` (the `moved` state).
+fn find_digest(root: &std::path::Path, digest: &str, exclude: &std::path::Path) -> Option<std::path::PathBuf> {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries = std::fs::read_dir(&dir).ok()?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            if path.is_dir() {
+                if !path.is_symlink() {
+                    stack.push(path);
+                }
+            } else if path.is_file() && !path.is_symlink() {
+                if path == *exclude {
+                    continue;
+                }
+                if let Ok(data) = std::fs::read(&path) {
+                    if bonsai_substrate::identity::sha256_hex(&data) == digest {
+                        return Some(path);
+                    }
+                }
+            }
+        }
+    }
+    None
 }

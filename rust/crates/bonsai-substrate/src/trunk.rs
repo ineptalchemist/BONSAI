@@ -74,34 +74,46 @@ impl TrunkRegistry {
             return Err(TrunkError(format!("the trunk registry {} is not a JSON object", path.display())));
         }
         let mut trunks = BTreeMap::new();
-        if let Some(raw) = data.get("trunks").and_then(Value::as_object) {
-            for (name, value) in raw {
-                let Some(value) = value.as_str() else {
-                    return Err(TrunkError(format!("the trunk registry {} has a malformed entry {name:?}: {value:?}", path.display())));
-                };
-                if value.is_empty() {
-                    return Err(TrunkError(format!("the trunk registry {} has a malformed entry {name:?}: {value:?}", path.display())));
+        match data.get("trunks") {
+            None | Some(Value::Null) => {}
+            Some(Value::Object(raw)) => {
+                for (name, value) in raw {
+                    let Some(value) = value.as_str() else {
+                        return Err(TrunkError(format!("the trunk registry {} has a malformed entry {name:?}: {value:?}", path.display())));
+                    };
+                    if value.is_empty() {
+                        return Err(TrunkError(format!("the trunk registry {} has a malformed entry {name:?}: {value:?}", path.display())));
+                    }
+                    trunks.insert(name.clone(), PathBuf::from(expanduser(value)));
                 }
-                trunks.insert(name.clone(), PathBuf::from(value));
+            }
+            Some(_) => {
+                return Err(TrunkError(format!("the trunk registry {} has a malformed 'trunks' (expected an object)", path.display())));
             }
         }
         let mut roots = BTreeMap::new();
-        if let Some(raw_roots) = data.get("roots").and_then(Value::as_object) {
-            for (trunk_name, mapping) in raw_roots {
-                let Some(mapping) = mapping.as_object() else {
-                    return Err(TrunkError(format!("the trunk registry {} has a malformed roots entry {trunk_name:?}", path.display())));
-                };
-                let mut labels = BTreeMap::new();
-                for (label, value) in mapping {
-                    let Some(value) = value.as_str() else {
-                        return Err(TrunkError(format!("the trunk registry {} has a malformed root {trunk_name:?}/{label:?}", path.display())));
+        match data.get("roots") {
+            None | Some(Value::Null) => {}
+            Some(Value::Object(raw_roots)) => {
+                for (trunk_name, mapping) in raw_roots {
+                    let Some(mapping) = mapping.as_object() else {
+                        return Err(TrunkError(format!("the trunk registry {} has a malformed roots entry {trunk_name:?}", path.display())));
                     };
-                    if value.is_empty() {
-                        return Err(TrunkError(format!("the trunk registry {} has a malformed root {trunk_name:?}/{label:?}", path.display())));
+                    let mut labels = BTreeMap::new();
+                    for (label, value) in mapping {
+                        let Some(value) = value.as_str() else {
+                            return Err(TrunkError(format!("the trunk registry {} has a malformed root {trunk_name:?}/{label:?}", path.display())));
+                        };
+                        if value.is_empty() {
+                            return Err(TrunkError(format!("the trunk registry {} has a malformed root {trunk_name:?}/{label:?}", path.display())));
+                        }
+                        labels.insert(label.clone(), PathBuf::from(expanduser(value)));
                     }
-                    labels.insert(label.clone(), PathBuf::from(value));
+                    roots.insert(trunk_name.clone(), labels);
                 }
-                roots.insert(trunk_name.clone(), labels);
+            }
+            Some(_) => {
+                return Err(TrunkError(format!("the trunk registry {} has a malformed 'roots' (expected an object)", path.display())));
             }
         }
         let current = data.get("current").and_then(Value::as_str).map(str::to_string);
@@ -166,15 +178,51 @@ impl TrunkRegistry {
     }
 }
 
+/// Expand a leading ``~`` / ``~/`` (Python ``Path.expanduser``).
+fn expanduser(s: &str) -> String {
+    if s == "~" {
+        return home().to_string_lossy().into_owned();
+    }
+    if let Some(rest) = s.strip_prefix("~/") {
+        return home().join(rest).to_string_lossy().into_owned();
+    }
+    s.to_string()
+}
+
+/// Python ``Path.resolve()`` (strict=False): resolve the deepest existing
+/// ancestor lexically, then append the missing tail — so a missing file still
+/// resolves to its would-be absolute path.
+fn lexical_resolve(path: &Path) -> PathBuf {
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut cur = path.to_path_buf();
+    loop {
+        match cur.canonicalize() {
+            Ok(resolved) => {
+                let mut out = resolved;
+                for part in tail.iter().rev() {
+                    out.push(part);
+                }
+                return out;
+            }
+            Err(_) => {
+                if let (Some(parent), Some(name)) = (cur.parent(), cur.file_name()) {
+                    tail.push(name.to_os_string());
+                    cur = parent.to_path_buf();
+                } else {
+                    return path.to_path_buf();
+                }
+            }
+        }
+    }
+}
+
 /// Resolve an absolute path through the registered roots (longest first).
 /// Returns ``(label, uri)`` or None when the path is under no registered root.
 pub fn uri_for_path(path: &Path, roots: &BTreeMap<String, PathBuf>) -> Option<(String, String)> {
-    let resolved = path.canonicalize().ok()?;
+    let resolved = lexical_resolve(&PathBuf::from(expanduser(&path.to_string_lossy())));
     let mut best: Option<(usize, &str, &PathBuf)> = None;
     for (label, root) in roots {
-        let Ok(root_resolved) = root.canonicalize() else {
-            continue;
-        };
+        let root_resolved = lexical_resolve(&PathBuf::from(expanduser(&root.to_string_lossy())));
         if resolved.starts_with(&root_resolved) {
             let depth = root_resolved.components().count();
             if best.map(|(d, _, _)| depth > d).unwrap_or(true) {
@@ -183,7 +231,7 @@ pub fn uri_for_path(path: &Path, roots: &BTreeMap<String, PathBuf>) -> Option<(S
         }
     }
     let (_depth, label, root) = best?;
-    let root_resolved = root.canonicalize().ok()?;
+    let root_resolved = lexical_resolve(&PathBuf::from(expanduser(&root.to_string_lossy())));
     let rel = resolved.strip_prefix(&root_resolved).ok()?;
     let rel = rel.to_string_lossy();
     if rel.is_empty() || rel == "." {
@@ -200,8 +248,8 @@ pub fn path_for_uri(uri: &str, roots: &BTreeMap<String, PathBuf>) -> Option<Path
         return None;
     }
     let root = roots.get(label)?;
-    let root_resolved = root.canonicalize().ok()?;
-    let resolved = root_resolved.join(rest).canonicalize().ok()?;
+    let root_resolved = lexical_resolve(&PathBuf::from(expanduser(&root.to_string_lossy())));
+    let resolved = lexical_resolve(&root_resolved.join(rest));
     if resolved != root_resolved && !resolved.starts_with(&root_resolved) {
         return None;
     }

@@ -430,21 +430,49 @@ pub fn resolve_ref(
                 }
             }
             if fact.claim == reference || matches_id(reference, claim_id.as_str()) {
-                add(&mut matches, "fact", claim_id);
+                // Include the fact kind in the identity: two facts sharing a
+                // claim id with different kinds are an ambiguity, not one match.
+                add(&mut matches, "fact", &format!("{}:{}", fkind.as_str(), claim_id));
             }
         }
     }
     if collapse_facts && !matches.is_empty() && matches.iter().all(|(k, _)| k == "fact") {
         matches.truncate(1);
     }
-    if matches.is_empty() && effective_hint.is_none() {
+    if matches.is_empty() && (effective_hint.is_none() || effective_hint == Some("artifact")) {
         if let Some(artifact) = artifact_by_uri(folded, reference) {
             add(&mut matches, "artifact", &artifact.digest);
         }
     }
 
     if matches.len() > 1 {
-        return Err(CliError(format!("ambiguous reference {}", py_repr_str(reference))));
+        let mut lines = vec![format!("ambiguous reference {}; it matches:", py_repr_str(reference))];
+        for (kind, id) in &matches {
+            lines.push(match kind.as_str() {
+                "topic" => {
+                    let t = &folded.topics[id];
+                    match &t.name {
+                        Some(n) => format!("  topic {} \"{n}\"", t.id),
+                        None => format!("  topic {}", t.id),
+                    }
+                }
+                "belief" => format!("  belief {}", short(id, false)),
+                "artifact" => {
+                    let a = &folded.artifacts[id];
+                    match &a.source_uri {
+                        Some(u) => format!("  artifact {}  {u}", short(id, false)),
+                        None => format!("  artifact {}", short(id, false)),
+                    }
+                }
+                "fact" => {
+                    let (k, cid) = id.split_once(':').unwrap_or(("?", id));
+                    format!("  fact {k} {}", py_repr_str(cid))
+                }
+                _ => format!("  {kind} {id}"),
+            });
+        }
+        lines.push("narrow it with --type topic|artifact|belief|fact".to_string());
+        return Err(CliError(lines.join("\n")));
     }
     if matches.is_empty() {
         let wanted = match effective_hint {
@@ -458,14 +486,10 @@ pub fn resolve_ref(
         "belief" => Ok(Resolved::Belief { digest: matches[0].1.clone() }),
         "artifact" => Ok(Resolved::Artifact { digest: matches[0].1.clone() }),
         "fact" => {
-            let claim_id = matches[0].1.clone();
-            // Recover the fact kind from the fold.
-            for ((kind, cid), _) in &folded.facts {
-                if cid == &claim_id {
-                    return Ok(Resolved::Fact { kind: *kind, claim_id });
-                }
-            }
-            Err(CliError(format!("no fact matches {}", py_repr_str(reference))))
+            let id = matches[0].1.clone();
+            let (kind_str, claim_id) = id.split_once(':').unwrap_or(("?", id.as_str()));
+            let kind = FactKind::from_str(kind_str).ok_or_else(|| CliError(format!("no fact matches {}", py_repr_str(reference))))?;
+            Ok(Resolved::Fact { kind, claim_id: claim_id.to_string() })
         }
         _ => unreachable!(),
     }

@@ -81,6 +81,7 @@ dependencies = [
  "bonsai-retrieval",
  "bonsai-substrate",
  "clap",
+ "libc",
  "serde_json",
 ]
 

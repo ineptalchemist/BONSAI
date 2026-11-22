@@ -103,9 +103,22 @@ pub fn read_bytes(path: &str) -> Result<Vec<u8>, CliError> {
     std::fs::read(path).map_err(|e| CliError(e.to_string()))
 }
 
-/// Write restored bytes owner-only (0600).
+/// Write restored bytes owner-only (0600), refusing a symlinked destination.
 pub fn write_restored(destination: &str, data: &[u8]) -> Result<(), CliError> {
-    std::fs::write(destination, data).map_err(|e| CliError(e.to_string()))?;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    opts.custom_flags(libc::O_NOFOLLOW);
+    opts.mode(0o600);
+    let mut f = match opts.open(destination) {
+        Ok(f) => f,
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(CliError(format!("refusing to write through a symlink: {destination}")));
+        }
+        Err(e) => return Err(CliError(e.to_string())),
+    };
+    use std::io::Write;
+    f.write_all(data).map_err(|e| CliError(e.to_string()))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -121,7 +134,7 @@ pub fn blob_size(contract: &Contract, digest: &str) -> Result<usize, CliError> {
 pub fn resolve_blob(contract: &Contract, digest: &str) -> Result<Vec<u8>, CliError> {
     contract
         .resolve(digest)
-        .ok_or_else(|| CliError(format!("no blob {} in the CAS", &digest[..digest.len().min(12)])))
+        .ok_or_else(|| CliError(format!("no blob {} in the CAS", short(digest, false))))
 }
 
 /// The declared author for a write (no default — the caller states it).

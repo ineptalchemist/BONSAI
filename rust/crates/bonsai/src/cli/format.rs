@@ -1,11 +1,12 @@
 //! Text and JSON renderers for CLI records (presentation only, never mutates).
 
 use bonsai_projection::fold::{
-    artifact_provenance_key, belief_provenance_key, fact_provenance_key, parse_membership_key,
-    resolved_items, Fold, Link, Provenance, Scar,
+    artifact_provenance_key, belief_provenance_key, event_provenance, fact_provenance_key,
+    parse_membership_key, resolved_items, Fold, Link, Provenance, Scar,
 };
+use bonsai_projection::schema::schema_filings;
 use bonsai_substrate::events::{EventType, FactKind, LinkRelation};
-use bonsai_substrate::identity::{py_repr_str, py_repr_value, Span};
+use bonsai_substrate::identity::{claim_id, py_repr_str, py_repr_value, Span};
 use bonsai_substrate::log::Log;
 use serde_json::{json, Value};
 
@@ -643,8 +644,8 @@ fn topic_items(
     (artifacts, beliefs, facts, unresolved)
 }
 
-pub fn topic_json(topic: &bonsai_projection::fold::Topic, folded: &Fold, _contract: &Contract) -> Value {
-    let (_artifacts, _beliefs, _facts, _unresolved) = topic_items(folded, &topic.id);
+pub fn topic_json(topic: &bonsai_projection::fold::Topic, folded: &Fold, contract: &Contract) -> Value {
+    let (artifacts_raw, beliefs_raw, facts_raw, unresolved) = topic_items(folded, &topic.id);
     let mut subtopics: Vec<&String> = topic.subtopics.iter().collect();
     subtopics.sort();
     let mut see_also: Vec<&String> = topic.see_also.iter().collect();
@@ -658,6 +659,37 @@ pub fn topic_json(topic: &bonsai_projection::fold::Topic, folded: &Fold, _contra
     orphans.sort();
     let mut ancestors: Vec<String> = topic.ancestors(&folded.topics).into_iter().collect();
     ancestors.sort();
+    let schemas: Vec<String> = schema_filings(folded)
+        .get(&topic.id)
+        .map(|f| f.iter().map(|x| x.head.clone()).collect())
+        .unwrap_or_default();
+
+    let artifacts: Vec<Value> = artifacts_raw
+        .iter()
+        .map(|(a, filed)| {
+            let mut v = a.clone();
+            if let Value::Object(map) = &mut v {
+                map.insert("filed_as".to_string(), Value::Array(filed.iter().cloned().map(Value::String).collect()));
+            }
+            v
+        })
+        .collect();
+    let beliefs: Vec<Value> = beliefs_raw
+        .iter()
+        .map(|digest| {
+            let b = &folded.beliefs[digest];
+            json!({"digest": digest, "standing": b.standing, "current": b.current, "excerpt": excerpt(contract, digest)})
+        })
+        .collect();
+    let facts: Vec<Value> = facts_raw
+        .iter()
+        .filter_map(|claim_id| {
+            folded.facts.values().find(|f| &f.claim_id == claim_id).map(|f| {
+                json!({"claim_id": f.claim_id, "claim": f.claim, "kind": f.kind.as_str(), "value": f.value})
+            })
+        })
+        .collect();
+
     json!({
         "seq": folded.seq,
         "type": "topic",
@@ -668,11 +700,11 @@ pub fn topic_json(topic: &bonsai_projection::fold::Topic, folded: &Fold, _contra
         "subtopics": subtopics,
         "see_also": see_also,
         "orphaned": orphans,
-        "schemas": [],
-        "artifacts": [],
-        "beliefs": [],
-        "facts": [],
-        "unresolved": [],
+        "schemas": schemas,
+        "artifacts": artifacts,
+        "beliefs": beliefs,
+        "facts": facts,
+        "unresolved": unresolved,
     })
 }
 
@@ -734,7 +766,48 @@ pub fn artifact_json(artifact: &bonsai_projection::fold::Artifact, folded: &Fold
     }).pipe_provenance(prov)
 }
 
-pub fn fact_json(fact: &bonsai_projection::fold::Fact, folded: &Fold, _log: &Log, contract: &Contract) -> Value {
+/// Every add/replace event behind one fact (the fold keeps only the latest).
+fn fact_history(folded: &Fold, log: &Log, fact: &bonsai_projection::fold::Fact) -> Vec<Value> {
+    let withdrawn = log.withdrawn();
+    let mut history = Vec::new();
+    for event in log.events() {
+        if !matches!(event.event_type, EventType::FactAdded | EventType::FactReplaced) {
+            continue;
+        }
+        let payload = &event.payload;
+        if FactKind::from_str(payload.get("kind").and_then(Value::as_str).unwrap_or("")) != Some(fact.kind) {
+            continue;
+        }
+        if claim_id(payload.get("claim").and_then(Value::as_str).unwrap_or("")) != fact.claim_id {
+            continue;
+        }
+        let (prov_label, prov_fields) = if matches!(fact.kind, FactKind::Value | FactKind::Choice | FactKind::Decision) {
+            let prov = event_provenance(log, &event);
+            (provenance_label(folded, Some(&prov)), provenance_fields(Some(&prov)))
+        } else {
+            (event.author.clone(), provenance_fields(None))
+        };
+        let mut row = serde_json::json!({
+            "seq": event.seq,
+            "type": event.event_type.as_str(),
+            "value": payload.get("value").cloned().unwrap_or(Value::Null),
+            "reasonText": payload.get("reasonText").cloned().unwrap_or(Value::Null),
+            "author": event.author,
+            "created_at": event.created_at,
+            "live": !withdrawn.contains(&event.hash),
+            "provenance": prov_label,
+        });
+        if let Value::Object(map) = &mut row {
+            for (k, v) in prov_fields.as_object().unwrap() {
+                map.insert(k.clone(), v.clone());
+            }
+        }
+        history.push(row);
+    }
+    history
+}
+
+pub fn fact_json(fact: &bonsai_projection::fold::Fact, folded: &Fold, log: &Log, contract: &Contract) -> Value {
     let pair = if fact.kind == FactKind::Membership { parse_membership_key(&fact.claim) } else { None };
     let prov = folded.provenance.get(&fact_provenance_key(fact.kind, &fact.claim_id));
     let cites: Vec<Value> = fact
@@ -757,7 +830,7 @@ pub fn fact_json(fact: &bonsai_projection::fold::Fact, folded: &Fold, _log: &Log
         "linked_in": linked_in(folded, &fact.claim_id),
         "cites": cites,
         "links": folded.links.iter().filter(|l| l.claim == fact.claim_id).map(|l| link_json(l, folded, contract)).collect::<Vec<_>>(),
-        "history": [],
+        "history": fact_history(folded, log, fact),
     }).pipe_provenance(prov)
 }
 
@@ -791,6 +864,19 @@ pub fn topic_text(topic: &bonsai_projection::fold::Topic, folded: &Fold, contrac
         let mut sa: Vec<&String> = topic.see_also.iter().collect();
         sa.sort();
         lines.push(format!("  see-also: {}", sa.iter().map(|p| topic_ref(folded, p)).collect::<Vec<_>>().join(", ")));
+    }
+    let schema_heads: Vec<String> = schema_filings(folded)
+        .get(&topic.id)
+        .map(|f| f.iter().map(|x| x.head.clone()).collect())
+        .unwrap_or_default();
+    if schema_heads.len() == 1 {
+        lines.push(format!("  schema: {}", short(&schema_heads[0], full)));
+    } else if !schema_heads.is_empty() {
+        lines.push(format!(
+            "  schema: ambiguous ({}): {}",
+            schema_heads.len(),
+            schema_heads.iter().map(|h| short(h, full)).collect::<Vec<_>>().join(", ")
+        ));
     }
     let (artifacts, beliefs, facts, unresolved) = topic_items(folded, &topic.id);
     if artifacts.is_empty() && beliefs.is_empty() && facts.is_empty() && unresolved.is_empty() {
@@ -835,8 +921,10 @@ pub fn topic_text(topic: &bonsai_projection::fold::Topic, folded: &Fold, contrac
         for claim_id in &facts {
             for fact in folded.facts.values() {
                 if &fact.claim_id == claim_id {
-                    if let Some(pair) = parse_membership_key(&fact.claim) {
-                        lines.push(format!("    membership  {} <- {}", pair.0, short(&pair.1, full)));
+                    if fact.kind == FactKind::Membership {
+                        if let Some(pair) = parse_membership_key(&fact.claim) {
+                            lines.push(format!("    membership  {} <- {}", pair.0, short(&pair.1, full)));
+                        }
                     } else {
                         lines.push(format!("    {:<10} {} = {}", fact.kind.as_str(), fact.claim, py_repr(&fact.value)));
                     }

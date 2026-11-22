@@ -88,6 +88,9 @@ fn write_json(buf: &mut Vec<u8>, value: &Value) -> Result<(), CanonicalError> {
                     return Err(CanonicalError);
                 }
                 buf.extend_from_slice(py_repr_float(f).as_bytes());
+            } else if text == "-0" {
+                // Python's json.loads("-0") yields int 0; the canonical form is "0".
+                buf.extend_from_slice(b"0");
             } else {
                 // An integer, emitted exactly (arbitrary precision survives).
                 buf.extend_from_slice(text.as_bytes());
@@ -226,29 +229,59 @@ impl Span {
     }
 }
 
-/// CPython's ``repr`` of a string: single-quoted, with ``\x``/short escapes.
-///
-/// Used to match the reference's ``{x!r}`` interpolations in gate detail
-/// strings (an author or an event type). Printable non-ASCII stays literal.
+/// CPython's ``repr`` of a string: single-quoted (or double-quoted when the
+/// string contains a single quote but no double quote), with ``\x``/``\u``
+/// escapes for non-printable characters.
 pub fn py_repr_str(s: impl AsRef<str>) -> String {
     let s = s.as_ref();
+    let quote = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
     let mut out = String::with_capacity(s.len() + 2);
-    out.push('\'');
+    out.push(quote);
     for c in s.chars() {
         match c {
             '\\' => out.push_str("\\\\"),
-            '\'' => out.push_str("\\'"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
-                out.push_str(&format!("\\x{:02x}", c as u32));
+            c if !is_py_printable(c) => {
+                let cp = c as u32;
+                if cp < 0x100 {
+                    out.push_str(&format!("\\x{cp:02x}"));
+                } else if cp < 0x10000 {
+                    out.push_str(&format!("\\u{cp:04x}"));
+                } else {
+                    out.push_str(&format!("\\U{cp:08x}"));
+                }
             }
             c => out.push(c),
         }
     }
-    out.push('\'');
+    out.push(quote);
     out
+}
+
+/// A reasonable approximation of Python's ``str.isprintable()``: false for
+/// control, format, separator (except space), private-use, and non-character
+/// code points.
+fn is_py_printable(c: char) -> bool {
+    let cp = c as u32;
+    if cp < 0x20 || (0x7f..=0x9f).contains(&cp) || (0xd800..=0xdfff).contains(&cp) {
+        return false;
+    }
+    let separator_or_space = cp == 0x2028 || cp == 0x2029 || cp == 0x00a0 || cp == 0x1680
+        || (0x2000..=0x200a).contains(&cp) || cp == 0x202f || cp == 0x205f || cp == 0x3000;
+    let format = cp == 0x00ad || (0x0600..=0x0605).contains(&cp) || cp == 0x061c || cp == 0x06dd
+        || cp == 0x070f || cp == 0x08e2 || cp == 0x180e || (0x200b..=0x200f).contains(&cp)
+        || (0x202a..=0x202e).contains(&cp) || (0x2060..=0x2064).contains(&cp)
+        || (0x2066..=0x206f).contains(&cp) || cp == 0xfeff || (0xfff9..=0xfffb).contains(&cp);
+    let private_use = (0xe000..=0xf8ff).contains(&cp) || (0xf0000..=0xffffd).contains(&cp)
+        || (0x100000..=0x10fffd).contains(&cp);
+    let nonchar = (0xfdd0..=0xfdef).contains(&cp) || cp == 0xfffe || cp == 0xffff;
+    !(separator_or_space || format || private_use || nonchar)
 }
 
 /// CPython's ``repr`` of a JSON-native value (dicts and lists in insertion
