@@ -14,5 +14,8 @@ venv/
 .ruff_cache/
 .mypy_cache/
 
+# Rust
+rust/target/
+
 # Editors / OS
 .DS_Store

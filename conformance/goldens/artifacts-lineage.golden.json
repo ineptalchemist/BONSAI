@@ -1,0 +1,507 @@
+{
+  "checkpoint": {
+    "json": "{\"fold\":{\"artifacts\":{\"1ac80d18cdb8026f662fd8ef0517c5fb4cd87fda3b8006f9416b074f9d4e7b95\":{\"author\":\"human\",\"current\":true,\"kind\":null,\"mime\":null,\"seq\":2,\"size\":null,\"source_uri\":null,\"supersedes\":null},\"475c80b72c9bc8f98215bd5dc5eec4dea0696101bcb3aeec0c3c9f215ee5222e\":{\"author\":\"human\",\"current\":true,\"kind\":\"decision\",\"mime\":null,\"seq\":4,\"size\":null,\"source_uri\":null,\"supersedes\":null},\"9d325f1aa59a2832e477a445168e6abc2e606551f84cc260bf1fe2d2fb146289\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":\"text/markdown\",\"seq\":1,\"size\":21,\"source_uri\":\"vault/alpha.md\",\"supersedes\":null}},\"batch_counts\":{},\"beliefs\":{},\"facts\":[],\"links\":[],\"membership\":{},\"misc\":[\"1ac80d18cdb8026f662fd8ef0517c5fb4cd87fda3b8006f9416b074f9d4e7b95\",\"475c80b72c9bc8f98215bd5dc5eec4dea0696101bcb3aeec0c3c9f215ee5222e\",\"9d325f1aa59a2832e477a445168e6abc2e606551f84cc260bf1fe2d2fb146289\"],\"names\":{},\"provenance\":{\"artifact:1ac80d18cdb8026f662fd8ef0517c5fb4cd87fda3b8006f9416b074f9d4e7b95\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"artifact:475c80b72c9bc8f98215bd5dc5eec4dea0696101bcb3aeec0c3c9f215ee5222e\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"artifact:9d325f1aa59a2832e477a445168e6abc2e606551f84cc260bf1fe2d2fb146289\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null}},\"scars\":[],\"sensitivity\":{},\"seq\":8,\"topics\":{}},\"head_hash\":\"065767129157090a78914f749c7ae2d66f72f023b3bdccc5628b56a4715be498\",\"seq\":8}",
+    "sha256": "cfba7d0f1a516c93c0fece3cfc08156e8cf7e3099a0c9b227f6f9d3aab253565"
+  },
+  "checkpoint_verifies": true,
+  "fold": {
+    "artifacts": {
+      "1ac80d18cdb8026f662fd8ef0517c5fb4cd87fda3b8006f9416b074f9d4e7b95": {
+        "author": "human",
+        "current": true,
+        "kind": null,
+        "mime": null,
+        "seq": 2,
+        "size": null,
+        "source_uri": null,
+        "supersedes": null
+      },
+      "475c80b72c9bc8f98215bd5dc5eec4dea0696101bcb3aeec0c3c9f215ee5222e": {
+        "author": "human",
+        "current": true,
+        "kind": "decision",
+        "mime": null,
+        "seq": 4,
+        "size": null,
+        "source_uri": null,
+        "supersedes": null
+      },
+      "9d325f1aa59a2832e477a445168e6abc2e606551f84cc260bf1fe2d2fb146289": {
+        "author": "human",
+        "current": true,
+        "kind": "note",
+        "mime": "text/markdown",
+        "seq": 1,
+        "size": 21,
+        "source_uri": "vault/alpha.md",
+        "supersedes": null
+      }
+    },
+    "batch_counts": {},
+    "beliefs": {},
+    "facts": [],
+    "links": [],
+    "membership": {},
+    "misc": [
+      "1ac80d18cdb8026f662fd8ef0517c5fb4cd87fda3b8006f9416b074f9d4e7b95",
+      "475c80b72c9bc8f98215bd5dc5eec4dea0696101bcb3aeec0c3c9f215ee5222e",
+      "9d325f1aa59a2832e477a445168e6abc2e606551f84cc260bf1fe2d2fb146289"
+    ],
+    "names": {},
+    "provenance": {
+      "artifact:1ac80d18cdb8026f662fd8ef0517c5fb4cd87fda3b8006f9416b074f9d4e7b95": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "artifact:475c80b72c9bc8f98215bd5dc5eec4dea0696101bcb3aeec0c3c9f215ee5222e": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "artifact:9d325f1aa59a2832e477a445168e6abc2e606551f84cc260bf1fe2d2fb146289": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      }
+    },
+    "scars": [],
+    "sensitivity": {},
+    "seq": 8,
+    "topics": {}
+  },
+  "head": "065767129157090a78914f749c7ae2d66f72f023b3bdccc5628b56a4715be498",
+  "prefix_folds": [
+    {
+      "checkpoint_sha256": "a5639679817db6b9ceedce6bc93c301d59329501992b107eb2b74a87f8a5f8da",
+      "checkpoint_verifies": true,
+      "fold": {
+        "artifacts": {
+          "1ac80d18cdb8026f662fd8ef0517c5fb4cd87fda3b8006f9416b074f9d4e7b95": {
+            "author": "human",
+            "current": true,
+            "kind": null,
+            "mime": null,
+            "seq": 2,
+            "size": null,
+            "source_uri": null,
+            "supersedes": null
+          },
+          "475c80b72c9bc8f98215bd5dc5eec4dea0696101bcb3aeec0c3c9f215ee5222e": {
+            "author": "human",
+            "current": true,
+            "kind": null,
+            "mime": null,
+            "seq": 3,
+            "size": null,
+            "source_uri": "vault/alpha.md",
+            "supersedes": "9d325f1aa59a2832e477a445168e6abc2e606551f84cc260bf1fe2d2fb146289"
+          },
+          "9d325f1aa59a2832e477a445168e6abc2e606551f84cc260bf1fe2d2fb146289": {
+            "author": "human",
+            "current": false,
+            "kind": "note",
+            "mime": "text/markdown",
+            "seq": 1,
+            "size": 21,
+            "source_uri": "vault/alpha.md",
+            "supersedes": null
+          }
+        },
+        "batch_counts": {},
+        "beliefs": {},
+        "facts": [],
+        "links": [],
+        "membership": {},
+        "misc": [
+          "1ac80d18cdb8026f662fd8ef0517c5fb4cd87fda3b8006f9416b074f9d4e7b95",
+          "475c80b72c9bc8f98215bd5dc5eec4dea0696101bcb3aeec0c3c9f215ee5222e",
+          "9d325f1aa59a2832e477a445168e6abc2e606551f84cc260bf1fe2d2fb146289"
+        ],
+        "names": {},
+        "provenance": {
+          "artifact:1ac80d18cdb8026f662fd8ef0517c5fb4cd87fda3b8006f9416b074f9d4e7b95": {
+            "approved_by": null,
+            "authority": "human",
+            "batch": null,
+            "batch_size": null,
+            "note": null,
+            "origin": "human",
+            "proposal": null,
+            "role": null
+          },
+          "artifact:475c80b72c9bc8f98215bd5dc5eec4dea0696101bcb3aeec0c3c9f215ee5222e": {
+            "approved_by": null,
+            "authority": "human",
+            "batch": null,
+            "batch_size": null,
+            "note": null,
+            "origin": "human",
+            "proposal": null,
+            "role": null
+          },
+          "artifact:9d325f1aa59a2832e477a445168e6abc2e606551f84cc260bf1fe2d2fb146289": {
+            "approved_by": null,
+            "authority": "human",
+            "batch": null,
+            "batch_size": null,
+            "note": null,
+            "origin": "human",
+            "proposal": null,
+            "role": null
+          }
+        },
+        "scars": [],
+        "sensitivity": {},
+        "seq": 3,
+        "topics": {}
+      },
+      "seq": 3
+    }
+  ],
+  "queries": [
+    {
+      "args": {
+        "query": "alpha"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "475c80b72c9bc8f98215bd5dc5eec4dea0696101bcb3aeec0c3c9f215ee5222e",
+          "kind": "decision",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 4,
+          "snippet": "Alpha document, second edition.",
+          "source_uri": null,
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        },
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "9d325f1aa59a2832e477a445168e6abc2e606551f84cc260bf1fe2d2fb146289",
+          "kind": "note",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 1,
+          "snippet": "Alpha document body.",
+          "source_uri": "vault/alpha.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        }
+      ]
+    },
+    {
+      "args": {
+        "query": "alpha document"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "475c80b72c9bc8f98215bd5dc5eec4dea0696101bcb3aeec0c3c9f215ee5222e",
+          "kind": "decision",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 4,
+          "snippet": "Alpha document, second edition.",
+          "source_uri": null,
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        },
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "9d325f1aa59a2832e477a445168e6abc2e606551f84cc260bf1fe2d2fb146289",
+          "kind": "note",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 1,
+          "snippet": "Alpha document body.",
+          "source_uri": "vault/alpha.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        }
+      ]
+    },
+    {
+      "args": {
+        "query": "alpha document"
+      },
+      "arm": "recall",
+      "results": [
+        {
+          "hit": {
+            "approved_by": null,
+            "authority": "human",
+            "claim": null,
+            "claim_id": null,
+            "digest": "9d325f1aa59a2832e477a445168e6abc2e606551f84cc260bf1fe2d2fb146289",
+            "kind": "note",
+            "matched_field": "prose",
+            "name": null,
+            "origin": "human",
+            "sensitivity": null,
+            "seq": 1,
+            "snippet": "Alpha document body.",
+            "source_uri": "vault/alpha.md",
+            "standing": null,
+            "topic_id": null,
+            "type": "artifact",
+            "value": null
+          },
+          "matched_terms": [
+            "alpha",
+            "document"
+          ],
+          "score": 1.090408
+        },
+        {
+          "hit": {
+            "approved_by": null,
+            "authority": "human",
+            "claim": null,
+            "claim_id": null,
+            "digest": "475c80b72c9bc8f98215bd5dc5eec4dea0696101bcb3aeec0c3c9f215ee5222e",
+            "kind": "decision",
+            "matched_field": "prose",
+            "name": null,
+            "origin": "human",
+            "sensitivity": null,
+            "seq": 4,
+            "snippet": "Alpha document, second edition.",
+            "source_uri": null,
+            "standing": null,
+            "topic_id": null,
+            "type": "artifact",
+            "value": null
+          },
+          "matched_terms": [
+            "alpha",
+            "document"
+          ],
+          "score": 0.827206
+        }
+      ],
+      "stats": {
+        "average_length": {
+          "prose": 3.0,
+          "source_uri": 1.0
+        },
+        "corpus_bytes": 64,
+        "document_frequency": {
+          "alpha": 2,
+          "document": 2
+        },
+        "documents": 3,
+        "max_document_bytes": 32
+      }
+    }
+  ],
+  "scenario": "artifacts-lineage",
+  "steps": [
+    {
+      "event": {
+        "author": "human",
+        "hash": "9b3525f0e0146c0c9a66da9936e3c18630cf42b81b752fefb134dee149c7c667",
+        "payload": {
+          "kind": "note",
+          "mime": "text/markdown",
+          "sha256": "9d325f1aa59a2832e477a445168e6abc2e606551f84cc260bf1fe2d2fb146289",
+          "size": 21,
+          "source_uri": "vault/alpha.md"
+        },
+        "prev_hash": "",
+        "seq": 1,
+        "type": "artifact-arrived"
+      },
+      "label": "a1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "29ba6a6ac6cba899a61d50de2b7d2fefd3a14f428d0f0a3e0f82e53d7784b6e2",
+        "payload": {
+          "sha256": "1ac80d18cdb8026f662fd8ef0517c5fb4cd87fda3b8006f9416b074f9d4e7b95"
+        },
+        "prev_hash": "9b3525f0e0146c0c9a66da9936e3c18630cf42b81b752fefb134dee149c7c667",
+        "seq": 2,
+        "type": "artifact-arrived"
+      },
+      "label": "a2",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "c024a2ebb5387940aa4556dd0c4ebd4b8837eccee04294ee349cdd39be1a3d32",
+        "payload": {
+          "sha256": "475c80b72c9bc8f98215bd5dc5eec4dea0696101bcb3aeec0c3c9f215ee5222e",
+          "source_uri": "vault/alpha.md",
+          "supersedes": "9d325f1aa59a2832e477a445168e6abc2e606551f84cc260bf1fe2d2fb146289"
+        },
+        "prev_hash": "29ba6a6ac6cba899a61d50de2b7d2fefd3a14f428d0f0a3e0f82e53d7784b6e2",
+        "seq": 3,
+        "type": "artifact-arrived"
+      },
+      "label": "a3",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "9bdbb4dc7b1c898963d599f7219bd4c0b8a2fb83da070eafc9dbf83d09a58282",
+        "payload": {
+          "kind": "decision",
+          "sha256": "475c80b72c9bc8f98215bd5dc5eec4dea0696101bcb3aeec0c3c9f215ee5222e"
+        },
+        "prev_hash": "c024a2ebb5387940aa4556dd0c4ebd4b8837eccee04294ee349cdd39be1a3d32",
+        "seq": 4,
+        "type": "artifact-arrived"
+      },
+      "label": "a4",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "b08fa70ca2bda02d0c28186af61d992791e07b07b6ac304edc0bdf39b7ff7505",
+        "payload": {
+          "reason": "replaced",
+          "target": "c024a2ebb5387940aa4556dd0c4ebd4b8837eccee04294ee349cdd39be1a3d32"
+        },
+        "prev_hash": "9bdbb4dc7b1c898963d599f7219bd4c0b8a2fb83da070eafc9dbf83d09a58282",
+        "seq": 5,
+        "type": "withdraw"
+      },
+      "label": "w1",
+      "outcome": "accept"
+    },
+    {
+      "detail": "artifact-arrived digest is not in the CAS: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "label": "r1",
+      "outcome": "reject",
+      "reason": "content-missing",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "14041baf3e02738e53302c42866a3ff47524a1cbc920d4c05df63cf3a1a18d5d",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "source_uri": "vault/ghost.md"
+            },
+            "type": "artifact-arrived"
+          },
+          "reason": "content-missing"
+        },
+        "prev_hash": "b08fa70ca2bda02d0c28186af61d992791e07b07b6ac304edc0bdf39b7ff7505",
+        "seq": 6,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "a artifact-arrived cannot supersede itself: 1ac80d18cdb8026f662fd8ef0517c5fb4cd87fda3b8006f9416b074f9d4e7b95",
+      "label": "r2",
+      "outcome": "reject",
+      "reason": "supersedes-self",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "95d98676ce34c26f2e01a52a2f48d4554a40ed3564eaeb5a67bc5a14d3e9e1bf",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "sha256": "1ac80d18cdb8026f662fd8ef0517c5fb4cd87fda3b8006f9416b074f9d4e7b95",
+              "supersedes": "1ac80d18cdb8026f662fd8ef0517c5fb4cd87fda3b8006f9416b074f9d4e7b95"
+            },
+            "type": "artifact-arrived"
+          },
+          "reason": "supersedes-self"
+        },
+        "prev_hash": "14041baf3e02738e53302c42866a3ff47524a1cbc920d4c05df63cf3a1a18d5d",
+        "seq": 7,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "sha256 must be a 64-hex sha256 digest",
+      "label": "r3",
+      "outcome": "reject",
+      "reason": "invalid-payload",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "065767129157090a78914f749c7ae2d66f72f023b3bdccc5628b56a4715be498",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "sha256": "not-a-digest"
+            },
+            "type": "artifact-arrived"
+          },
+          "reason": "invalid-payload"
+        },
+        "prev_hash": "95d98676ce34c26f2e01a52a2f48d4554a40ed3564eaeb5a67bc5a14d3e9e1bf",
+        "seq": 8,
+        "type": "rejected-claim"
+      }
+    }
+  ],
+  "verify": true,
+  "views": {
+    "check": [
+      {
+        "code": "store-schema-missing",
+        "message": "the store root topic '_root' does not exist",
+        "severity": "warning",
+        "subject": "_root"
+      }
+    ]
+  }
+}

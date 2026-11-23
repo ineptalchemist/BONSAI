@@ -1,0 +1,12 @@
+[Unit]
+Description=bonsai note watcher for Trunk %i (event-driven mirror, D96)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/.cargo/bin/bonsai-watch --trunk %i
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

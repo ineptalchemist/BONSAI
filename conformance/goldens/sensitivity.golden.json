@@ -1,0 +1,415 @@
+{
+  "checkpoint": {
+    "json": "{\"fold\":{\"artifacts\":{\"892026fe2ad910097fb0898b824eda1303b6684648e9afecfccc119d33518f0a\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":2,\"size\":null,\"source_uri\":\"vault/pub.md\",\"supersedes\":null},\"d5d43fc9898201e211f14a5b1f74418f4ec6b0bbc95284e83c3ead0546a7246e\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":1,\"size\":null,\"source_uri\":\"vault/secret.md\",\"supersedes\":null}},\"batch_counts\":{},\"beliefs\":{\"42273a67a8f5959cb07caa7513af8614cd2c5991195b32f4d0237e17a497fc0a\":{\"author\":\"human\",\"current\":true,\"scarred_by\":null,\"seq\":3,\"standing\":\"substantiated\",\"supersedes\":null}},\"facts\":[{\"author\":\"human\",\"cites\":[{\"hash\":\"d5d43fc9898201e211f14a5b1f74418f4ec6b0bbc95284e83c3ead0546a7246e\",\"length\":6,\"offset\":0}],\"claim\":\"hiring budget\",\"claim_id\":\"6428665e112bcfc543c68e26655a27669b8412f565d1bd0bfb278073c85a55eb\",\"kind\":\"value\",\"reason_text\":null,\"seq\":5,\"value\":\"confidential\"}],\"links\":[{\"author\":\"human\",\"claim\":\"42273a67a8f5959cb07caa7513af8614cd2c5991195b32f4d0237e17a497fc0a\",\"relation\":\"supports\",\"seq\":4,\"target\":{\"hash\":\"d5d43fc9898201e211f14a5b1f74418f4ec6b0bbc95284e83c3ead0546a7246e\",\"length\":6,\"offset\":0},\"target_kind\":\"note\"}],\"membership\":{},\"misc\":[\"42273a67a8f5959cb07caa7513af8614cd2c5991195b32f4d0237e17a497fc0a\",\"6428665e112bcfc543c68e26655a27669b8412f565d1bd0bfb278073c85a55eb\",\"892026fe2ad910097fb0898b824eda1303b6684648e9afecfccc119d33518f0a\",\"d5d43fc9898201e211f14a5b1f74418f4ec6b0bbc95284e83c3ead0546a7246e\"],\"names\":{},\"provenance\":{\"artifact:892026fe2ad910097fb0898b824eda1303b6684648e9afecfccc119d33518f0a\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"artifact:d5d43fc9898201e211f14a5b1f74418f4ec6b0bbc95284e83c3ead0546a7246e\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"belief:42273a67a8f5959cb07caa7513af8614cd2c5991195b32f4d0237e17a497fc0a\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:value:6428665e112bcfc543c68e26655a27669b8412f565d1bd0bfb278073c85a55eb\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null}},\"scars\":[],\"sensitivity\":{\"42273a67a8f5959cb07caa7513af8614cd2c5991195b32f4d0237e17a497fc0a\":null,\"6428665e112bcfc543c68e26655a27669b8412f565d1bd0bfb278073c85a55eb\":null,\"892026fe2ad910097fb0898b824eda1303b6684648e9afecfccc119d33518f0a\":null,\"d5d43fc9898201e211f14a5b1f74418f4ec6b0bbc95284e83c3ead0546a7246e\":\"private\"},\"seq\":10,\"topics\":{}},\"head_hash\":\"493c00f385fd1f42a92a52ef3ad96bc87fa3bef073c73b67ccb1fbed5fd4b9fa\",\"seq\":10}",
+    "sha256": "3dfd05842e8e1fc07003c088eb7e3ad2f462cbc01276d7005d326f754930e955"
+  },
+  "checkpoint_verifies": true,
+  "fold": {
+    "artifacts": {
+      "892026fe2ad910097fb0898b824eda1303b6684648e9afecfccc119d33518f0a": {
+        "author": "human",
+        "current": true,
+        "kind": "note",
+        "mime": null,
+        "seq": 2,
+        "size": null,
+        "source_uri": "vault/pub.md",
+        "supersedes": null
+      },
+      "d5d43fc9898201e211f14a5b1f74418f4ec6b0bbc95284e83c3ead0546a7246e": {
+        "author": "human",
+        "current": true,
+        "kind": "note",
+        "mime": null,
+        "seq": 1,
+        "size": null,
+        "source_uri": "vault/secret.md",
+        "supersedes": null
+      }
+    },
+    "batch_counts": {},
+    "beliefs": {
+      "42273a67a8f5959cb07caa7513af8614cd2c5991195b32f4d0237e17a497fc0a": {
+        "author": "human",
+        "current": true,
+        "scarred_by": null,
+        "seq": 3,
+        "standing": "substantiated",
+        "supersedes": null
+      }
+    },
+    "facts": [
+      {
+        "author": "human",
+        "cites": [
+          {
+            "hash": "d5d43fc9898201e211f14a5b1f74418f4ec6b0bbc95284e83c3ead0546a7246e",
+            "length": 6,
+            "offset": 0
+          }
+        ],
+        "claim": "hiring budget",
+        "claim_id": "6428665e112bcfc543c68e26655a27669b8412f565d1bd0bfb278073c85a55eb",
+        "kind": "value",
+        "reason_text": null,
+        "seq": 5,
+        "value": "confidential"
+      }
+    ],
+    "links": [
+      {
+        "author": "human",
+        "claim": "42273a67a8f5959cb07caa7513af8614cd2c5991195b32f4d0237e17a497fc0a",
+        "relation": "supports",
+        "seq": 4,
+        "target": {
+          "hash": "d5d43fc9898201e211f14a5b1f74418f4ec6b0bbc95284e83c3ead0546a7246e",
+          "length": 6,
+          "offset": 0
+        },
+        "target_kind": "note"
+      }
+    ],
+    "membership": {},
+    "misc": [
+      "42273a67a8f5959cb07caa7513af8614cd2c5991195b32f4d0237e17a497fc0a",
+      "6428665e112bcfc543c68e26655a27669b8412f565d1bd0bfb278073c85a55eb",
+      "892026fe2ad910097fb0898b824eda1303b6684648e9afecfccc119d33518f0a",
+      "d5d43fc9898201e211f14a5b1f74418f4ec6b0bbc95284e83c3ead0546a7246e"
+    ],
+    "names": {},
+    "provenance": {
+      "artifact:892026fe2ad910097fb0898b824eda1303b6684648e9afecfccc119d33518f0a": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "artifact:d5d43fc9898201e211f14a5b1f74418f4ec6b0bbc95284e83c3ead0546a7246e": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "belief:42273a67a8f5959cb07caa7513af8614cd2c5991195b32f4d0237e17a497fc0a": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "fact:value:6428665e112bcfc543c68e26655a27669b8412f565d1bd0bfb278073c85a55eb": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      }
+    },
+    "scars": [],
+    "sensitivity": {
+      "42273a67a8f5959cb07caa7513af8614cd2c5991195b32f4d0237e17a497fc0a": null,
+      "6428665e112bcfc543c68e26655a27669b8412f565d1bd0bfb278073c85a55eb": null,
+      "892026fe2ad910097fb0898b824eda1303b6684648e9afecfccc119d33518f0a": null,
+      "d5d43fc9898201e211f14a5b1f74418f4ec6b0bbc95284e83c3ead0546a7246e": "private"
+    },
+    "seq": 10,
+    "topics": {}
+  },
+  "head": "493c00f385fd1f42a92a52ef3ad96bc87fa3bef073c73b67ccb1fbed5fd4b9fa",
+  "prefix_folds": [],
+  "queries": [
+    {
+      "args": {
+        "query": "salary"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "42273a67a8f5959cb07caa7513af8614cd2c5991195b32f4d0237e17a497fc0a",
+          "kind": null,
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": "",
+          "seq": 3,
+          "snippet": "The roadmap depends on salary data.",
+          "source_uri": null,
+          "standing": "substantiated",
+          "topic_id": null,
+          "type": "belief",
+          "value": null
+        },
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "d5d43fc9898201e211f14a5b1f74418f4ec6b0bbc95284e83c3ead0546a7246e",
+          "kind": "note",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": "private",
+          "seq": 1,
+          "snippet": "Salary bands for the team.",
+          "source_uri": "vault/secret.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        }
+      ]
+    },
+    {
+      "args": {
+        "query": "roadmap"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "42273a67a8f5959cb07caa7513af8614cd2c5991195b32f4d0237e17a497fc0a",
+          "kind": null,
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": "",
+          "seq": 3,
+          "snippet": "The roadmap depends on salary data.",
+          "source_uri": null,
+          "standing": "substantiated",
+          "topic_id": null,
+          "type": "belief",
+          "value": null
+        },
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "892026fe2ad910097fb0898b824eda1303b6684648e9afecfccc119d33518f0a",
+          "kind": "note",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "human",
+          "sensitivity": "",
+          "seq": 2,
+          "snippet": "Public roadmap notes.",
+          "source_uri": "vault/pub.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        }
+      ]
+    }
+  ],
+  "scenario": "sensitivity",
+  "steps": [
+    {
+      "event": {
+        "author": "human",
+        "hash": "35cca89a88730c32c321fc983144529ea0eedf17fd409a1735f8c10ee1362daf",
+        "payload": {
+          "kind": "note",
+          "sha256": "d5d43fc9898201e211f14a5b1f74418f4ec6b0bbc95284e83c3ead0546a7246e",
+          "source_uri": "vault/secret.md"
+        },
+        "prev_hash": "",
+        "seq": 1,
+        "type": "artifact-arrived"
+      },
+      "label": "a1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "84e479636b3cd1ef1029fa3c938c493ef7b3f9b677606a1b574966817eb7c139",
+        "payload": {
+          "kind": "note",
+          "sha256": "892026fe2ad910097fb0898b824eda1303b6684648e9afecfccc119d33518f0a",
+          "source_uri": "vault/pub.md"
+        },
+        "prev_hash": "35cca89a88730c32c321fc983144529ea0eedf17fd409a1735f8c10ee1362daf",
+        "seq": 2,
+        "type": "artifact-arrived"
+      },
+      "label": "a2",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "d2591e44c0046ede609ebbe6b50eb04fc7de46681ff64ac87d054991a0bfa126",
+        "payload": {
+          "sha256": "42273a67a8f5959cb07caa7513af8614cd2c5991195b32f4d0237e17a497fc0a"
+        },
+        "prev_hash": "84e479636b3cd1ef1029fa3c938c493ef7b3f9b677606a1b574966817eb7c139",
+        "seq": 3,
+        "type": "belief-added"
+      },
+      "label": "b1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "87879f2c82f41be0b9f1c6cab95dc1290bcb633b58797aed0ca0741e9ebfdd5b",
+        "payload": {
+          "claim": "42273a67a8f5959cb07caa7513af8614cd2c5991195b32f4d0237e17a497fc0a",
+          "relation": "supports",
+          "target": {
+            "hash": "d5d43fc9898201e211f14a5b1f74418f4ec6b0bbc95284e83c3ead0546a7246e",
+            "length": 6,
+            "offset": 0
+          }
+        },
+        "prev_hash": "d2591e44c0046ede609ebbe6b50eb04fc7de46681ff64ac87d054991a0bfa126",
+        "seq": 4,
+        "type": "link"
+      },
+      "label": "l1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "186b5dcf7266011df00c29e1d094f858c4ae792afc726839da1431e14eca5bf0",
+        "payload": {
+          "cites": [
+            {
+              "hash": "d5d43fc9898201e211f14a5b1f74418f4ec6b0bbc95284e83c3ead0546a7246e",
+              "length": 6,
+              "offset": 0
+            }
+          ],
+          "claim": "hiring budget",
+          "kind": "value",
+          "value": "confidential"
+        },
+        "prev_hash": "87879f2c82f41be0b9f1c6cab95dc1290bcb633b58797aed0ca0741e9ebfdd5b",
+        "seq": 5,
+        "type": "fact-added"
+      },
+      "label": "f1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "root",
+        "hash": "75b2ac8751efcf94b928883fc934a721c8f49026e5826dcec9b5f81c9eb8c7b3",
+        "payload": {
+          "level": "private",
+          "target": "d5d43fc9898201e211f14a5b1f74418f4ec6b0bbc95284e83c3ead0546a7246e"
+        },
+        "prev_hash": "186b5dcf7266011df00c29e1d094f858c4ae792afc726839da1431e14eca5bf0",
+        "seq": 6,
+        "type": "sensitivity-mark"
+      },
+      "label": "m1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "c6d71e9f3fbd0c3f055e2b295dcfc5fb3a0627d34b4ae58753904b1f42565b63",
+        "payload": {
+          "level": "public",
+          "target": "892026fe2ad910097fb0898b824eda1303b6684648e9afecfccc119d33518f0a"
+        },
+        "prev_hash": "75b2ac8751efcf94b928883fc934a721c8f49026e5826dcec9b5f81c9eb8c7b3",
+        "seq": 7,
+        "type": "sensitivity-mark"
+      },
+      "label": "m2",
+      "outcome": "accept"
+    },
+    {
+      "detail": "withdrawing a sensitivity-mark is root-only",
+      "label": "w1",
+      "outcome": "reject",
+      "reason": "forbidden",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "bd5f07018d6c55a88c0d556f38eb577cbffe9f35849d8db1e5a01ee38e466ec1",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "reason": "replaced",
+              "target": "c6d71e9f3fbd0c3f055e2b295dcfc5fb3a0627d34b4ae58753904b1f42565b63"
+            },
+            "type": "withdraw"
+          },
+          "reason": "forbidden"
+        },
+        "prev_hash": "c6d71e9f3fbd0c3f055e2b295dcfc5fb3a0627d34b4ae58753904b1f42565b63",
+        "seq": 8,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "event": {
+        "author": "root",
+        "hash": "6f59ef2ea3005f525966eb844cbcc2ebf40fe66cff1e3e81b47479abe1eb6a31",
+        "payload": {
+          "reason": "replaced",
+          "target": "c6d71e9f3fbd0c3f055e2b295dcfc5fb3a0627d34b4ae58753904b1f42565b63"
+        },
+        "prev_hash": "bd5f07018d6c55a88c0d556f38eb577cbffe9f35849d8db1e5a01ee38e466ec1",
+        "seq": 9,
+        "type": "withdraw"
+      },
+      "label": "w2",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "root",
+        "hash": "493c00f385fd1f42a92a52ef3ad96bc87fa3bef073c73b67ccb1fbed5fd4b9fa",
+        "payload": {
+          "target": "892026fe2ad910097fb0898b824eda1303b6684648e9afecfccc119d33518f0a"
+        },
+        "prev_hash": "6f59ef2ea3005f525966eb844cbcc2ebf40fe66cff1e3e81b47479abe1eb6a31",
+        "seq": 10,
+        "type": "sensitivity-mark"
+      },
+      "label": "m3",
+      "outcome": "accept"
+    }
+  ],
+  "verify": true,
+  "views": {
+    "check": [
+      {
+        "code": "store-schema-missing",
+        "message": "the store root topic '_root' does not exist",
+        "severity": "warning",
+        "subject": "_root"
+      }
+    ]
+  }
+}

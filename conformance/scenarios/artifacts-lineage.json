@@ -1,0 +1,25 @@
+{
+  "comment": "Artifact arrivals: kinds, versioning with supersedes, rekind (D60), withdraw restores currency (D62), content-missing, supersedes-self. The prefix fold pins a mid-log fold.",
+  "blobs": {
+    "alpha": "Alpha document body.\n",
+    "alpha2": "Alpha document, second edition.\n",
+    "beta": "Beta bytes."
+  },
+  "steps": [
+    {"label": "a1", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:alpha", "size": 21, "mime": "text/markdown", "source_uri": "vault/alpha.md", "kind": "note"}}, "expect": "accept"},
+    {"label": "a2", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:beta"}}, "expect": "accept"},
+    {"label": "a3", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:alpha2", "source_uri": "vault/alpha.md", "supersedes": "$blob:alpha"}}, "expect": "accept"},
+    {"label": "a4", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:alpha2", "kind": "decision"}}, "expect": "accept"},
+    {"label": "w1", "author": "human", "event": {"type": "withdraw", "payload": {"target": "$event:a3", "reason": "replaced"}}, "expect": "accept"},
+    {"label": "r1", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "source_uri": "vault/ghost.md"}}, "expect": {"reject": "content-missing"}},
+    {"label": "r2", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:beta", "supersedes": "$blob:beta"}}, "expect": {"reject": "supersedes-self"}},
+    {"label": "r3", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "not-a-digest"}}, "expect": {"reject": "invalid-payload"}}
+  ],
+  "prefix_folds": [3],
+  "queries": [
+    {"search": {"query": "alpha"}},
+    {"search": {"query": "alpha document"}},
+    {"recall": {"query": "alpha document"}}
+  ],
+  "views": ["check"]
+}

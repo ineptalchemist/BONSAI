@@ -1,0 +1,15 @@
+[package]
+name = "bonsai-watch"
+description = "event-driven mirror for tracked files (D96); thin main over the bonsai library"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+bonsai = { path = "../bonsai" }
+fs2 = "0.4"
+notify = "6"
+
+[[bin]]
+name = "bonsai-watch"
+path = "src/main.rs"

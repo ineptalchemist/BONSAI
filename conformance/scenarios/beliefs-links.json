@@ -1,0 +1,31 @@
+{
+  "comment": "Belief standing (hypothesis/substantiated/unsubstantiated), supports and contradicts (belief->artifact and belief->belief), claim lineage supersedes (D34), and the link gate's resolvability and structural rejections.",
+  "blobs": {
+    "evidence": "Evidence blob: the measurements.",
+    "claim1": "The sky is green.",
+    "claim2": "Water boils at 100 C at sea level.",
+    "claim3": "Water boils at 100 degrees Celsius at sea level, revised."
+  },
+  "steps": [
+    {"label": "a1", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:evidence", "source_uri": "vault/evidence.md", "kind": "source"}}, "expect": "accept"},
+    {"label": "b1", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:claim1"}}, "expect": "accept"},
+    {"label": "l1", "author": "human", "event": {"type": "link", "payload": {"claim": "$blob:claim1", "target": {"hash": "$blob:evidence", "offset": 0, "length": 8}, "relation": "supports"}}, "expect": "accept"},
+    {"label": "l2", "author": "human", "event": {"type": "link", "payload": {"claim": "$blob:claim1", "target": {"hash": "$blob:evidence", "offset": 0, "length": 5}, "relation": "contradicts"}}, "expect": "accept"},
+    {"label": "r1", "author": "human", "event": {"type": "link", "payload": {"claim": "$blob:claim1", "target": {"hash": "$blob:evidence", "offset": 999, "length": 5}, "relation": "supports"}}, "expect": {"reject": "target-unresolvable"}},
+    {"label": "r2", "author": "human", "event": {"type": "link", "payload": {"claim": "0000000000000000000000000000000000000000000000000000000000000000", "target": {"hash": "$blob:evidence", "offset": 0, "length": 4}, "relation": "supports"}}, "expect": {"reject": "claim-unresolvable"}},
+    {"label": "r3", "author": "human", "event": {"type": "link", "payload": {"claim": "$blob:claim1", "target": {"hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "offset": 0, "length": 4}, "relation": "supports"}}, "expect": {"reject": "target-unresolvable"}},
+    {"label": "r4", "author": "human", "event": {"type": "link", "payload": {"claim": "$blob:claim1", "target": {"hash": "$blob:evidence", "offset": 0, "length": 4}, "relation": "endorses"}}, "expect": {"reject": "invalid-payload"}},
+    {"label": "r5", "author": "human", "event": {"type": "link", "payload": {"claim": "not-a-digest", "target": {"hash": "$blob:evidence", "offset": 0, "length": 4}, "relation": "supports"}}, "expect": {"reject": "invalid-payload"}},
+    {"label": "w1", "author": "human", "event": {"type": "withdraw", "payload": {"target": "$event:a1", "reason": "replaced"}}, "expect": "accept"},
+    {"label": "b2", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:claim2"}}, "expect": "accept"},
+    {"label": "l3", "author": "human", "event": {"type": "link", "payload": {"claim": "$blob:claim2", "target": {"hash": "$blob:claim1", "offset": 0, "length": 3}, "relation": "contradicts"}}, "expect": "accept"},
+    {"label": "b3", "author": "human", "event": {"type": "belief-added", "payload": {"sha256": "$blob:claim3", "supersedes": "$blob:claim2"}}, "expect": "accept"},
+    {"label": "w2", "author": "human", "event": {"type": "withdraw", "payload": {"target": "$event:b3", "reason": "replaced"}}, "expect": "accept"}
+  ],
+  "queries": [
+    {"search": {"query": "water boils"}},
+    {"search": {"query": "Water boils at 100", "match": "phrase"}},
+    {"recall": {"query": "boiling water"}}
+  ],
+  "views": ["check"]
+}

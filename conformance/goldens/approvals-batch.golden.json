@@ -1,0 +1,633 @@
+{
+  "checkpoint": {
+    "json": "{\"fold\":{\"artifacts\":{\"2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":5,\"size\":null,\"source_uri\":\"vault/b2.md\",\"supersedes\":null},\"3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":4,\"size\":null,\"source_uri\":\"vault/b1.md\",\"supersedes\":null},\"6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736\":{\"author\":\"human\",\"current\":false,\"kind\":null,\"mime\":null,\"seq\":12,\"size\":null,\"source_uri\":\"vault/stale.md\",\"supersedes\":null},\"fdc644aa80cf4bc343f62a08e8d5df94f7fb2b4387398b7587b18dbaca99194d\":{\"author\":\"human\",\"current\":true,\"kind\":null,\"mime\":null,\"seq\":11,\"size\":null,\"source_uri\":\"vault/stale.md\",\"supersedes\":\"6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736\"}},\"batch_counts\":{\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\":3},\"beliefs\":{\"8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60\":{\"author\":\"human\",\"current\":true,\"scarred_by\":null,\"seq\":6,\"standing\":\"hypothesis\",\"supersedes\":null}},\"facts\":[],\"links\":[],\"membership\":{},\"misc\":[\"2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f\",\"3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93\",\"6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736\",\"8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60\",\"fdc644aa80cf4bc343f62a08e8d5df94f7fb2b4387398b7587b18dbaca99194d\"],\"names\":{},\"provenance\":{\"artifact:2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f\":{\"approved_by\":\"human\",\"authority\":\"human\",\"batch\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"batch_size\":3,\"note\":null,\"origin\":\"agent\",\"proposal\":\"85cef9e0786652427dec85f984f63dc16112ea0734e702df4e04cd9da4205a84\",\"role\":\"approver\"},\"artifact:3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93\":{\"approved_by\":\"human\",\"authority\":\"human\",\"batch\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"batch_size\":3,\"note\":null,\"origin\":\"agent\",\"proposal\":\"1dc4bfbc7d88ae5245d478a489e6a2f2b841107fdbfa371f6e25c5b6eec50104\",\"role\":\"approver\"},\"artifact:6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"artifact:fdc644aa80cf4bc343f62a08e8d5df94f7fb2b4387398b7587b18dbaca99194d\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"belief:8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60\":{\"approved_by\":\"human\",\"authority\":\"human\",\"batch\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"batch_size\":3,\"note\":null,\"origin\":\"agent\",\"proposal\":\"52357eda4cb909cd5dd42c39083390cd2497f3ebeef4beafe73a38d8ba004ebd\",\"role\":\"approver\"}},\"scars\":[],\"sensitivity\":{},\"seq\":14,\"topics\":{}},\"head_hash\":\"d97c15bbbc813177bcbe9e3f7b7a5bc68607750b37acb85ce70e44ed29e65c7f\",\"seq\":14}",
+    "sha256": "9ec8fc207d3eb02d55d60567dff5bc83b6f499b7d9444c46ca1ff1d8177026f4"
+  },
+  "checkpoint_verifies": true,
+  "fold": {
+    "artifacts": {
+      "2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f": {
+        "author": "human",
+        "current": true,
+        "kind": "note",
+        "mime": null,
+        "seq": 5,
+        "size": null,
+        "source_uri": "vault/b2.md",
+        "supersedes": null
+      },
+      "3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93": {
+        "author": "human",
+        "current": true,
+        "kind": "note",
+        "mime": null,
+        "seq": 4,
+        "size": null,
+        "source_uri": "vault/b1.md",
+        "supersedes": null
+      },
+      "6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736": {
+        "author": "human",
+        "current": false,
+        "kind": null,
+        "mime": null,
+        "seq": 12,
+        "size": null,
+        "source_uri": "vault/stale.md",
+        "supersedes": null
+      },
+      "fdc644aa80cf4bc343f62a08e8d5df94f7fb2b4387398b7587b18dbaca99194d": {
+        "author": "human",
+        "current": true,
+        "kind": null,
+        "mime": null,
+        "seq": 11,
+        "size": null,
+        "source_uri": "vault/stale.md",
+        "supersedes": "6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736"
+      }
+    },
+    "batch_counts": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": 3
+    },
+    "beliefs": {
+      "8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60": {
+        "author": "human",
+        "current": true,
+        "scarred_by": null,
+        "seq": 6,
+        "standing": "hypothesis",
+        "supersedes": null
+      }
+    },
+    "facts": [],
+    "links": [],
+    "membership": {},
+    "misc": [
+      "2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f",
+      "3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93",
+      "6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736",
+      "8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60",
+      "fdc644aa80cf4bc343f62a08e8d5df94f7fb2b4387398b7587b18dbaca99194d"
+    ],
+    "names": {},
+    "provenance": {
+      "artifact:2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f": {
+        "approved_by": "human",
+        "authority": "human",
+        "batch": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "batch_size": 3,
+        "note": null,
+        "origin": "agent",
+        "proposal": "85cef9e0786652427dec85f984f63dc16112ea0734e702df4e04cd9da4205a84",
+        "role": "approver"
+      },
+      "artifact:3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93": {
+        "approved_by": "human",
+        "authority": "human",
+        "batch": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "batch_size": 3,
+        "note": null,
+        "origin": "agent",
+        "proposal": "1dc4bfbc7d88ae5245d478a489e6a2f2b841107fdbfa371f6e25c5b6eec50104",
+        "role": "approver"
+      },
+      "artifact:6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "artifact:fdc644aa80cf4bc343f62a08e8d5df94f7fb2b4387398b7587b18dbaca99194d": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "belief:8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60": {
+        "approved_by": "human",
+        "authority": "human",
+        "batch": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "batch_size": 3,
+        "note": null,
+        "origin": "agent",
+        "proposal": "52357eda4cb909cd5dd42c39083390cd2497f3ebeef4beafe73a38d8ba004ebd",
+        "role": "approver"
+      }
+    },
+    "scars": [],
+    "sensitivity": {},
+    "seq": 14,
+    "topics": {}
+  },
+  "head": "d97c15bbbc813177bcbe9e3f7b7a5bc68607750b37acb85ce70e44ed29e65c7f",
+  "prefix_folds": [],
+  "queries": [
+    {
+      "args": {
+        "query": "batch"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": "human",
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60",
+          "kind": null,
+          "matched_field": "prose",
+          "name": null,
+          "origin": "agent",
+          "sensitivity": null,
+          "seq": 6,
+          "snippet": "Batch belief prose.",
+          "source_uri": null,
+          "standing": "hypothesis",
+          "topic_id": null,
+          "type": "belief",
+          "value": null
+        },
+        {
+          "approved_by": "human",
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f",
+          "kind": "note",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "agent",
+          "sensitivity": null,
+          "seq": 5,
+          "snippet": "Batch doc two.",
+          "source_uri": "vault/b2.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        },
+        {
+          "approved_by": "human",
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93",
+          "kind": "note",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "agent",
+          "sensitivity": null,
+          "seq": 4,
+          "snippet": "Batch doc one.",
+          "source_uri": "vault/b1.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        }
+      ]
+    },
+    {
+      "args": {
+        "approved": true,
+        "query": "batch"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": "human",
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60",
+          "kind": null,
+          "matched_field": "prose",
+          "name": null,
+          "origin": "agent",
+          "sensitivity": null,
+          "seq": 6,
+          "snippet": "Batch belief prose.",
+          "source_uri": null,
+          "standing": "hypothesis",
+          "topic_id": null,
+          "type": "belief",
+          "value": null
+        },
+        {
+          "approved_by": "human",
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f",
+          "kind": "note",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "agent",
+          "sensitivity": null,
+          "seq": 5,
+          "snippet": "Batch doc two.",
+          "source_uri": "vault/b2.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        },
+        {
+          "approved_by": "human",
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93",
+          "kind": "note",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "agent",
+          "sensitivity": null,
+          "seq": 4,
+          "snippet": "Batch doc one.",
+          "source_uri": "vault/b1.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        }
+      ]
+    },
+    {
+      "args": {
+        "origins": [
+          "agent"
+        ],
+        "query": "batch"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": "human",
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60",
+          "kind": null,
+          "matched_field": "prose",
+          "name": null,
+          "origin": "agent",
+          "sensitivity": null,
+          "seq": 6,
+          "snippet": "Batch belief prose.",
+          "source_uri": null,
+          "standing": "hypothesis",
+          "topic_id": null,
+          "type": "belief",
+          "value": null
+        },
+        {
+          "approved_by": "human",
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f",
+          "kind": "note",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "agent",
+          "sensitivity": null,
+          "seq": 5,
+          "snippet": "Batch doc two.",
+          "source_uri": "vault/b2.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        },
+        {
+          "approved_by": "human",
+          "authority": "human",
+          "claim": null,
+          "claim_id": null,
+          "digest": "3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93",
+          "kind": "note",
+          "matched_field": "prose",
+          "name": null,
+          "origin": "agent",
+          "sensitivity": null,
+          "seq": 4,
+          "snippet": "Batch doc one.",
+          "source_uri": "vault/b1.md",
+          "standing": null,
+          "topic_id": null,
+          "type": "artifact",
+          "value": null
+        }
+      ]
+    }
+  ],
+  "scenario": "approvals-batch",
+  "steps": [
+    {
+      "detail": "artifact-arrived by 'agent' requires approval; resubmit as human",
+      "label": "p1",
+      "outcome": "reject",
+      "reason": "approval-required",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "1dc4bfbc7d88ae5245d478a489e6a2f2b841107fdbfa371f6e25c5b6eec50104",
+        "payload": {
+          "author": "agent",
+          "event": {
+            "payload": {
+              "kind": "note",
+              "sha256": "3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93",
+              "source_uri": "vault/b1.md"
+            },
+            "type": "artifact-arrived"
+          },
+          "reason": "approval-required"
+        },
+        "prev_hash": "",
+        "seq": 1,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "artifact-arrived by 'agent' requires approval; resubmit as human",
+      "label": "p2",
+      "outcome": "reject",
+      "reason": "approval-required",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "85cef9e0786652427dec85f984f63dc16112ea0734e702df4e04cd9da4205a84",
+        "payload": {
+          "author": "agent",
+          "event": {
+            "payload": {
+              "kind": "note",
+              "sha256": "2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f",
+              "source_uri": "vault/b2.md"
+            },
+            "type": "artifact-arrived"
+          },
+          "reason": "approval-required"
+        },
+        "prev_hash": "1dc4bfbc7d88ae5245d478a489e6a2f2b841107fdbfa371f6e25c5b6eec50104",
+        "seq": 2,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "belief-added by 'agent' requires approval; resubmit as human",
+      "label": "p3",
+      "outcome": "reject",
+      "reason": "approval-required",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "52357eda4cb909cd5dd42c39083390cd2497f3ebeef4beafe73a38d8ba004ebd",
+        "payload": {
+          "author": "agent",
+          "event": {
+            "payload": {
+              "sha256": "8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60"
+            },
+            "type": "belief-added"
+          },
+          "reason": "approval-required"
+        },
+        "prev_hash": "85cef9e0786652427dec85f984f63dc16112ea0734e702df4e04cd9da4205a84",
+        "seq": 3,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "2508d81a4a63f621e2436f4dd515c1b3be1d442a48f4ef4803193a7e479df2d7",
+        "payload": {
+          "kind": "note",
+          "sha256": "3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93",
+          "source_uri": "vault/b1.md"
+        },
+        "prev_hash": "52357eda4cb909cd5dd42c39083390cd2497f3ebeef4beafe73a38d8ba004ebd",
+        "seq": 4,
+        "type": "artifact-arrived"
+      },
+      "label": "h1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "a6af90736a106dfa92ee359871a1516d29b0258dfd8cdd46fe64825a5a967e3e",
+        "payload": {
+          "kind": "note",
+          "sha256": "2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f",
+          "source_uri": "vault/b2.md"
+        },
+        "prev_hash": "2508d81a4a63f621e2436f4dd515c1b3be1d442a48f4ef4803193a7e479df2d7",
+        "seq": 5,
+        "type": "artifact-arrived"
+      },
+      "label": "h2",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "0ad25166cd271ee8256ba96ee61232949891d91d833027c993e5400dbf1e4406",
+        "payload": {
+          "sha256": "8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60"
+        },
+        "prev_hash": "a6af90736a106dfa92ee359871a1516d29b0258dfd8cdd46fe64825a5a967e3e",
+        "seq": 6,
+        "type": "belief-added"
+      },
+      "label": "h3",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "2dc54c41cec9e9eebbd0d91a5725315c1e00144dec7cd630e581557fc0d365ec",
+        "payload": {
+          "batch": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "batch_size": 3,
+          "event": "2508d81a4a63f621e2436f4dd515c1b3be1d442a48f4ef4803193a7e479df2d7",
+          "proposal": "1dc4bfbc7d88ae5245d478a489e6a2f2b841107fdbfa371f6e25c5b6eec50104"
+        },
+        "prev_hash": "0ad25166cd271ee8256ba96ee61232949891d91d833027c993e5400dbf1e4406",
+        "seq": 7,
+        "type": "approval"
+      },
+      "label": "ap1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "1fea8f3317cd77a655e5e831c6315b6aa5b291a18c31dd85186f0a3b988cd447",
+        "payload": {
+          "batch": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "batch_size": 3,
+          "event": "a6af90736a106dfa92ee359871a1516d29b0258dfd8cdd46fe64825a5a967e3e",
+          "proposal": "85cef9e0786652427dec85f984f63dc16112ea0734e702df4e04cd9da4205a84"
+        },
+        "prev_hash": "2dc54c41cec9e9eebbd0d91a5725315c1e00144dec7cd630e581557fc0d365ec",
+        "seq": 8,
+        "type": "approval"
+      },
+      "label": "ap2",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "5977273b03cd508cc549392ed8e2c3d4c33d94579d8e37547368f80bded349f4",
+        "payload": {
+          "batch": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "batch_size": 3,
+          "event": "0ad25166cd271ee8256ba96ee61232949891d91d833027c993e5400dbf1e4406",
+          "proposal": "52357eda4cb909cd5dd42c39083390cd2497f3ebeef4beafe73a38d8ba004ebd"
+        },
+        "prev_hash": "1fea8f3317cd77a655e5e831c6315b6aa5b291a18c31dd85186f0a3b988cd447",
+        "seq": 9,
+        "type": "approval"
+      },
+      "label": "ap3",
+      "outcome": "accept"
+    },
+    {
+      "detail": "artifact-arrived by 'agent' requires approval; resubmit as human",
+      "label": "p4",
+      "outcome": "reject",
+      "reason": "approval-required",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "e20351c29e8a2610cad1b025369ae2d0082baae1887659d8c81fa264834367bb",
+        "payload": {
+          "author": "agent",
+          "event": {
+            "payload": {
+              "sha256": "6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736",
+              "source_uri": "vault/stale.md"
+            },
+            "type": "artifact-arrived"
+          },
+          "reason": "approval-required"
+        },
+        "prev_hash": "5977273b03cd508cc549392ed8e2c3d4c33d94579d8e37547368f80bded349f4",
+        "seq": 10,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "f4fb50dc2e59074a4014854e92819a4af88d07914f6cf5a54e57953991dc2a18",
+        "payload": {
+          "sha256": "fdc644aa80cf4bc343f62a08e8d5df94f7fb2b4387398b7587b18dbaca99194d",
+          "source_uri": "vault/stale.md",
+          "supersedes": "6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736"
+        },
+        "prev_hash": "e20351c29e8a2610cad1b025369ae2d0082baae1887659d8c81fa264834367bb",
+        "seq": 11,
+        "type": "artifact-arrived"
+      },
+      "label": "h4",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "f2037583b2dae1be346d0a227273d872bf2cc83bde29533e250f912a4055c8fa",
+        "payload": {
+          "sha256": "6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736",
+          "source_uri": "vault/stale.md"
+        },
+        "prev_hash": "f4fb50dc2e59074a4014854e92819a4af88d07914f6cf5a54e57953991dc2a18",
+        "seq": 12,
+        "type": "artifact-arrived"
+      },
+      "label": "h5",
+      "outcome": "accept"
+    },
+    {
+      "detail": "the document 'vault/stale.md' gained a version after this proposal",
+      "label": "r1",
+      "outcome": "reject",
+      "reason": "approval-lineage-stale",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "9263858096887ce30e862b44c47a6f3596311675d977dcd14230fe9f448bfa96",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "event": "f2037583b2dae1be346d0a227273d872bf2cc83bde29533e250f912a4055c8fa",
+              "proposal": "e20351c29e8a2610cad1b025369ae2d0082baae1887659d8c81fa264834367bb"
+            },
+            "type": "approval"
+          },
+          "reason": "approval-lineage-stale"
+        },
+        "prev_hash": "f2037583b2dae1be346d0a227273d872bf2cc83bde29533e250f912a4055c8fa",
+        "seq": 13,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": null,
+      "label": "rr1",
+      "outcome": "reject",
+      "reason": "approval-batch-conflict",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "d97c15bbbc813177bcbe9e3f7b7a5bc68607750b37acb85ce70e44ed29e65c7f",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "event": "f2037583b2dae1be346d0a227273d872bf2cc83bde29533e250f912a4055c8fa",
+              "proposal": "e20351c29e8a2610cad1b025369ae2d0082baae1887659d8c81fa264834367bb"
+            },
+            "type": "approval"
+          },
+          "reason": "approval-batch-conflict"
+        },
+        "prev_hash": "9263858096887ce30e862b44c47a6f3596311675d977dcd14230fe9f448bfa96",
+        "seq": 14,
+        "type": "rejected-claim"
+      }
+    }
+  ],
+  "verify": true,
+  "views": {
+    "check": [
+      {
+        "code": "batch-token-mismatch",
+        "message": "the token does not recompute from the landed proposals",
+        "severity": "error",
+        "subject": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "code": "batch-type-mismatch",
+        "message": "2 event types share one batch token: artifact-arrived, belief-added",
+        "severity": "error",
+        "subject": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "code": "store-schema-missing",
+        "message": "the store root topic '_root' does not exist",
+        "severity": "warning",
+        "subject": "_root"
+      }
+    ]
+  }
+}

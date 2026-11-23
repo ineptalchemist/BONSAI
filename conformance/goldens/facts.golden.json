@@ -1,0 +1,875 @@
+{
+  "checkpoint": {
+    "json": "{\"fold\":{\"artifacts\":{\"0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":\"text/plain\",\"seq\":1,\"size\":29,\"source_uri\":\"vault/ev.md\",\"supersedes\":null}},\"batch_counts\":{},\"beliefs\":{},\"facts\":[{\"author\":\"human\",\"cites\":[],\"claim\":\"review policy\",\"claim_id\":\"0413235eb98664171e715630223b04ec3e0f22dbff6d6cdb817d3df5f9929a6f\",\"kind\":\"choice\",\"reason_text\":\"Compliance.\",\"seq\":5,\"value\":\"two-eyes\"},{\"author\":\"human\",\"cites\":[{\"hash\":\"0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\",\"length\":8,\"offset\":0}],\"claim\":\"release strategy\",\"claim_id\":\"9269547187952de0d7ef03370cc7d7fa432ddc1fe29c21b40318dcd8a161236c\",\"kind\":\"choice\",\"reason_text\":\"Limits blast radius.\",\"seq\":4,\"value\":\"staged\"},{\"author\":\"human\",\"cites\":[],\"claim\":\"café\",\"claim_id\":\"28380feb8724d669bc8d4cf5b5a5bb1adbdc61b81ebd06f3fabc567b4f3b0fc5\",\"kind\":\"name\",\"reason_text\":null,\"seq\":7,\"value\":\"t-unrelated\"},{\"author\":\"human\",\"cites\":[{\"hash\":\"0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\",\"length\":8,\"offset\":0}],\"claim\":\"big number\",\"claim_id\":\"687dae9502a0e3bb5ab3cea64d4b67eec6ec851a3346b158b52ddaa09ef1a6d7\",\"kind\":\"value\",\"reason_text\":null,\"seq\":21,\"value\":123456789012345678901234567890},{\"author\":\"human\",\"cites\":[{\"hash\":\"0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\",\"length\":8,\"offset\":0}],\"claim\":\"deploy target\",\"claim_id\":\"794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1\",\"kind\":\"value\",\"reason_text\":null,\"seq\":3,\"value\":\"prod-us\"}],\"links\":[{\"author\":\"human\",\"claim\":\"794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1\",\"relation\":\"supports\",\"seq\":6,\"target\":{\"hash\":\"0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\",\"length\":8,\"offset\":0},\"target_kind\":\"note\"}],\"membership\":{},\"misc\":[\"0413235eb98664171e715630223b04ec3e0f22dbff6d6cdb817d3df5f9929a6f\",\"0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\",\"687dae9502a0e3bb5ab3cea64d4b67eec6ec851a3346b158b52ddaa09ef1a6d7\",\"794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1\",\"9269547187952de0d7ef03370cc7d7fa432ddc1fe29c21b40318dcd8a161236c\"],\"names\":{\"café\":\"t-unrelated\"},\"provenance\":{\"artifact:0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:choice:0413235eb98664171e715630223b04ec3e0f22dbff6d6cdb817d3df5f9929a6f\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:choice:9269547187952de0d7ef03370cc7d7fa432ddc1fe29c21b40318dcd8a161236c\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:value:687dae9502a0e3bb5ab3cea64d4b67eec6ec851a3346b158b52ddaa09ef1a6d7\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"fact:value:794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null}},\"scars\":[],\"sensitivity\":{},\"seq\":21,\"topics\":{}},\"head_hash\":\"b36dd007e3f4c570215debc32a932a4f800fe2bb39486a52f8ab7d525fff9383\",\"seq\":21}",
+    "sha256": "2b56f0df68c2107192fb79d1779361fa285d0a7b4b925ea0ead5d278abe9f9a9"
+  },
+  "checkpoint_verifies": true,
+  "fold": {
+    "artifacts": {
+      "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c": {
+        "author": "human",
+        "current": true,
+        "kind": "note",
+        "mime": "text/plain",
+        "seq": 1,
+        "size": 29,
+        "source_uri": "vault/ev.md",
+        "supersedes": null
+      }
+    },
+    "batch_counts": {},
+    "beliefs": {},
+    "facts": [
+      {
+        "author": "human",
+        "cites": [],
+        "claim": "review policy",
+        "claim_id": "0413235eb98664171e715630223b04ec3e0f22dbff6d6cdb817d3df5f9929a6f",
+        "kind": "choice",
+        "reason_text": "Compliance.",
+        "seq": 5,
+        "value": "two-eyes"
+      },
+      {
+        "author": "human",
+        "cites": [
+          {
+            "hash": "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c",
+            "length": 8,
+            "offset": 0
+          }
+        ],
+        "claim": "release strategy",
+        "claim_id": "9269547187952de0d7ef03370cc7d7fa432ddc1fe29c21b40318dcd8a161236c",
+        "kind": "choice",
+        "reason_text": "Limits blast radius.",
+        "seq": 4,
+        "value": "staged"
+      },
+      {
+        "author": "human",
+        "cites": [],
+        "claim": "café",
+        "claim_id": "28380feb8724d669bc8d4cf5b5a5bb1adbdc61b81ebd06f3fabc567b4f3b0fc5",
+        "kind": "name",
+        "reason_text": null,
+        "seq": 7,
+        "value": "t-unrelated"
+      },
+      {
+        "author": "human",
+        "cites": [
+          {
+            "hash": "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c",
+            "length": 8,
+            "offset": 0
+          }
+        ],
+        "claim": "big number",
+        "claim_id": "687dae9502a0e3bb5ab3cea64d4b67eec6ec851a3346b158b52ddaa09ef1a6d7",
+        "kind": "value",
+        "reason_text": null,
+        "seq": 21,
+        "value": 123456789012345678901234567890
+      },
+      {
+        "author": "human",
+        "cites": [
+          {
+            "hash": "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c",
+            "length": 8,
+            "offset": 0
+          }
+        ],
+        "claim": "deploy target",
+        "claim_id": "794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1",
+        "kind": "value",
+        "reason_text": null,
+        "seq": 3,
+        "value": "prod-us"
+      }
+    ],
+    "links": [
+      {
+        "author": "human",
+        "claim": "794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1",
+        "relation": "supports",
+        "seq": 6,
+        "target": {
+          "hash": "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c",
+          "length": 8,
+          "offset": 0
+        },
+        "target_kind": "note"
+      }
+    ],
+    "membership": {},
+    "misc": [
+      "0413235eb98664171e715630223b04ec3e0f22dbff6d6cdb817d3df5f9929a6f",
+      "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c",
+      "687dae9502a0e3bb5ab3cea64d4b67eec6ec851a3346b158b52ddaa09ef1a6d7",
+      "794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1",
+      "9269547187952de0d7ef03370cc7d7fa432ddc1fe29c21b40318dcd8a161236c"
+    ],
+    "names": {
+      "café": "t-unrelated"
+    },
+    "provenance": {
+      "artifact:0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "fact:choice:0413235eb98664171e715630223b04ec3e0f22dbff6d6cdb817d3df5f9929a6f": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "fact:choice:9269547187952de0d7ef03370cc7d7fa432ddc1fe29c21b40318dcd8a161236c": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "fact:value:687dae9502a0e3bb5ab3cea64d4b67eec6ec851a3346b158b52ddaa09ef1a6d7": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      },
+      "fact:value:794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1": {
+        "approved_by": null,
+        "authority": "human",
+        "batch": null,
+        "batch_size": null,
+        "note": null,
+        "origin": "human",
+        "proposal": null,
+        "role": null
+      }
+    },
+    "scars": [],
+    "sensitivity": {},
+    "seq": 21,
+    "topics": {}
+  },
+  "head": "b36dd007e3f4c570215debc32a932a4f800fe2bb39486a52f8ab7d525fff9383",
+  "prefix_folds": [],
+  "queries": [
+    {
+      "args": {
+        "query": "deploy"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": "deploy target",
+          "claim_id": "794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1",
+          "digest": null,
+          "kind": null,
+          "matched_field": "claim",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 3,
+          "snippet": "deploy target",
+          "source_uri": null,
+          "standing": null,
+          "topic_id": null,
+          "type": "fact",
+          "value": "prod-us"
+        }
+      ]
+    },
+    {
+      "args": {
+        "query": "staged"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": "release strategy",
+          "claim_id": "9269547187952de0d7ef03370cc7d7fa432ddc1fe29c21b40318dcd8a161236c",
+          "digest": null,
+          "kind": null,
+          "matched_field": "value",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 4,
+          "snippet": "staged",
+          "source_uri": null,
+          "standing": null,
+          "topic_id": null,
+          "type": "fact",
+          "value": "staged"
+        }
+      ]
+    },
+    {
+      "args": {
+        "query": "blast radius"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": "human",
+          "claim": "release strategy",
+          "claim_id": "9269547187952de0d7ef03370cc7d7fa432ddc1fe29c21b40318dcd8a161236c",
+          "digest": null,
+          "kind": null,
+          "matched_field": "reasonText",
+          "name": null,
+          "origin": "human",
+          "sensitivity": null,
+          "seq": 4,
+          "snippet": "Limits blast radius.",
+          "source_uri": null,
+          "standing": null,
+          "topic_id": null,
+          "type": "fact",
+          "value": "staged"
+        }
+      ]
+    },
+    {
+      "args": {
+        "match": "phrase",
+        "query": "café"
+      },
+      "arm": "search",
+      "hits": [
+        {
+          "approved_by": null,
+          "authority": null,
+          "claim": "café",
+          "claim_id": "28380feb8724d669bc8d4cf5b5a5bb1adbdc61b81ebd06f3fabc567b4f3b0fc5",
+          "digest": null,
+          "kind": null,
+          "matched_field": "claim",
+          "name": null,
+          "origin": null,
+          "sensitivity": null,
+          "seq": 7,
+          "snippet": "café",
+          "source_uri": null,
+          "standing": null,
+          "topic_id": null,
+          "type": "fact",
+          "value": "t-unrelated"
+        }
+      ]
+    },
+    {
+      "args": {
+        "query": "deployment strategy"
+      },
+      "arm": "recall",
+      "results": [
+        {
+          "hit": {
+            "approved_by": null,
+            "authority": "human",
+            "claim": "release strategy",
+            "claim_id": "9269547187952de0d7ef03370cc7d7fa432ddc1fe29c21b40318dcd8a161236c",
+            "digest": null,
+            "kind": null,
+            "matched_field": "claim",
+            "name": null,
+            "origin": "human",
+            "sensitivity": null,
+            "seq": 4,
+            "snippet": "release strategy",
+            "source_uri": null,
+            "standing": null,
+            "topic_id": null,
+            "type": "fact",
+            "value": "staged"
+          },
+          "matched_terms": [
+            "strategy"
+          ],
+          "score": 1.936559
+        }
+      ],
+      "stats": {
+        "average_length": {
+          "claim": 1.5,
+          "prose": 0.8333333333333334,
+          "reasonText": 0.6666666666666666,
+          "source_uri": 0.5,
+          "value": 1.3333333333333333
+        },
+        "corpus_bytes": 28,
+        "document_frequency": {
+          "deployment": 0,
+          "strategy": 1
+        },
+        "documents": 6,
+        "max_document_bytes": 28
+      }
+    }
+  ],
+  "scenario": "facts",
+  "steps": [
+    {
+      "event": {
+        "author": "human",
+        "hash": "e1b862242165daae6b6272c7d441aaee5ceca1ba9e590db73d968361dfa5b779",
+        "payload": {
+          "kind": "note",
+          "mime": "text/plain",
+          "sha256": "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c",
+          "size": 29,
+          "source_uri": "vault/ev.md"
+        },
+        "prev_hash": "",
+        "seq": 1,
+        "type": "artifact-arrived"
+      },
+      "label": "a1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "8a3ed26dea13b60ca34f739e2c28f2f9fbea51d8ceaf7f3166f5b6690623a274",
+        "payload": {
+          "cites": [
+            {
+              "hash": "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c",
+              "length": 8,
+              "offset": 0
+            }
+          ],
+          "claim": "deploy target",
+          "kind": "value",
+          "value": "prod-eu"
+        },
+        "prev_hash": "e1b862242165daae6b6272c7d441aaee5ceca1ba9e590db73d968361dfa5b779",
+        "seq": 2,
+        "type": "fact-added"
+      },
+      "label": "f1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "4a1ffa48ed40b2b3ee7dba8fa17cd8d58aaa8df4ccde0ac78b4d7ea1da42e2d3",
+        "payload": {
+          "cites": [
+            {
+              "hash": "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c",
+              "length": 8,
+              "offset": 0
+            }
+          ],
+          "claim": "deploy target",
+          "kind": "value",
+          "value": "prod-us"
+        },
+        "prev_hash": "8a3ed26dea13b60ca34f739e2c28f2f9fbea51d8ceaf7f3166f5b6690623a274",
+        "seq": 3,
+        "type": "fact-replaced"
+      },
+      "label": "f2",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "90ddd3d9f98fec0a4ef43927b8cf1b26b45e6d7534ca10e228308b8740adddef",
+        "payload": {
+          "cites": [
+            {
+              "hash": "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c",
+              "length": 8,
+              "offset": 0
+            }
+          ],
+          "claim": "release strategy",
+          "kind": "choice",
+          "reasonText": "Limits blast radius.",
+          "value": "staged"
+        },
+        "prev_hash": "4a1ffa48ed40b2b3ee7dba8fa17cd8d58aaa8df4ccde0ac78b4d7ea1da42e2d3",
+        "seq": 4,
+        "type": "fact-added"
+      },
+      "label": "f3",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "23b1afb0dd683b412b357f2ed12df72ebab81be4f8a3bb7fc299f71f6d6bc48c",
+        "payload": {
+          "claim": "review policy",
+          "kind": "choice",
+          "reasonText": "Compliance.",
+          "value": "two-eyes"
+        },
+        "prev_hash": "90ddd3d9f98fec0a4ef43927b8cf1b26b45e6d7534ca10e228308b8740adddef",
+        "seq": 5,
+        "type": "fact-added"
+      },
+      "label": "f4",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "3c37f1de812c01c59cf6df34c69273442e61b3c9accd5a39589fc2398eb982d0",
+        "payload": {
+          "claim": "794854badcc2a7663822c577d63e8764a6e888591d31755b157116dc982be8e1",
+          "relation": "supports",
+          "target": {
+            "hash": "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c",
+            "length": 8,
+            "offset": 0
+          }
+        },
+        "prev_hash": "23b1afb0dd683b412b357f2ed12df72ebab81be4f8a3bb7fc299f71f6d6bc48c",
+        "seq": 6,
+        "type": "link"
+      },
+      "label": "l1",
+      "outcome": "accept"
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "dce09555108232f29e50781ffe6b0240ada556df17f1d8edb14a2f29d898ca14",
+        "payload": {
+          "claim": "café",
+          "kind": "name",
+          "value": "t-unrelated"
+        },
+        "prev_hash": "3c37f1de812c01c59cf6df34c69273442e61b3c9accd5a39589fc2398eb982d0",
+        "seq": 7,
+        "type": "fact-added"
+      },
+      "label": "f5",
+      "outcome": "accept"
+    },
+    {
+      "detail": "cites is required (non-empty) for a value fact",
+      "label": "r1",
+      "outcome": "reject",
+      "reason": "fact-value-requires-cites",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "368ea926d6d0b5a2ccea53b2c29ba24c00502d140b605e7d73538d6504c91800",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "claim": "no cites",
+              "kind": "value",
+              "value": 1
+            },
+            "type": "fact-added"
+          },
+          "reason": "fact-value-requires-cites"
+        },
+        "prev_hash": "dce09555108232f29e50781ffe6b0240ada556df17f1d8edb14a2f29d898ca14",
+        "seq": 8,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "reasonText is required (non-empty) for a choice fact",
+      "label": "r2",
+      "outcome": "reject",
+      "reason": "fact-choice-requires-reason",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "b570f4b04e2d0b6ca332ad7ff703e8488390184f0fab2300bb1641214d8a8de5",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "claim": "no reason",
+              "kind": "choice",
+              "value": "x"
+            },
+            "type": "fact-added"
+          },
+          "reason": "fact-choice-requires-reason"
+        },
+        "prev_hash": "368ea926d6d0b5a2ccea53b2c29ba24c00502d140b605e7d73538d6504c91800",
+        "seq": 9,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "reasonText is required (non-empty) for a choice fact",
+      "label": "r2b",
+      "outcome": "reject",
+      "reason": "fact-choice-requires-reason",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "0ad97d113002bdf6ecc13f234d93953cee6b40dcc5ce109a0254b5c978505428",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "claim": "blank reason",
+              "kind": "choice",
+              "reasonText": "  ",
+              "value": "x"
+            },
+            "type": "fact-added"
+          },
+          "reason": "fact-choice-requires-reason"
+        },
+        "prev_hash": "b570f4b04e2d0b6ca332ad7ff703e8488390184f0fab2300bb1641214d8a8de5",
+        "seq": 10,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "reasonText is only valid on a choice fact",
+      "label": "r3",
+      "outcome": "reject",
+      "reason": "invalid-payload",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "f0acf58714e86cb7bf42fbb41c0d27c9e6b1396eb7c065b3c30184cb05cf6c48",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "cites": [
+                {
+                  "hash": "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c",
+                  "length": 8,
+                  "offset": 0
+                }
+              ],
+              "claim": "bad reason",
+              "kind": "value",
+              "reasonText": "x",
+              "value": 1
+            },
+            "type": "fact-added"
+          },
+          "reason": "invalid-payload"
+        },
+        "prev_hash": "0ad97d113002bdf6ecc13f234d93953cee6b40dcc5ce109a0254b5c978505428",
+        "seq": 11,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "decision is retired (D86): use a decision artifact, or a choice fact with a reason",
+      "label": "r4",
+      "outcome": "reject",
+      "reason": "fact-kind-retired",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "197888ee08dea5dc82b93d5cd6bd952f018739dbf448d9f00ba54a9b15fa3325",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "claim": "old decision",
+              "kind": "decision",
+              "value": "x"
+            },
+            "type": "fact-added"
+          },
+          "reason": "fact-kind-retired"
+        },
+        "prev_hash": "f0acf58714e86cb7bf42fbb41c0d27c9e6b1396eb7c065b3c30184cb05cf6c48",
+        "seq": 12,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "value must be a JSON scalar",
+      "label": "r5",
+      "outcome": "reject",
+      "reason": "invalid-payload",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "12ce354c04443e193096fbfc62617a8d4759ca209b1d490c5fd9bc720f87ed4c",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "cites": [
+                {
+                  "hash": "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c",
+                  "length": 8,
+                  "offset": 0
+                }
+              ],
+              "claim": "nested",
+              "kind": "value",
+              "value": {
+                "a": 1
+              }
+            },
+            "type": "fact-added"
+          },
+          "reason": "invalid-payload"
+        },
+        "prev_hash": "197888ee08dea5dc82b93d5cd6bd952f018739dbf448d9f00ba54a9b15fa3325",
+        "seq": 13,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "cite target is not a live artifact: 0000000000000000000000000000000000000000000000000000000000000000",
+      "label": "r6",
+      "outcome": "reject",
+      "reason": "cites-unresolvable",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "215e1e0c008b45ee2e38c4e8d780c885236a8ed84690ef62f9756fcad50bb237",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "cites": [
+                {
+                  "hash": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "length": 1,
+                  "offset": 0
+                }
+              ],
+              "claim": "bad cite",
+              "kind": "value",
+              "value": 1
+            },
+            "type": "fact-added"
+          },
+          "reason": "cites-unresolvable"
+        },
+        "prev_hash": "12ce354c04443e193096fbfc62617a8d4759ca209b1d490c5fd9bc720f87ed4c",
+        "seq": 14,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "cite span out of range: {'hash': '0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c', 'offset': 999, 'length': 5}",
+      "label": "r7",
+      "outcome": "reject",
+      "reason": "cites-unresolvable",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "39b4522757f9d986a80229675e73a3333346594ca5922ded0c0ffed10d1092b3",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "cites": [
+                {
+                  "hash": "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c",
+                  "length": 5,
+                  "offset": 999
+                }
+              ],
+              "claim": "bad span",
+              "kind": "value",
+              "value": 1
+            },
+            "type": "fact-added"
+          },
+          "reason": "cites-unresolvable"
+        },
+        "prev_hash": "215e1e0c008b45ee2e38c4e8d780c885236a8ed84690ef62f9756fcad50bb237",
+        "seq": 15,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "claim is required",
+      "label": "r8",
+      "outcome": "reject",
+      "reason": "invalid-payload",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "cf4fa2681256ebb59f7bbe0dde28e78ad8175fc1506a9bd3f22330d0beb7fded",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "cites": [
+                {
+                  "hash": "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c",
+                  "length": 8,
+                  "offset": 0
+                }
+              ],
+              "kind": "value",
+              "value": 1
+            },
+            "type": "fact-added"
+          },
+          "reason": "invalid-payload"
+        },
+        "prev_hash": "39b4522757f9d986a80229675e73a3333346594ca5922ded0c0ffed10d1092b3",
+        "seq": 16,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "unknown event type: 'not-a-type'",
+      "label": "r9",
+      "outcome": "reject",
+      "reason": "unknown-type",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "36ca586c5b56a06f7656089ac0620e78c7db8287552c476525e21429941d825b",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {},
+            "type": "not-a-type"
+          },
+          "reason": "unknown-type"
+        },
+        "prev_hash": "cf4fa2681256ebb59f7bbe0dde28e78ad8175fc1506a9bd3f22330d0beb7fded",
+        "seq": 17,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "author must be a non-empty string",
+      "label": "r10",
+      "outcome": "reject",
+      "reason": "missing-author",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "e5adf730c54a21edde3d8fd579d14fd7b18290e83b2a2706ea8d65ced371432c",
+        "payload": {
+          "author": "",
+          "event": {
+            "payload": {
+              "claim": "x",
+              "kind": "name",
+              "value": "y"
+            },
+            "type": "fact-added"
+          },
+          "reason": "missing-author"
+        },
+        "prev_hash": "36ca586c5b56a06f7656089ac0620e78c7db8287552c476525e21429941d825b",
+        "seq": 18,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "cites is required (non-empty) for a value fact",
+      "label": "r11",
+      "outcome": "reject",
+      "reason": "fact-value-requires-cites",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "1ad5b74b1764fa5edf2e7cb959540e1fb10ede65e019f3224b892870bc18693a",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "cites": [],
+              "claim": "empty cites",
+              "kind": "value",
+              "value": 1
+            },
+            "type": "fact-added"
+          },
+          "reason": "fact-value-requires-cites"
+        },
+        "prev_hash": "e5adf730c54a21edde3d8fd579d14fd7b18290e83b2a2706ea8d65ced371432c",
+        "seq": 19,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "detail": "cites is required (non-empty) for a value fact; cites must be a list of pointers",
+      "label": "r12",
+      "outcome": "reject",
+      "reason": "fact-value-requires-cites",
+      "rejected_claim": {
+        "author": "root",
+        "hash": "0d0bd9afeda26880e46bc0146e98a35cca9d95e928a1e3b2435f3565212afef4",
+        "payload": {
+          "author": "human",
+          "event": {
+            "payload": {
+              "cites": "",
+              "claim": "string cites",
+              "kind": "value",
+              "value": 1
+            },
+            "type": "fact-added"
+          },
+          "reason": "fact-value-requires-cites"
+        },
+        "prev_hash": "1ad5b74b1764fa5edf2e7cb959540e1fb10ede65e019f3224b892870bc18693a",
+        "seq": 20,
+        "type": "rejected-claim"
+      }
+    },
+    {
+      "event": {
+        "author": "human",
+        "hash": "b36dd007e3f4c570215debc32a932a4f800fe2bb39486a52f8ab7d525fff9383",
+        "payload": {
+          "cites": [
+            {
+              "hash": "0a8bae0bd851c4e18286d47353ddbd0eceafc8acb092b091f9ca2cdd852d1d3c",
+              "length": 8,
+              "offset": 0
+            }
+          ],
+          "claim": "big number",
+          "kind": "value",
+          "value": 123456789012345678901234567890
+        },
+        "prev_hash": "0d0bd9afeda26880e46bc0146e98a35cca9d95e928a1e3b2435f3565212afef4",
+        "seq": 21,
+        "type": "fact-added"
+      },
+      "label": "f6",
+      "outcome": "accept"
+    }
+  ],
+  "verify": true,
+  "views": {
+    "check": [
+      {
+        "code": "store-schema-missing",
+        "message": "the store root topic '_root' does not exist",
+        "severity": "warning",
+        "subject": "_root"
+      }
+    ]
+  }
+}

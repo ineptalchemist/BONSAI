@@ -1,0 +1,16 @@
+{
+  "comment": "Derived forks (D89): a 'forks' root topic by name convention, open questions as its subtopics, and a decision artifact filed under one fork closing it (membership lineage rule D63).",
+  "blobs": {
+    "dec": "Decision: use SQLite for the log. Reasoning: single-file, transactional, boring."
+  },
+  "steps": [
+    {"label": "t1", "author": "human", "event": {"type": "topic-create", "payload": {"id": "t-forks", "name": "forks"}}, "expect": "accept"},
+    {"label": "t2", "author": "human", "event": {"type": "topic-create", "payload": {"id": "t-fork-storage", "name": "storage engine"}}, "expect": "accept"},
+    {"label": "t3", "author": "human", "event": {"type": "topic-create", "payload": {"id": "t-fork-api", "name": "api shape"}}, "expect": "accept"},
+    {"label": "e1", "author": "human", "event": {"type": "edge", "payload": {"from": "t-forks", "to": "t-fork-storage", "relation": "subtopic"}}, "expect": "accept"},
+    {"label": "e2", "author": "human", "event": {"type": "edge", "payload": {"from": "t-forks", "to": "t-fork-api", "relation": "subtopic"}}, "expect": "accept"},
+    {"label": "a1", "author": "human", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:dec", "source_uri": "vault/decisions/storage.md", "kind": "decision"}}, "expect": "accept"},
+    {"label": "m1", "author": "human", "event": {"type": "fact-added", "payload": {"claim": "$membership:t-fork-storage:dec", "kind": "membership", "value": true}}, "expect": "accept"}
+  ],
+  "views": ["forks", "check"]
+}

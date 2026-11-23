@@ -1,0 +1,11 @@
+[package]
+name = "bonsai-retrieval"
+description = "text, corpus, deterministic search, BM25F recall"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+bonsai-projection = { path = "../bonsai-projection" }
+bonsai-substrate = { path = "../bonsai-substrate" }
+serde_json = { version = "1.0", features = ["preserve_order"] }

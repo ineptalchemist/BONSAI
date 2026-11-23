@@ -1,0 +1,9 @@
+{
+  "comment": "The empty store: fold of nothing, the \"\"-anchored checkpoint, empty read arms.",
+  "steps": [],
+  "queries": [
+    {"search": {"query": "anything"}},
+    {"recall": {"query": "anything"}}
+  ],
+  "views": ["check"]
+}
