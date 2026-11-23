@@ -20,20 +20,136 @@ use super::resolve::{live_arrivals_by_uri, resolve_blob_digest, resolve_topic, s
 
 /// A minimal unified diff (for identical inputs it yields no lines, matching
 /// `difflib.unified_diff(..., lineterm="")`).
+/// A unified diff with 3 lines of context (LCS-based). Format matches
+/// `difflib.unified_diff` for the common cases; complex multi-hunk diffs may
+/// choose different hunk boundaries than Python's SequenceMatcher.
 fn unified_diff(left: &str, right: &str, fromfile: &str, tofile: &str) -> Vec<String> {
     let a: Vec<&str> = left.lines().collect();
     let b: Vec<&str> = right.lines().collect();
     if a == b {
         return Vec::new();
     }
+
+    // Longest common subsequence (DP), then backtrack into an edit script.
+    let (n, m) = (a.len(), b.len());
+    let mut dp = vec![vec![0usize; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            dp[i][j] = if a[i] == b[j] {
+                dp[i + 1][j + 1] + 1
+            } else {
+                dp[i + 1][j].max(dp[i][j + 1])
+            };
+        }
+    }
+    // ops carry the left/right line index at the moment of each op.
+    let mut ops: Vec<(u8, usize, usize)> = Vec::new(); // (0=eq,1=del,2=ins, left, right)
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < n && j < m {
+        if a[i] == b[j] {
+            ops.push((0, i, j));
+            i += 1;
+            j += 1;
+        } else if dp[i + 1][j] >= dp[i][j + 1] {
+            ops.push((1, i, j));
+            i += 1;
+        } else {
+            ops.push((2, i, j));
+            j += 1;
+        }
+    }
+    while i < n {
+        ops.push((1, i, j));
+        i += 1;
+    }
+    while j < m {
+        ops.push((2, i, j));
+        j += 1;
+    }
+
+    // Changed line indices, then expand each run by 3 lines of context.
+    let mut changed_l: Vec<bool> = vec![false; n];
+    let mut changed_r: Vec<bool> = vec![false; m];
+    for (op, li, rj) in &ops {
+        match op {
+            1 => changed_l[*li] = true,
+            2 => changed_r[*rj] = true,
+            _ => {}
+        }
+    }
+    let ctx = 3usize;
+    let mut hunk_l: Vec<bool> = vec![false; n];
+    let mut hunk_r: Vec<bool> = vec![false; m];
+    for (idx, changed) in changed_l.iter().enumerate() {
+        if *changed {
+            for k in idx.saturating_sub(ctx)..=(idx + ctx).min(n.saturating_sub(1)) {
+                hunk_l[k] = true;
+            }
+        }
+    }
+    for (idx, changed) in changed_r.iter().enumerate() {
+        if *changed {
+            for k in idx.saturating_sub(ctx)..=(idx + ctx).min(m.saturating_sub(1)) {
+                hunk_r[k] = true;
+            }
+        }
+    }
+
+    // Emit: walk the ops; when the left or right line is in a hunk, print it.
+    // Split into hunks whenever a gap of non-hunk lines is crossed.
     let mut out = vec![format!("--- {fromfile}"), format!("+++ {tofile}")];
-    out.push(format!("@@ -{},{} +{},{} @@", 1, a.len(), 1, b.len()));
-    for line in &a {
-        out.push(format!("-{line}"));
+    let mut in_hunk = false;
+    let mut body: Vec<String> = Vec::new();
+    let (mut l_start, mut r_start) = (0usize, 0usize);
+
+    fn flush_hunk(out: &mut Vec<String>, body: &mut Vec<String>, l_start: &mut usize, r_start: &mut usize) {
+        if body.is_empty() {
+            return;
+        }
+        let mut lc = 0usize;
+        let mut rc = 0usize;
+        for l in body.iter() {
+            if !l.starts_with('+') {
+                lc += 1;
+            }
+            if !l.starts_with('-') {
+                rc += 1;
+            }
+        }
+        out.push(format!("@@ -{},{} +{},{} @@", *l_start + 1, lc, *r_start + 1, rc));
+        out.append(body);
+        body.clear();
     }
-    for line in &b {
-        out.push(format!("+{line}"));
+
+    for (op, li, rj) in &ops {
+        let show_l = *li < n && hunk_l[*li];
+        let show_r = *rj < m && hunk_r[*rj];
+        let show = match op {
+            0 => show_l && show_r,
+            1 => show_l,
+            2 => show_r,
+            _ => false,
+        };
+        if !show {
+            if in_hunk {
+                flush_hunk(&mut out, &mut body, &mut l_start, &mut r_start);
+                in_hunk = false;
+            }
+            continue;
+        }
+        if !in_hunk {
+            in_hunk = true;
+            l_start = *li;
+            r_start = *rj;
+        }
+        match op {
+            0 => body.push(format!(" {}", a[*li])),
+            1 => body.push(format!("-{}", a[*li])),
+            2 => body.push(format!("+{}", b[*rj])),
+            _ => {}
+        }
     }
+    flush_hunk(&mut out, &mut body, &mut l_start, &mut r_start);
     out
 }
 
@@ -611,7 +727,22 @@ pub fn cmd_show(root: Option<&str>, trunk: Option<&str>, digest: Option<&str>, u
         if spec.contains(':') {
             let folded = contract.fold(None);
             let span = span_from_spec(&contract, &folded, spec)?;
-            contract.read_span(&span.hash, span.offset, span.length).ok_or_else(|| CliError("span unreadable".into()))?
+            match contract.read_span(&span.hash, span.offset, span.length) {
+                Some(data) => data,
+                None => match contract.resolve(&span.hash) {
+                    None => {
+                        return Err(CliError(format!("no blob {} in the CAS", short(&span.hash, false))))
+                    }
+                    Some(blob) => {
+                        return Err(CliError(format!(
+                            "span out of range: offset={}, length={}, blob size={}",
+                            span.offset,
+                            span.length,
+                            blob.len()
+                        )))
+                    }
+                },
+            }
         } else if spec.len() == 64 && spec.bytes().all(|b| b.is_ascii_hexdigit()) {
             super::common::resolve_blob(&contract, spec)?
         } else {

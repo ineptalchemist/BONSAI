@@ -233,9 +233,9 @@ fn dispatch(cli: Cli) -> Result<i32, CliError> {
         Tracked { stale, deep, json } => read::cmd_tracked(root, trunk, stale, deep, json),
         Init => Ok(write::cmd_init(root, trunk)),
         Put { file } => Ok(write::cmd_put(root, trunk, &file)),
-        Plant { name, path } => Ok(write::cmd_plant(&name, path.as_deref())),
-        Climb { name, json } => Ok(write::cmd_climb(name.as_deref(), json)),
-        Chop { name, delete, force } => Ok(write::cmd_chop(&name, delete, force)),
+        Plant { name, path } => Ok(write::cmd_plant(trunk, &name, path.as_deref())),
+        Climb { name, json } => Ok(write::cmd_climb(trunk, name.as_deref(), json)),
+        Chop { name, delete, force } => Ok(write::cmd_chop(trunk, &name, delete, force)),
         Roots { action, label, path, json } => Ok(write::cmd_roots(root, trunk, action.as_deref(), label.as_deref(), path.as_deref(), json)),
         Arrive { file, uri, mime, kind, supersedes, no_supersede } => {
             Ok(write::cmd_arrive(root, trunk, author, &file, uri.as_deref(), mime.as_deref(), kind.as_deref(), supersedes.as_deref(), no_supersede))

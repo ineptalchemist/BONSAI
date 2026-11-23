@@ -40,9 +40,38 @@ fn type_order(t: &str) -> u8 {
     }
 }
 
-/// Python ``round(x, ndigits=6)``: round-half-even on the scaled value.
+/// Python ``round(x, ndigits=6)``: round the *exact* double value to six decimal
+/// places with round-half-even. (``(x*1e6).round_ties_even()/1e6`` double-rounds,
+/// e.g. it maps 2.0000005 to 2.0 where Python gives 2.000001.) 20 fixed-point
+/// digits capture the exact expansion to well past the 10^-6 granularity.
 fn round6(x: f64) -> f64 {
-    (x * 1_000_000.0).round_ties_even() / 1_000_000.0
+    if x == 0.0 {
+        return x;
+    }
+    let neg = x < 0.0;
+    let s = format!("{:.20}", x.abs());
+    let Some((int_str, frac_str)) = s.split_once('.') else {
+        return x;
+    };
+    if int_str.len() > 20 {
+        // Far outside the score range; no representable change at 1e-6.
+        return x;
+    }
+    let frac: Vec<u8> = frac_str.bytes().map(|b| b - b'0').collect();
+    let first_dropped = frac[6];
+    let sticky = frac[7..].iter().any(|&d| d != 0);
+    let kept_frac: i128 = (0..6).fold(0, |acc, i| acc * 10 + frac[i] as i128);
+    let int_val: i128 = int_str.parse().unwrap_or(0);
+    let scaled = int_val * 1_000_000 + kept_frac;
+    let round_up =
+        first_dropped > 5 || (first_dropped == 5 && (sticky || frac[5] % 2 == 1));
+    let rounded = scaled + round_up as i128;
+    let v = rounded as f64 / 1_000_000.0;
+    if neg {
+        -v
+    } else {
+        v
+    }
 }
 
 /// A posting with its score — still no fold, so still pure.
@@ -242,4 +271,31 @@ where
     F: Fn(&str) -> Option<Vec<u8>>,
 {
     recall_result(folded, resolve, query, only, kinds, require_all).results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::round6;
+
+    #[test]
+    fn round6_matches_python() {
+        let cases: &[(f64, f64)] = &[
+            (2.0000005, 2.000001),
+            (2.0000004, 2.0),
+            (0.1234565, 0.123456),
+            (0.1234564, 0.123456),
+            (1.5, 1.5),
+            (2.5, 2.5),
+            (1.2345678, 1.234568),
+            (9.9999999, 10.0),
+            (0.0000005, 0.0),
+            (123.456789, 123.456789),
+            (3.14159265, 3.141593),
+            (0.1, 0.1),
+            (0.05, 0.05),
+        ];
+        for (x, want) in cases {
+            assert_eq!(round6(*x), *want, "round6({x})");
+        }
+    }
 }

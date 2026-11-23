@@ -127,7 +127,7 @@ impl Cas {
     /// The exact ``blob[offset .. offset + length]`` sub-slice, bounds-checked.
     pub fn read_span(&self, digest: &str, offset: usize, length: usize) -> Result<Vec<u8>, CasError> {
         let blob = self.get(digest)?;
-        if offset + length > blob.len() {
+        if offset > blob.len() || length > blob.len() - offset {
             return Err(CasError::OutOfRange);
         }
         Ok(blob[offset..offset + length].to_vec())

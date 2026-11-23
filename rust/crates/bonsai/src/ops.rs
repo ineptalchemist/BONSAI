@@ -35,8 +35,14 @@ pub fn refresh(root: &Path, trunk: Option<&str>) -> Result<(), CliError> {
         .collect();
     let latest = latest_arrivals(contract.log());
 
-    for uri in tracked {
-        let Some(path) = path_for_uri(&uri, &roots) else {
+    let mut uris: Vec<&String> = tracked.iter().collect();
+    uris.sort();
+
+    // Collect the arrivals first (deterministic order), then pre-flight the
+    // whole batch before the first append, so a refusal commits nothing.
+    let mut events: Vec<(Value, String)> = Vec::new();
+    for uri in uris {
+        let Some(path) = path_for_uri(uri, &roots) else {
             continue;
         };
         if !path.is_file() {
@@ -44,7 +50,7 @@ pub fn refresh(root: &Path, trunk: Option<&str>) -> Result<(), CliError> {
         }
         let data = std::fs::read(&path).map_err(|e| CliError(e.to_string()))?;
         let digest = sha256_hex(&data);
-        let head = latest.get(&uri).cloned();
+        let head = latest.get(uri).cloned();
         if head.as_deref() == Some(digest.as_str()) {
             continue;
         }
@@ -67,9 +73,19 @@ pub fn refresh(root: &Path, trunk: Option<&str>) -> Result<(), CliError> {
         if let Some(k) = &inherited {
             payload["kind"] = Value::String(k.clone());
         }
-        if let AppendResult::Reject(rej) =
-            contract.append(&json!({"type": "artifact-arrived", "payload": payload}), "system")
-        {
+        events.push((json!({"type": "artifact-arrived", "payload": payload}), uri.clone()));
+    }
+
+    for (event, uri) in &events {
+        if let Some(rej) = contract.preflight(event, "system") {
+            return Err(CliError(format!(
+                "mirror refused for {uri}: {}",
+                rej.reason.as_str()
+            )));
+        }
+    }
+    for (event, uri) in &events {
+        if let AppendResult::Reject(rej) = contract.append(event, "system") {
             return Err(CliError(format!(
                 "mirror refused for {uri}: {}",
                 rej.reason.as_str()

@@ -241,7 +241,12 @@ fn fold_from_json(doc: &Value) -> Result<Fold, ()> {
             tid.clone(),
             Topic {
                 id: tid.clone(),
-                name: spec.get("name").and_then(Value::as_str).map(str::to_string),
+                name: match spec.get("name") {
+                    None => return Err(()),
+                    Some(Value::Null) => None,
+                    Some(Value::String(s)) => Some(s.clone()),
+                    Some(_) => return Err(()),
+                },
                 subtopics: spec
                     .get("subtopics")
                     .and_then(Value::as_array)
@@ -282,7 +287,7 @@ fn fold_from_json(doc: &Value) -> Result<Fold, ()> {
                 claim_id,
                 claim: record.get("claim").and_then(Value::as_str).ok_or(())?.to_string(),
                 kind,
-                value: record.get("value").cloned().unwrap_or(Value::Null),
+                value: record.get("value").cloned().ok_or(())?,
                 cites: if cites.is_empty() { None } else { Some(cites) },
                 author: record.get("author").and_then(Value::as_str).ok_or(())?.to_string(),
                 seq: record.get("seq").and_then(Value::as_u64).ok_or(())?,
@@ -303,7 +308,11 @@ fn fold_from_json(doc: &Value) -> Result<Fold, ()> {
                 },
                 mime: spec.get("mime").and_then(Value::as_str).map(str::to_string),
                 source_uri: spec.get("source_uri").and_then(Value::as_str).map(str::to_string),
-                kind: spec.get("kind").and_then(Value::as_str).and_then(ArtifactKind::from_str),
+                kind: match spec.get("kind") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(s)) => Some(ArtifactKind::from_str(s).ok_or(())?),
+                    Some(_) => return Err(()),
+                },
                 author: spec.get("author").and_then(Value::as_str).ok_or(())?.to_string(),
                 seq: spec.get("seq").and_then(Value::as_u64).ok_or(())?,
                 supersedes: spec.get("supersedes").and_then(Value::as_str).map(str::to_string),
@@ -334,7 +343,7 @@ fn fold_from_json(doc: &Value) -> Result<Fold, ()> {
                 seq: spec.get("seq").and_then(Value::as_u64).ok_or(())?,
                 standing: spec.get("standing").and_then(Value::as_str).ok_or(())?.to_string(),
                 supersedes: spec.get("supersedes").and_then(Value::as_str).map(str::to_string),
-                current: spec.get("current").and_then(Value::as_bool).unwrap_or(true),
+                current: spec.get("current").and_then(Value::as_bool).ok_or(())?,
                 scarred_by: spec.get("scarred_by").and_then(Value::as_str).map(str::to_string),
             },
         );
@@ -371,7 +380,11 @@ fn fold_from_json(doc: &Value) -> Result<Fold, ()> {
             relation: LinkRelation::from_str(record.get("relation").and_then(Value::as_str).ok_or(())?).ok_or(())?,
             author: record.get("author").and_then(Value::as_str).ok_or(())?.to_string(),
             seq: record.get("seq").and_then(Value::as_u64).ok_or(())?,
-            target_kind: record.get("target_kind").and_then(Value::as_str).and_then(ArtifactKind::from_str),
+            target_kind: match record.get("target_kind") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(s)) => Some(ArtifactKind::from_str(s).ok_or(())?),
+                Some(_) => return Err(()),
+            },
         });
     }
 

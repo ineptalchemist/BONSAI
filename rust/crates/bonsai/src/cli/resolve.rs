@@ -531,6 +531,9 @@ pub fn resolve_proposal(
         return Ok(matches[0].hash.clone());
     }
     if let Some(digest) = digest {
+        if !is_hex_prefix(digest) {
+            return Err(CliError(format!("not a digest or unique digest prefix: {}", py_repr_str(digest))));
+        }
         let wanted = digest.to_lowercase();
         let matches: Vec<&Event> = pending
             .iter()

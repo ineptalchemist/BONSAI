@@ -5,7 +5,7 @@ use bonsai_substrate::identity::py_repr_str;
 use std::path::{Path, PathBuf};
 
 use bonsai_projection::batch::{batch_conflicts, batch_token};
-use bonsai_projection::fold::{lineage_component, membership_key};
+use bonsai_projection::fold::{lineage_component, membership_key, resolved_items};
 use bonsai_substrate::events::{content_id, identity_projection, EventType, FactKind, RejectReason, NOTE_MAX};
 use bonsai_substrate::identity::{canonical_json, claim_id, py_repr_value, sha256_hex};
 use bonsai_substrate::log::{event_count, AppendResult, Log};
@@ -36,9 +36,11 @@ pub fn guess_mime(name: &str) -> Option<&'static str> {
         "md" | "markdown" => "text/markdown",
         "txt" | "c" | "h" | "bat" | "ksh" | "pl" => "text/plain",
         "py" => "text/x-python",
+        "pyc" => "application/x-python-code",
         "sh" => "application/x-sh",
         "json" => "application/json",
         "xml" => "text/xml",
+        "xsl" | "rdf" => "application/xml",
         "rst" => "text/x-rst",
         "tex" => "text/x-tex",
         "srt" => "application/x-subrip",
@@ -57,6 +59,8 @@ pub fn guess_mime(name: &str) -> Option<&'static str> {
         "bmp" => "image/bmp",
         "tiff" | "tif" => "image/tiff",
         "ico" => "image/x-icon",
+        "heic" => "image/heic",
+        "avif" => "image/avif",
         "svg" | "svgz" => "image/svg+xml",
         "mp4" => "video/mp4",
         "mov" | "qt" => "video/quicktime",
@@ -65,26 +69,71 @@ pub fn guess_mime(name: &str) -> Option<&'static str> {
         "mp3" => "audio/mpeg",
         "wav" => "audio/x-wav",
         "webm" => "video/webm",
+        "webmanifest" => "application/manifest+json",
         "wasm" => "application/wasm",
         "zip" => "application/zip",
-        "tar" => "application/x-tar",
+        "tar" | "gtar" | "tgz" => "application/x-tar",
+        "tbz2" => "application/x-bzip2",
+        "txz" => "application/x-xz",
         "xls" => "application/vnd.ms-excel",
         "doc" => "application/msword",
         "ppt" => "application/vnd.ms-powerpoint",
         "ps" | "ai" | "eps" => "application/postscript",
+        "swf" => "application/x-shockwave-flash",
         "exe" | "bin" | "so" | "o" | "dll" => "application/octet-stream",
         _ => return None,
     })
 }
 
-/// Python ``fnmatch.fnmatch`` for ``*`` and ``?`` (``*`` matches ``/`` too, as
-/// the reference's regex translation does). Character classes are unsupported.
+/// Python ``fnmatch.fnmatch`` for ``*``, ``?``, and ``[seq]``/``[!seq]``
+/// character classes (``*`` matches ``/`` too, as the reference's regex
+/// translation does).
 fn fnmatch(pattern: &str, text: &str) -> bool {
+    fn match_class(pattern: &[char], negate: bool, c: char) -> bool {
+        let contains = pattern.contains(&c);
+        if negate {
+            !contains
+        } else {
+            contains
+        }
+    }
     fn m(p: &[char], t: &[char]) -> bool {
         match p.split_first() {
             None => t.is_empty(),
             Some(('*', rest)) => (0..=t.len()).any(|i| m(rest, &t[i..])),
             Some(('?', rest)) => !t.is_empty() && m(rest, &t[1..]),
+            Some(('[', rest)) => {
+                // Parse a character class: [seq], [!seq], with a-z ranges.
+                let mut i = 0usize;
+                let mut negate = false;
+                if i < rest.len() && (rest[i] == '!' || rest[i] == '^') {
+                    negate = true;
+                    i += 1;
+                }
+                let mut chars: Vec<char> = Vec::new();
+                let mut closed = false;
+                while i < rest.len() {
+                    if rest[i] == ']' {
+                        i += 1;
+                        closed = true;
+                        break;
+                    }
+                    if i + 2 < rest.len() && rest[i + 1] == '-' && rest[i + 2] != ']' {
+                        for cp in (rest[i] as u32)..=(rest[i + 2] as u32) {
+                            chars.push(char::from_u32(cp).unwrap_or(rest[i]));
+                        }
+                        i += 3;
+                    } else {
+                        chars.push(rest[i]);
+                        i += 1;
+                    }
+                }
+                if !closed {
+                    // Unterminated class: treat '[' literally.
+                    return !t.is_empty() && t[0] == '[' && m(rest, &t[1..]);
+                }
+                !t.is_empty() && match_class(&chars, negate, t[0]) && m(&rest[i..], &t[1..])
+            }
             Some((c, rest)) => !t.is_empty() && t[0] == *c && m(rest, &t[1..]),
         }
     }
@@ -155,12 +204,12 @@ fn parse_cite(contract: &Contract, spec: &str) -> Result<Value, CliError> {
         return Err(CliError(format!("bad --cite {} (expected HASH[:OFFSET[:LENGTH]])", py_repr_str(spec))));
     }
     let offset = if parts.len() > 1 && !parts[1].is_empty() {
-        parts[1].parse::<i64>().map_err(|_| CliError(format!("bad --cite {} (offsets must be integers)", py_repr_str(spec))))?
+        parts[1].trim().parse::<i64>().map_err(|_| CliError(format!("bad --cite {} (offsets must be integers)", py_repr_str(spec))))?
     } else {
         0
     };
     let length = if parts.len() > 2 && !parts[2].is_empty() {
-        Some(parts[2].parse::<i64>().map_err(|_| CliError(format!("bad --cite {} (offsets must be integers)", py_repr_str(spec))))?)
+        Some(parts[2].trim().parse::<i64>().map_err(|_| CliError(format!("bad --cite {} (offsets must be integers)", py_repr_str(spec))))?)
     } else {
         None
     };
@@ -220,8 +269,11 @@ pub fn cmd_put(root: Option<&str>, trunk: Option<&str>, file: &str) -> i32 {
     }
 }
 
-pub fn cmd_plant(name: &str, path: Option<&str>) -> i32 {
+pub fn cmd_plant(trunk: Option<&str>, name: &str, path: Option<&str>) -> i32 {
     match (|| -> Result<_, CliError> {
+        if trunk.is_some() {
+            return Err(CliError("--trunk selects a store for a data command; plant/climb/chop take the Trunk name positionally".into()));
+        }
         if !valid_name(name) {
             return Err(CliError(format!("invalid Trunk name {} (letters, digits, '.', '_', '-')", py_repr_str(name))));
         }
@@ -230,7 +282,7 @@ pub fn cmd_plant(name: &str, path: Option<&str>) -> i32 {
             return Err(CliError(format!("a Trunk named {} is already registered at {}", py_repr_str(name), existing.display())));
         }
         let path = match path {
-            Some(p) => PathBuf::from(p),
+            Some(p) => PathBuf::from(super::common::expanduser(p)).canonicalize().unwrap_or_else(|_| PathBuf::from(super::common::expanduser(p))),
             None => default_store_path(name),
         };
         let contract = open(&path);
@@ -250,8 +302,11 @@ pub fn cmd_plant(name: &str, path: Option<&str>) -> i32 {
     }
 }
 
-pub fn cmd_climb(name: Option<&str>, json: bool) -> i32 {
+pub fn cmd_climb(trunk: Option<&str>, name: Option<&str>, json: bool) -> i32 {
     match (|| -> Result<_, CliError> {
+        if trunk.is_some() {
+            return Err(CliError("--trunk selects a store for a data command; plant/climb/chop take the Trunk name positionally".into()));
+        }
         let mut registry = registry()?;
         if let Some(name) = name {
             let path = registry.get(name).cloned().ok_or_else(|| CliError(format!("no Trunk named {}; run `climb` to list them", py_repr_str(name))))?;
@@ -297,8 +352,11 @@ pub fn cmd_climb(name: Option<&str>, json: bool) -> i32 {
     }
 }
 
-pub fn cmd_chop(name: &str, delete: bool, force: bool) -> i32 {
+pub fn cmd_chop(trunk: Option<&str>, name: &str, delete: bool, force: bool) -> i32 {
     match (|| -> Result<_, CliError> {
+        if trunk.is_some() {
+            return Err(CliError("--trunk selects a store for a data command; plant/climb/chop take the Trunk name positionally".into()));
+        }
         let mut registry = registry()?;
         let path = registry.get(name).cloned().ok_or_else(|| CliError(format!("no Trunk named {}", py_repr_str(name))))?;
         if force && !delete {
@@ -385,7 +443,7 @@ pub fn cmd_roots(root: Option<&str>, trunk: Option<&str>, action: Option<&str>, 
         if !valid_root_label(label) {
             return Err(CliError(format!("invalid root label {} (one path component: letters, digits, '.', '_', '-')", py_repr_str(label))));
         }
-        let p = PathBuf::from(path);
+        let p = PathBuf::from(super::common::expanduser(path));
         if !p.is_absolute() {
             return Err(CliError(format!("root path must be absolute: {path}")));
         }
@@ -606,9 +664,24 @@ pub fn cmd_fact(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, 
     }
 }
 
-pub fn cmd_link(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, topic: &str, item: Option<&str>, _under: Vec<String>, _except: Vec<String>, _dry_run: bool) -> i32 {
+pub fn cmd_link(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, topic: &str, item: Option<&str>, under: Vec<String>, except: Vec<String>, dry_run: bool) -> i32 {
     match (|| -> Result<_, CliError> {
+        if item.is_none() && under.is_empty() {
+            return Err(CliError("link needs an item or --under".into()));
+        }
+        if item.is_some() && !under.is_empty() {
+            return Err(CliError("pass an item or --under, not both".into()));
+        }
+        if !except.is_empty() && under.is_empty() {
+            return Err(CliError("--except requires --under".into()));
+        }
+        if dry_run && under.is_empty() {
+            return Err(CliError("--dry-run is only valid with --under".into()));
+        }
         let author = author(author_)?.to_string();
+        if !under.is_empty() {
+            return link_many(root, trunk, &author, topic, &under, &except, dry_run);
+        }
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
         super::common::write_guard(&r)?;
@@ -625,6 +698,148 @@ pub fn cmd_link(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, 
             super::common::EXIT_USAGE
         }
     }
+}
+
+fn uri_under(uri: &str, selector: &str) -> bool {
+    uri == selector || uri.starts_with(&format!("{selector}/"))
+}
+
+fn selectors(values: &[String], flag: &str) -> Result<Vec<String>, CliError> {
+    let mut out = Vec::new();
+    for value in values {
+        let selector = value.trim_end_matches('/');
+        if selector.is_empty() {
+            return Err(CliError(format!("{flag} needs a non-empty URI")));
+        }
+        out.push(selector.to_string());
+    }
+    Ok(out)
+}
+
+/// File every live document under one or more URI subtrees (D73).
+fn link_many(root: Option<&str>, trunk: Option<&str>, author: &str, topic: &str, under: &[String], except: &[String], dry_run: bool) -> Result<i32, CliError> {
+    if author == "agent" {
+        return Err(CliError("bulk link is human/root only: one command would queue N agent proposals; link items individually or have a human run it".into()));
+    }
+    let r = store_root(root, trunk)?;
+    let mut contract = open(&r);
+    super::common::write_guard(&r)?;
+    let folded = contract.fold(None);
+    let topic_id = resolve_topic(&folded, topic)?;
+    let include = selectors(under, "--under")?;
+    let exclude = selectors(except, "--except")?;
+    if include.is_empty() {
+        return Err(CliError("link --under needs at least one URI".into()));
+    }
+    let live = live_arrivals_by_uri(contract.log());
+
+    let mut matched: HashMap<String, bool> = include.iter().map(|s| (s.clone(), false)).collect();
+    let mut selected: Vec<String> = Vec::new();
+    let mut excluded = 0usize;
+    let mut sorted_live: Vec<&String> = live.keys().collect();
+    sorted_live.sort();
+    for uri in sorted_live {
+        let hits: Vec<&String> = include.iter().filter(|s| uri_under(uri, s)).collect();
+        if hits.is_empty() {
+            continue;
+        }
+        if exclude.iter().any(|s| uri_under(uri, s)) {
+            excluded += 1;
+            continue;
+        }
+        for selector in &hits {
+            matched.insert((*selector).clone(), true);
+        }
+        selected.push(uri.clone());
+    }
+    for selector in &include {
+        if !matched.get(selector).copied().unwrap_or(false) {
+            eprintln!("warning: no live artifacts under {selector} (after excludes)");
+        }
+    }
+    if !matched.values().any(|v| *v) {
+        return Err(CliError("no live artifacts under any --under selector".into()));
+    }
+
+    let mut heads: Vec<(String, String)> = Vec::new();
+    let mut ambiguous = 0usize;
+    let mut cyclic = 0usize;
+    for uri in &selected {
+        let arrivals = &live[uri];
+        let mut digests: Vec<&String> = arrivals.iter().map(|(_, d)| d).collect();
+        digests.dedup();
+        let current: Vec<&String> = digests
+            .iter()
+            .filter(|d| folded.artifacts.get(d.as_str()).map(|a| a.current).unwrap_or(false))
+            .copied()
+            .collect();
+        if current.len() == 1 {
+            heads.push((uri.clone(), current[0].clone()));
+            continue;
+        }
+        if current.len() > 1 {
+            ambiguous += 1;
+            eprintln!("warning: {uri:?} has {} current heads; skipped (pass a digest or declare lineage)", current.len());
+            continue;
+        }
+        let latest = arrivals.last().map(|(_, d)| d.clone()).unwrap();
+        if folded.artifacts.contains_key(&latest) {
+            heads.push((uri.clone(), latest));
+            cyclic += 1;
+        } else {
+            eprintln!("warning: no live artifact for {uri:?}; skipped");
+        }
+    }
+
+    let resolved: HashSet<String> = resolved_items(&folded, &topic_id).keys().cloned().collect();
+    let raw: HashSet<String> = folded.membership.get(&topic_id).cloned().unwrap_or_default();
+    let mut candidates: Vec<(String, String)> = Vec::new();
+    let mut already = 0usize;
+    for (uri, head) in &heads {
+        if raw.contains(uri) || !resolved.is_disjoint(&lineage_component(head, &folded.superseded_by)) {
+            already += 1;
+            continue;
+        }
+        candidates.push((uri.clone(), head.clone()));
+    }
+    candidates.sort();
+    let mut by_digest: HashMap<String, Vec<String>> = HashMap::new();
+    for (uri, head) in &candidates {
+        by_digest.entry(head.clone()).or_default().push(uri.clone());
+    }
+    let mut primaries: Vec<(String, Vec<String>)> = by_digest.into_iter().collect();
+    primaries.sort_by(|a, b| a.1[0].cmp(&b.1[0]));
+    let duplicate: usize = primaries.iter().map(|(_, uris)| uris.len() - 1).sum();
+
+    let summary = format!(
+        "linked {}, already filed {already}, excluded {excluded}, ambiguous {ambiguous}, cyclic {cyclic}, duplicate digest {duplicate}",
+        primaries.len()
+    );
+    if dry_run {
+        for (digest, uris) in primaries.iter().take(40) {
+            let kind = folded.artifacts.get(digest).and_then(|a| a.kind).map(|k| k.as_str().to_string()).unwrap_or_else(|| "-".to_string());
+            let extra = if uris.len() > 1 { format!("  (+{} more)", uris.len() - 1) } else { String::new() };
+            println!("  would link  {}  -> {}  [{kind}]{extra}", uris[0], &digest[..12]);
+        }
+        if primaries.len() > 40 {
+            println!("  ... (+{} more)", primaries.len() - 40);
+        }
+        println!("would link {}, already filed {already}, excluded {excluded}, ambiguous {ambiguous}, cyclic {cyclic}, duplicate digest {duplicate}; dry run, nothing committed", primaries.len());
+        return Ok(EXIT_OK);
+    }
+    if primaries.is_empty() {
+        println!("{summary}");
+        return Ok(EXIT_OK);
+    }
+    for (digest, uris) in &primaries {
+        let payload = serde_json::json!({"claim": membership_key(&topic_id, digest), "kind": "membership", "value": digest});
+        if let AppendResult::Reject(rej) = contract.append(&serde_json::json!({"type": "fact-added", "payload": payload}), author) {
+            super::common::print_reject(rej.reason, rej.detail.as_deref(), rej.proposal.as_deref(), Some(&r), &format!(" for {}", uris[0]));
+            return Ok(EXIT_REFUSED);
+        }
+    }
+    println!("{summary}");
+    Ok(EXIT_OK)
 }
 
 pub fn cmd_unlink(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, topic: &str, item: &str, reason: &str, text: Option<&str>) -> i32 {
@@ -785,7 +1000,7 @@ pub fn cmd_track(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>,
         super::common::write_guard(&r)?;
         let registry = registry()?;
         let roots = registry.roots_for(&current_trunk_name(&registry, trunk));
-        let candidate = PathBuf::from(reference);
+        let candidate = PathBuf::from(super::common::expanduser(reference));
         let (uri, path) = if candidate.is_absolute() || candidate.exists() {
             let m = uri_for_path(&candidate, &roots).ok_or_else(|| CliError(format!("{} is under no registered root; run `roots add <label> <path>` first", py_repr_str(reference))))?;
             (m.1, candidate.canonicalize().ok())
@@ -1022,7 +1237,7 @@ pub fn cmd_sync(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, 
         } else {
             author(author_)?.to_string()
         };
-        let root_dir = PathBuf::from(directory);
+        let root_dir = PathBuf::from(super::common::expanduser(directory)).canonicalize().unwrap_or_else(|_| PathBuf::from(super::common::expanduser(directory)));
         if !root_dir.is_dir() {
             return Err(CliError(format!("not a directory: {}", root_dir.display())));
         }
@@ -1488,7 +1703,7 @@ fn batch_command(root: Option<&str>, trunk: Option<&str>, author: &str, ty: &str
     }
     parts.push("--plan".to_string());
     parts.push(token.to_string());
-    parts.join(" ")
+    parts.iter().map(|p| super::common::shell_quote(p)).collect::<Vec<_>>().join(" ")
 }
 
 #[allow(clippy::too_many_arguments)]

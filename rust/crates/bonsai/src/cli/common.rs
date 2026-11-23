@@ -103,6 +103,30 @@ pub fn read_bytes(path: &str) -> Result<Vec<u8>, CliError> {
     std::fs::read(path).map_err(|e| CliError(e.to_string()))
 }
 
+/// Python ``shlex.quote``: single-quote a shell word when it needs it.
+pub fn shell_quote(s: &str) -> String {
+    if s.is_empty() {
+        return "''".to_string();
+    }
+    if s.chars().all(|c| c.is_alphanumeric() || "@%+=:,./-".contains(c)) {
+        return s.to_string();
+    }
+    format!("'{}'", s.replace('\'', "'\"'\"'"))
+}
+
+/// Expand a leading ``~`` / ``~/`` (Python ``Path.expanduser``).
+pub fn expanduser(s: &str) -> String {
+    if s == "~" {
+        return std::env::var_os("HOME").map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
+    }
+    if let Some(rest) = s.strip_prefix("~/") {
+        return std::env::var_os("HOME")
+            .map(|h| Path::new(&h).join(rest).to_string_lossy().into_owned())
+            .unwrap_or_else(|| s.to_string());
+    }
+    s.to_string()
+}
+
 /// Write restored bytes owner-only (0600), refusing a symlinked destination.
 pub fn write_restored(destination: &str, data: &[u8]) -> Result<(), CliError> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -159,7 +183,7 @@ pub fn print_reject(
     let Some(proposal) = proposal else { return };
     eprintln!("  proposal {} recorded", &proposal[..proposal.len().min(12)]);
     let root_prefix = root
-        .map(|r| format!("--root {} ", r.display()))
+        .map(|r| format!("--root {} ", shell_quote(&r.display().to_string())))
         .unwrap_or_default();
     eprintln!(
         "  approve: bonsai {root_prefix}--author human approve {}",
