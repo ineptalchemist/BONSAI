@@ -135,8 +135,8 @@ impl TrunkRegistry {
         }
         let doc = serde_json::json!({
             "current": self.current,
-            "trunks": Value::Object(trunk_map),
             "roots": Value::Object(root_map),
+            "trunks": Value::Object(trunk_map),
         });
         let mut text = serde_json::to_string_pretty(&doc).map_err(|e| TrunkError(e.to_string()))?;
         text.push('\n');

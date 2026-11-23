@@ -116,7 +116,21 @@ fn unified_diff(left: &str, right: &str, fromfile: &str, tofile: &str) -> Vec<St
                 rc += 1;
             }
         }
-        out.push(format!("@@ -{},{} +{},{} @@", *l_start + 1, lc, *r_start + 1, rc));
+        let lrange = if lc == 1 {
+            format!("{}", *l_start + 1)
+        } else if lc == 0 {
+            format!("{},0", *l_start)
+        } else {
+            format!("{},{}", *l_start + 1, lc)
+        };
+        let rrange = if rc == 1 {
+            format!("{}", *r_start + 1)
+        } else if rc == 0 {
+            format!("{},0", *r_start)
+        } else {
+            format!("{},{}", *r_start + 1, rc)
+        };
+        out.push(format!("@@ -{} +{} @@", lrange, rrange));
         out.append(body);
         body.clear();
     }
