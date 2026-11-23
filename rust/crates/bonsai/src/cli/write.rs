@@ -255,7 +255,6 @@ pub fn cmd_init(root: Option<&str>, trunk: Option<&str>) -> i32 {
 pub fn cmd_put(root: Option<&str>, trunk: Option<&str>, file: &str) -> i32 {
     match (|| -> Result<_, CliError> {
         let r = store_root(root, trunk)?;
-        super::common::write_guard(&r)?;
         let contract = open(&r);
         let data = read_bytes(file)?;
         println!("{}", contract.put(&data));
@@ -476,7 +475,6 @@ pub fn cmd_arrive(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
-        super::common::write_guard(&r)?;
         let data = read_bytes(file)?;
         let digest = contract.put(&data);
         let mut payload = serde_json::json!({"sha256": digest, "size": data.len()});
@@ -528,7 +526,6 @@ pub fn cmd_rekind(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
-        super::common::write_guard(&r)?;
         let folded = contract.fold(None);
         let digest = resolve_item(&folded, reference, true, Some(&live_arrivals_by_uri(contract.log())))?;
         if !folded.artifacts.contains_key(&digest) {
@@ -553,7 +550,6 @@ pub fn cmd_believe(root: Option<&str>, trunk: Option<&str>, author_: Option<&str
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
-        super::common::write_guard(&r)?;
         let digest = contract.put(text.as_bytes());
         let mut payload = serde_json::json!({"sha256": digest});
         if let Some(s) = supersedes {
@@ -577,7 +573,6 @@ pub fn cmd_cite(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, 
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
-        super::common::write_guard(&r)?;
         let offset = offset.unwrap_or(0);
         let length = length.unwrap_or(super::common::blob_size(&contract, target)? as i64 - offset);
         let relation = relation.unwrap_or("supports");
@@ -597,7 +592,6 @@ pub fn cmd_topic(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>,
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
-        super::common::write_guard(&r)?;
         let mut payload = serde_json::json!({"id": id});
         if let Some(n) = name {
             payload["name"] = Value::String(n.to_string());
@@ -625,7 +619,6 @@ fn append_edge(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, f
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
-        super::common::write_guard(&r)?;
         let folded = contract.fold(None);
         let source = resolve_topic(&folded, first)?;
         let target = resolve_topic(&folded, second)?;
@@ -645,7 +638,6 @@ pub fn cmd_fact(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, 
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
-        super::common::write_guard(&r)?;
         let mut payload = serde_json::json!({"claim": claim, "kind": kind, "value": parse_scalar(value)?});
         if let Some(reason) = reason {
             payload["reasonText"] = Value::String(reason.to_string());
@@ -684,7 +676,6 @@ pub fn cmd_link(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, 
         }
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
-        super::common::write_guard(&r)?;
         let folded = contract.fold(None);
         let topic_id = resolve_topic(&folded, topic)?;
         let item = item.ok_or_else(|| CliError("link needs an item or --under".into()))?;
@@ -723,7 +714,6 @@ fn link_many(root: Option<&str>, trunk: Option<&str>, author: &str, topic: &str,
     }
     let r = store_root(root, trunk)?;
     let mut contract = open(&r);
-    super::common::write_guard(&r)?;
     let folded = contract.fold(None);
     let topic_id = resolve_topic(&folded, topic)?;
     let include = selectors(under, "--under")?;
@@ -847,7 +837,6 @@ pub fn cmd_unlink(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
-        super::common::write_guard(&r)?;
         let folded = contract.fold(None);
         let topic_id = resolve_topic(&folded, topic)?;
         let candidates = unlink_candidates(&folded, contract.log(), item);
@@ -909,7 +898,6 @@ pub fn cmd_withdraw(root: Option<&str>, trunk: Option<&str>, author_: Option<&st
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
-        super::common::write_guard(&r)?;
         let target = resolve_withdraw_target(&contract, target)?;
         let mut payload = serde_json::json!({"target": target, "reason": reason});
         if let Some(t) = text {
@@ -944,7 +932,6 @@ pub fn cmd_mark(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, 
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
-        super::common::write_guard(&r)?;
         let mut payload = serde_json::json!({"target": target});
         if let Some(l) = level {
             payload["level"] = Value::String(l.to_string());
@@ -997,7 +984,6 @@ pub fn cmd_track(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>,
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
-        super::common::write_guard(&r)?;
         let registry = registry()?;
         let roots = registry.roots_for(&current_trunk_name(&registry, trunk));
         let candidate = PathBuf::from(super::common::expanduser(reference));
@@ -1087,7 +1073,6 @@ pub fn cmd_untrack(root: Option<&str>, trunk: Option<&str>, author_: Option<&str
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
-        super::common::write_guard(&r)?;
         let folded = contract.fold(None);
         let tracked: HashMap<String, ()> = folded.facts.iter().filter(|((k, _), _)| *k == FactKind::Track).map(|((_, _), f)| (f.claim.clone(), ())).collect();
         let match_ = uri_key(&tracked, uri, true)?.ok_or_else(|| CliError(format!("not tracked: {}", py_repr_str(uri))))?;
@@ -1130,7 +1115,6 @@ pub fn cmd_refresh(root: Option<&str>, trunk: Option<&str>, author_: Option<&str
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
-        super::common::write_guard(&r)?;
         let registry = registry()?;
         let trunk_name = trunk.map(str::to_string).or_else(|| std::env::var("BONSAI_TRUNK").ok()).or_else(|| registry.current.clone()).unwrap_or_default();
         let roots = registry.roots_for(&trunk_name);
@@ -1222,7 +1206,6 @@ pub fn cmd_sync(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>, 
         }
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
-        super::common::write_guard(&r)?;
         let sync_author = if propose {
             let a = author(author_)?.to_string();
             if a != "agent" {
@@ -1439,7 +1422,6 @@ pub fn cmd_approve(root: Option<&str>, trunk: Option<&str>, author_: Option<&str
         }
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
-        super::common::write_guard(&r)?;
         let proposal_hash = resolve_proposal(contract.log(), proposal, uri, digest, last)?;
         let proposal_event = contract.log().get_by_hash(&proposal_hash).ok_or_else(|| CliError(format!("no event matches {}", &proposal_hash[..12])))?;
         if proposal_event.event_type != EventType::RejectedClaim || proposal_event.payload.get("reason").and_then(Value::as_str) != Some(RejectReason::ApprovalRequired.as_str()) {
@@ -1726,7 +1708,6 @@ fn approve_batch(root: Option<&str>, trunk: Option<&str>, author: &str, uri: Opt
     }
     let r = store_root(root, trunk)?;
     let mut contract = open(&r);
-        super::common::write_guard(&r)?;
     let pending = proposals(contract.log(), false);
     let mut matched: Vec<bonsai_substrate::log::Event> = pending
         .iter()

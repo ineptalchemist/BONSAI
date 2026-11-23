@@ -191,22 +191,6 @@ pub fn print_reject(
     );
 }
 
-/// The pre-cutover write safety-rail: the Rust build refuses writes to a store
-/// unless it is marked as scratch. Reads are always allowed. Removed at cutover.
-pub fn write_guard(root: &Path) -> Result<(), CliError> {
-    if std::env::var("BONSAI_SCRATCH_OK").as_deref() == Ok("1") {
-        return Ok(());
-    }
-    if root.join(".scratch-ok").exists() {
-        return Ok(());
-    }
-    Err(CliError(format!(
-        "refusing to write to {}: the Rust build is pre-cutover and writes only to scratch stores (set BONSAI_SCRATCH_OK=1, or `touch {}/.scratch-ok`)",
-        root.display(),
-        root.display()
-    )))
-}
-
 /// Relay a write; print the outcome and return the exit code.
 pub fn write(
     contract: &mut Contract,
@@ -214,10 +198,6 @@ pub fn write(
     author: &str,
     root: &Path,
 ) -> i32 {
-    if let Err(e) = write_guard(root) {
-        eprintln!("error: {e}");
-        return EXIT_USAGE;
-    }
     match contract.append(event, author) {
         AppendResult::Reject(r) => {
             print_reject(r.reason, r.detail.as_deref(), r.proposal.as_deref(), Some(root), "");
