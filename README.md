@@ -144,7 +144,7 @@ substrate <- projection <- retrieval <- bonsai
 | **`rust/crates/bonsai-substrate/`** | what a memory is made of on disk |
 | `src/identity.rs` | sha256, canonical JSON, `Span`, claim ids |
 | `src/cas.rs` | content-addressed blob store (pluggable backend seam) |
-| `src/events.rs` | the twelve-event model and structural validation |
+| `src/events.rs` | the event model and structural validation |
 | `src/authority.rs` | the authority ladder, default write policy, and presets |
 | `src/log.rs` | the hash-chained log and the write-gate |
 | `src/trunk.rs` | named, fully independent stores (the registry + switching) |

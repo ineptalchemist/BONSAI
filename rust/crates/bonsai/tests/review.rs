@@ -138,4 +138,29 @@ fn decline_requires_human_and_rejects_bad_targets() {
     );
     assert_eq!(code, 1, "re-decline should be refused");
     assert!(err.contains("proposal-already-declined"), "{err}");
+
+    // A decline is non-revocable (like an approval): withdrawing it is refused.
+    let (_, log_out, _) = run(&cfg, &["--trunk", "t1", "log", "--full"], None);
+    let decline_hash = log_out
+        .lines()
+        .find(|l| l.contains("proposal-declined"))
+        .and_then(|l| l.split_whitespace().nth(3))
+        .expect("a proposal-declined event in the log")
+        .to_string();
+    let (code, _, err) = run(
+        &cfg,
+        &[
+            "--trunk",
+            "t1",
+            "--author",
+            "human",
+            "withdraw",
+            &decline_hash,
+            "--reason",
+            "replaced",
+        ],
+        None,
+    );
+    assert_eq!(code, 1, "withdrawing a decline should be refused");
+    assert!(err.contains("withdraw-target-invalid"), "{err}");
 }

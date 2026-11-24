@@ -1,4 +1,4 @@
-//! The twelve-event vocabulary and its structural validation.
+//! The event vocabulary and its structural validation.
 //!
 //! Every event is a JSON object ``{"type": ..., "payload": {...}}``; ``author``
 //! travels separately. ``validate_event`` is payload-only and stateless: the

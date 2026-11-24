@@ -508,6 +508,7 @@ impl Log {
                     EventType::Withdraw
                         | EventType::RejectedClaim
                         | EventType::Approval
+                        | EventType::ProposalDeclined
                         | EventType::PolicySet
                 ) {
                     return Some((
