@@ -1,0 +1,178 @@
+//! End-to-end stdio tests: spawn the real binary and speak JSON-RPC over
+//! stdin/stdout, awaiting each response before sending the next (a stateful
+//! server must not be tested with a fire-and-forget batch). Each test gets an
+//! isolated Trunk via a temp `XDG_CONFIG_HOME`, so nothing touches real stores.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use serde_json::{json, Value};
+
+static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+/// A temp store + a registry pointing at it; returns the config home.
+fn temp_trunk() -> PathBuf {
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let base = std::env::temp_dir().join(format!("bonsai-mcp-test-{}-{}", std::process::id(), n));
+    let _ = fs::remove_dir_all(&base);
+    let store = base.join("store");
+    let cfg = base.join("cfg");
+    fs::create_dir_all(&store).unwrap();
+    fs::create_dir_all(cfg.join("bonsai")).unwrap();
+    let registry = json!({
+        "current": "t1",
+        "trunks": { "t1": store.display().to_string() },
+    });
+    fs::write(cfg.join("bonsai").join("trunks.json"), registry.to_string()).unwrap();
+    cfg
+}
+
+struct Client {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    next_id: i64,
+}
+
+impl Client {
+    fn new(cfg: &Path, author: &str) -> Client {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_bonsai-mcp"))
+            .env("XDG_CONFIG_HOME", cfg)
+            .env("BONSAI_TRUNK", "t1")
+            .env("BONSAI_AUTHOR", author)
+            .env_remove("BONSAI_ROOT")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn bonsai-mcp");
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        Client {
+            child,
+            stdin,
+            stdout,
+            next_id: 0,
+        }
+    }
+
+    /// Send a request and block until the matching response id arrives.
+    fn rpc(&mut self, method: &str, params: Option<Value>) -> Value {
+        self.next_id += 1;
+        let id = self.next_id;
+        let mut msg = json!({ "jsonrpc": "2.0", "id": id, "method": method });
+        if let Some(p) = params {
+            msg["params"] = p;
+        }
+        writeln!(self.stdin, "{}", msg).unwrap();
+        self.stdin.flush().unwrap();
+        loop {
+            let mut line = String::new();
+            if self.stdout.read_line(&mut line).unwrap() == 0 {
+                panic!("server closed stdout before responding to id {id}");
+            }
+            if let Ok(v) = serde_json::from_str::<Value>(line.trim()) {
+                if v.get("id").and_then(Value::as_i64) == Some(id) {
+                    return v;
+                }
+            }
+        }
+    }
+
+    fn notify(&mut self, method: &str) {
+        let msg = json!({ "jsonrpc": "2.0", "method": method });
+        writeln!(self.stdin, "{}", msg).unwrap();
+        self.stdin.flush().unwrap();
+    }
+
+    fn init(&mut self) {
+        self.rpc(
+            "initialize",
+            Some(json!({
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": { "name": "test", "version": "0" }
+            })),
+        );
+        self.notify("notifications/initialized");
+    }
+
+    /// Call a tool and return its parsed `{"ok":..,"result":..}` payload.
+    fn call(&mut self, name: &str, args: Value) -> Value {
+        let r = self.rpc(
+            "tools/call",
+            Some(json!({ "name": name, "arguments": args })),
+        );
+        let text = r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no content for {name}: {r}"));
+        serde_json::from_str(text).unwrap()
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn tools_list_and_write_read_roundtrip() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    let tools = c.rpc("tools/list", Some(json!({})))["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(tools.len(), 13, "tools: {names:?}");
+    for want in [
+        "arrive", "believe", "fact", "file", "cite", "edge", "withdraw", "search", "recall",
+        "fold", "show", "queue", "topic",
+    ] {
+        assert!(names.contains(&want), "missing tool {want}");
+    }
+
+    let arrived = c.call(
+        "arrive",
+        json!({ "content": "hello integration test", "kind": "note", "source_uri": "test/hello.md" }),
+    );
+    assert_eq!(arrived["result"]["accepted"], true);
+    assert_eq!(
+        arrived["result"]["digest"].as_str().unwrap().len(),
+        64
+    );
+
+    let folded = c.call("fold", json!({}));
+    assert_eq!(folded["result"]["counts"]["artifacts"], 1);
+    assert_eq!(folded["result"]["counts"]["topics"], 0);
+
+    let searched = c.call("search", json!({ "query": "hello" }));
+    assert!(!searched["result"]["hits"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn agent_write_becomes_a_proposal() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "agent");
+    c.init();
+
+    let arrived = c.call(
+        "arrive",
+        json!({ "content": "agent scratch", "kind": "note", "source_uri": "test/a.md" }),
+    );
+    assert_eq!(arrived["result"]["accepted"], false);
+    assert_eq!(arrived["result"]["reason"], "approval-required");
+    assert_eq!(arrived["result"]["proposal"].as_str().unwrap().len(), 64);
+
+    let queued = c.call("queue", json!({}));
+    let props = queued["result"]["proposals"].as_array().unwrap();
+    assert_eq!(props.len(), 1, "queue={queued}");
+    assert_eq!(props[0]["proposed"], "artifact-arrived");
+}
