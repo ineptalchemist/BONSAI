@@ -7,13 +7,17 @@ becomes evidence for a claim when a `supports` link grounds the claim in a span
 of it. Memory is organized by **topics** (a DAG), never folders. taproot is the
 first consumer — its arbiter reads the fold.
 
-**Status:** the v1 substrate is built: identity, CAS, hash-chained log with the
-write-gate, the fold, the read/write contract, and verifiable checkpoints —
-all covered by tests. A small CLI (`bonsai`, or `python -m bonsai`) drives it
-from the shell, including a read-only `topics`/`view`/`links`/`names`
+**Status:** the implementation is **Rust** (`rust/`, a Cargo workspace) — the
+v1 substrate (identity, CAS, hash-chained log with the write-gate, the fold,
+the read/write contract, verifiable checkpoints) plus the CLI, search/recall,
+Trunks, the approval queue, and the note watcher, at byte-for-byte parity with
+the original Python reference. The Python reference is **archived**: tag
+`python-final` is its last pure-Python tree (pre-port), with an off-git tarball
+in `~/backups/bonsai/`; `main` carries only the Rust sources. The CLI
+(`bonsai`) keeps the full surface: a read-only `topics`/`view`/`links`/`names`
 navigation layer and the `subtopic`/`see-also` verbs that author the topic DAG —
 browsing and shaping a store need no second reader or program. The agent-write
-gate now has its approval queue (`queue`/`approve`), deterministic `search` plus
+gate has its approval queue (`queue`/`approve`), deterministic `search` plus
 BM25F `recall` make the store usable on its own, and several independent stores —
 **Trunks** — can be named and switched (`plant`/`climb`/`chop`), each with a
 `check` audit of its schema conventions, and a per-Trunk agent authority preset
@@ -127,38 +131,44 @@ model; there is no slot layer to reconcile.)
 
 ## Layout
 
-Packages form a one-way stack — a layer may import the ones above it, never
-back out (`tests/test_layering.py` enforces it):
+A Cargo workspace (`rust/`) whose crates form a one-way stack — a crate may
+depend on the ones above it, never back out (`rust/crates/*/Cargo.toml`
+enforces it):
 
 ```
-substrate -> projection -> retrieval -> contract -> cli
+substrate <- projection <- retrieval <- bonsai
 ```
 
 | Path | What it is |
 |---|---|
-| **`substrate/`** | what a memory is made of on disk |
-| `src/bonsai/substrate/identity.py` | sha256, canonical JSON, `Span`, claim ids |
-| `src/bonsai/substrate/cas.py` | content-addressed blob store (pluggable backend seam) |
-| `src/bonsai/substrate/events.py` | the twelve-event model and structural validation |
-| `src/bonsai/substrate/authority.py` | the authority ladder, default write policy, and presets |
-| `src/bonsai/substrate/log.py` | the hash-chained log and the write-gate |
-| `src/bonsai/substrate/trunk.py` | named, fully independent stores (the registry + switching) |
-| **`projection/`** | `view = fold(log)` and what is derived from it |
-| `src/bonsai/projection/fold.py` | the deterministic projection |
-| `src/bonsai/projection/checkpoint.py` | verifiable fold snapshots (a cache outside the log) |
-| `src/bonsai/projection/schema.py` | derives a topic's schema document from its filings (lineage-head aware) |
-| `src/bonsai/projection/conventions.py` | the read-only schema-convention and lineage audit behind `check` |
-| `src/bonsai/projection/graph.py` | the topic DAG rendered as Mermaid or Graphviz DOT |
-| `src/bonsai/projection/forks.py` | the derived open/closed design-fork view (D89) |
-| **`retrieval/`** | terms in, candidates out |
-| `src/bonsai/retrieval/text.py` | the tokenizer and `ANALYZER_VERSION` — one definition of a term |
-| `src/bonsai/retrieval/corpus.py` | one record walker, the field vocabulary, corpus statistics |
-| `src/bonsai/retrieval/search.py` | deterministic, model-free text search over the fold (filter, not ranker) |
-| `src/bonsai/retrieval/recall.py` | BM25F ranking: candidate generation, never an answer |
-| **facade** | a consumer's only import |
-| `src/bonsai/contract.py` | the read/write facade |
-| **`cli/`** | the command line |
-| `src/bonsai/cli/__init__.py`, `common.py`, `resolve.py`, `format.py`, `read.py`, `write.py`, `__main__.py` | parser/dispatch plus the layered common, resolve, format, read, and write modules |
+| **`rust/crates/bonsai-substrate/`** | what a memory is made of on disk |
+| `src/identity.rs` | sha256, canonical JSON, `Span`, claim ids |
+| `src/cas.rs` | content-addressed blob store (pluggable backend seam) |
+| `src/events.rs` | the twelve-event model and structural validation |
+| `src/authority.rs` | the authority ladder, default write policy, and presets |
+| `src/log.rs` | the hash-chained log and the write-gate |
+| `src/trunk.rs` | named, fully independent stores (the registry + switching) |
+| `src/text.rs` | shared text/tokenizer primitives |
+| **`rust/crates/bonsai-projection/`** | `view = fold(log)` and what is derived from it |
+| `src/fold.rs` | the deterministic projection |
+| `src/checkpoint.rs` | verifiable fold snapshots (a cache outside the log) |
+| `src/schema.rs` | derives a topic's schema document from its filings (lineage-head aware) |
+| `src/conventions.rs` | the read-only schema-convention and lineage audit behind `check` |
+| `src/graph.rs` | the topic DAG rendered as Mermaid or Graphviz DOT |
+| `src/forks.rs` | the derived open/closed design-fork view (D89) |
+| `src/batch.rs` | batch-approval plan-token logic |
+| **`rust/crates/bonsai-retrieval/`** | terms in, candidates out |
+| `src/text.rs` | the tokenizer and `ANALYZER_VERSION` — one definition of a term |
+| `src/corpus.rs` | one record walker, the field vocabulary, corpus statistics |
+| `src/search.rs` | deterministic, model-free text search over the fold (filter, not ranker) |
+| `src/recall.rs` | BM25F ranking: candidate generation, never an answer |
+| **`rust/crates/bonsai/`** | the facade + CLI |
+| `src/lib.rs` | the read/write contract facade (a consumer's only import) |
+| `src/ops.rs` | the operations layer |
+| `src/cli/` | `mod`/`common`/`resolve`/`format`/`read`/`write` — parser/dispatch plus the layered command modules |
+| `src/pyjson.rs` | Python-compatible JSON output formatting (byte-parity) |
+| `src/main.rs` | the `bonsai` binary |
+| **`rust/crates/bonsai-watch/`** | the event-driven note-mirror watcher (`bonsai-watch`) |
 
 ## CLI
 
@@ -167,86 +177,86 @@ For an agent driving the store, start with [`docs/agent-guide.md`](docs/agent-gu
 rejection table. The block below is the human quickstart.
 
 ```sh
-uv run bonsai --help                          # or: python -m bonsai
-uv run bonsai plant work                      # create an independent store, switch to it
-uv run bonsai plant personal                  # a second Trunk, fully separate
-uv run bonsai climb                           # list Trunks; the current is marked
-uv run bonsai climb work                      # switch to a Trunk
-uv run bonsai --trunk work search ...         # target one Trunk without switching
-uv run bonsai --author human arrive paper.pdf --uri work/paper.pdf
-uv run bonsai --author human rekind <digest> source   # change the kind, keep the identity
-uv run bonsai --author human believe "mixing tasks hurts retrieval"
-uv run bonsai --author human cite <belief-digest> <artifact-digest> --offset 0 --length 120
-uv run bonsai --author human withdraw <digest> --reason false --text "misread the source"
-uv run bonsai --author human believe "friday deploys are safe" --rescinds <scarred-event>
-uv run bonsai scars                            # refuted claims and their declared reversals
-uv run bonsai --author human mark <digest> --level high
-uv run bonsai --author human topic retrieval --name "Retrieval"
-uv run bonsai fold                            # the picture for eyes; --json for machines
-uv run bonsai graph                           # the topic DAG as Mermaid (Obsidian renders it)
-uv run bonsai graph --format dot              # Graphviz DOT, for `dot -Tsvg`
-uv run bonsai graph --format tree             # plain-text tree, no renderer needed
-uv run bonsai --author human fact boot.loader choice systemd-boot --reason "UEFI-only, no config regen"
-uv run bonsai forks                           # open/closed design questions, derived from `forks`
-uv run bonsai log --tail 20
-uv run bonsai verify
-uv run bonsai check                            # audit schema conventions
-uv run bonsai policy                           # show the Trunk's agent preset
-uv run bonsai --author human policy --set first-party   # agent scratch: no queue
-uv run bonsai --author human policy --set suggestions   # the default (agent proposals)
-uv run bonsai --author human policy --set forbidden     # refuse agent writes outright
+bonsai --help                          # or, from rust/: cargo run --release --
+bonsai plant work                      # create an independent store, switch to it
+bonsai plant personal                  # a second Trunk, fully separate
+bonsai climb                           # list Trunks; the current is marked
+bonsai climb work                      # switch to a Trunk
+bonsai --trunk work search ...         # target one Trunk without switching
+bonsai --author human arrive paper.pdf --uri work/paper.pdf
+bonsai --author human rekind <digest> source   # change the kind, keep the identity
+bonsai --author human believe "mixing tasks hurts retrieval"
+bonsai --author human cite <belief-digest> <artifact-digest> --offset 0 --length 120
+bonsai --author human withdraw <digest> --reason false --text "misread the source"
+bonsai --author human believe "friday deploys are safe" --rescinds <scarred-event>
+bonsai scars                            # refuted claims and their declared reversals
+bonsai --author human mark <digest> --level high
+bonsai --author human topic retrieval --name "Retrieval"
+bonsai fold                            # the picture for eyes; --json for machines
+bonsai graph                           # the topic DAG as Mermaid (Obsidian renders it)
+bonsai graph --format dot              # Graphviz DOT, for `dot -Tsvg`
+bonsai graph --format tree             # plain-text tree, no renderer needed
+bonsai --author human fact boot.loader choice systemd-boot --reason "UEFI-only, no config regen"
+bonsai forks                           # open/closed design questions, derived from `forks`
+bonsai log --tail 20
+bonsai verify
+bonsai check                            # audit schema conventions
+bonsai policy                           # show the Trunk's agent preset
+bonsai --author human policy --set first-party   # agent scratch: no queue
+bonsai --author human policy --set suggestions   # the default (agent proposals)
+bonsai --author human policy --set forbidden     # refuse agent writes outright
 
-uv run bonsai topics                              # topic list: names, counts, parents
-uv run bonsai view Retrieval                      # one topic: parents, subtopics, linked items
-uv run bonsai view 1caf14331fd8                   # one belief/artifact by digest prefix
-uv run bonsai view paper.count --fact-kind value  # one fact: value, cites, replacement history
-uv run bonsai view papers/clm.txt                 # one artifact by recorded source URI
-uv run bonsai links <claim-or-artifact>           # live links in/out, with the cited text
-uv run bonsai show <digest>:0:120                 # the exact cited span
-uv run bonsai show --uri papers/clm.txt           # the latest live version of a source
-uv run bonsai names                               # the name registry
-uv run bonsai names Retrieval                     # resolve a name to its id
+bonsai topics                              # topic list: names, counts, parents
+bonsai view Retrieval                      # one topic: parents, subtopics, linked items
+bonsai view 1caf14331fd8                   # one belief/artifact by digest prefix
+bonsai view paper.count --fact-kind value  # one fact: value, cites, replacement history
+bonsai view papers/clm.txt                 # one artifact by recorded source URI
+bonsai links <claim-or-artifact>           # live links in/out, with the cited text
+bonsai show <digest>:0:120                 # the exact cited span
+bonsai show --uri papers/clm.txt           # the latest live version of a source
+bonsai names                               # the name registry
+bonsai names Retrieval                     # resolve a name to its id
 
-uv run bonsai --author human subtopic memory agent-memory  # make one topic a subtopic of another
-uv run bonsai --author human see-also retrieval memory     # relate two topics as peers
-uv run bonsai edges                               # live edges + their event hashes
-uv run bonsai edges memory                        # edges touching one topic
+bonsai --author human subtopic memory agent-memory  # make one topic a subtopic of another
+bonsai --author human see-also retrieval memory     # relate two topics as peers
+bonsai edges                               # live edges + their event hashes
+bonsai edges memory                        # edges touching one topic
 
-uv run bonsai --author human link retrieval <digest>       # link an item into a topic
-uv run bonsai --author human link bonsai --under notes_directory/bonsai_decisions  # file a subtree
-uv run bonsai --author human unlink retrieval <digest> --reason false  # remove that link
+bonsai --author human link retrieval <digest>       # link an item into a topic
+bonsai --author human link bonsai --under notes_directory/bonsai_decisions  # file a subtree
+bonsai --author human unlink retrieval <digest> --reason false  # remove that link
 
-uv run bonsai queue                                # agent proposals awaiting approval
-uv run bonsai queue --all --json                   # pending + approved history, for machines
-uv run bonsai queue --type artifact-arrived --ids  # bare hashes, for scripts
-uv run bonsai --author human approve <proposal>    # accept it (re-runs the gate) and link it
-uv run bonsai --author human approve --uri work/paper.pdf   # by the document it carries
-uv run bonsai --author human approve --last        # the newest pending proposal
-uv run bonsai --author human approve <proposal> --edit edited.md --note "tightened"  # co-authorship
-uv run bonsai --author human approve --batch --type artifact-arrived --dry-run   # plan + token
-uv run bonsai --author human approve --batch --type artifact-arrived --plan <token>  # approve the plan
+bonsai queue                                # agent proposals awaiting approval
+bonsai queue --all --json                   # pending + approved history, for machines
+bonsai queue --type artifact-arrived --ids  # bare hashes, for scripts
+bonsai --author human approve <proposal>    # accept it (re-runs the gate) and link it
+bonsai --author human approve --uri work/paper.pdf   # by the document it carries
+bonsai --author human approve --last        # the newest pending proposal
+bonsai --author human approve <proposal> --edit edited.md --note "tightened"  # co-authorship
+bonsai --author human approve --batch --type artifact-arrived --dry-run   # plan + token
+bonsai --author human approve --batch --type artifact-arrived --plan <token>  # approve the plan
 
-uv run bonsai search retrieval                     # find records containing a token
-uv run bonsai search "retrieval quality"           # every token, in any order
-uv run bonsai search "retrieval quality" --match phrase   # the literal string (old behavior)
-uv run bonsai search "retrieval quality" --any     # either token
-uv run bonsai search retrieval --in belief --json  # narrow the type, full ids for machines
-uv run bonsai search retrieval --kind schema       # only schema artifacts
-uv run bonsai search retrieval --origin agent --approved  # only human-approved agent work
+bonsai search retrieval                     # find records containing a token
+bonsai search "retrieval quality"           # every token, in any order
+bonsai search "retrieval quality" --match phrase   # the literal string (old behavior)
+bonsai search "retrieval quality" --any     # either token
+bonsai search retrieval --in belief --json  # narrow the type, full ids for machines
+bonsai search retrieval --kind schema       # only schema artifacts
+bonsai search retrieval --origin agent --approved  # only human-approved agent work
 
-uv run bonsai recall "retrieval quality"           # rank candidates by BM25F
-uv run bonsai recall "retrieval quality" --all     # only records with every token
-uv run bonsai recall compression --kind note --json  # scores, matched terms, corpus size
+bonsai recall "retrieval quality"           # rank candidates by BM25F
+bonsai recall "retrieval quality" --all     # only records with every token
+bonsai recall compression --kind note --json  # scores, matched terms, corpus size
 
-uv run bonsai --author human sync ~/notes_directory --kind note --exclude "agent_research/*"  # commit note versions
-uv run bonsai roots add notes_directory ~/notes_directory          # a per-Trunk source root
-uv run bonsai --author human track ~/notes_directory/design/x.md   # mark + mirror one note
-uv run bonsai tracked --stale                                      # drift against the disk
-uv run bonsai --author system refresh                              # the timer's command
-uv run bonsai --author human untrack notes_directory/design/x.md --reason false
-uv run bonsai history notes_directory/design/x.md                   # a source's version history
-uv run bonsai show <digest> --out x.md                              # restore any version
-uv run bonsai diff <digest-a> <digest-b>
+bonsai --author human sync ~/notes_directory --kind note --exclude "agent_research/*"  # commit note versions
+bonsai roots add notes_directory ~/notes_directory          # a per-Trunk source root
+bonsai --author human track ~/notes_directory/design/x.md   # mark + mirror one note
+bonsai tracked --stale                                      # drift against the disk
+bonsai --author system refresh                              # the timer's command
+bonsai --author human untrack notes_directory/design/x.md --reason false
+bonsai history notes_directory/design/x.md                   # a source's version history
+bonsai show <digest> --out x.md                              # restore any version
+bonsai diff <digest-a> <digest-b>
 ```
 
 A write states who is writing — `--author human|agent|root`, given *before* the
@@ -567,11 +577,17 @@ refuses a symlinked destination. Writes print `accepted` or the gate's rejection
 
 ## Dev
 
+The Cargo workspace lives in `rust/`:
+
 ```sh
-uv sync
-uv run pytest
-uv run ruff check
+cd rust
+cargo build --release            # binary at rust/target/release/bonsai
+cargo test                       # workspace tests, incl. the conformance gates
+cargo clippy --all-targets       # lints
 ```
 
-The design rationale lives in the local notes vault (`notes_directory/`);
-this README is the operational statement.
+`conformance/` holds language-neutral golden vectors emitted by the archived
+Python reference; the Rust `conformance.rs` gates replay them byte-for-byte.
+`docs/agent-guide.md` is the agent-facing CLI guide. The design rationale lives
+in the local notes vault (`notes_directory/`); this README is the operational
+statement.
