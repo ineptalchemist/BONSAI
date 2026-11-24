@@ -10,7 +10,8 @@ use rmcp::ServiceExt;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let server = server::BonsaiServer::from_env();
+    let server = server::BonsaiServer::from_env()
+        .map_err(|e| -> Box<dyn std::error::Error> { format!("bonsai-mcp: {e}").into() })?;
     let service = server.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())

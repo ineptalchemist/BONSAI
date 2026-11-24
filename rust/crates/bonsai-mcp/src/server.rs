@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use bonsai::cli::common::{blob_size, open};
 use bonsai::cli::resolve::{
     approved_proposals, embedded_event, embedded_payload, live_arrivals_by_uri, proposals,
-    resolve_item, resolve_topic,
+    resolve_item, resolve_ref, resolve_topic, Resolved,
 };
 use bonsai::{membership_key, AppendResult, Contract, SearchHit, TrunkRegistry};
 use rmcp::handler::server::wrapper::Parameters;
@@ -75,6 +75,21 @@ struct ShowParams {
     digest: String,
     /// Max bytes of text to return (default 65536; negative = unlimited).
     max_bytes: Option<i64>,
+    /// Span offset in bytes; with offset/length set, show reads the span.
+    offset: Option<i64>,
+    /// Span length in bytes (defaults to the rest of the blob).
+    length: Option<i64>,
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct ViewParams {
+    /// A digest, source URI, claim id, or topic id/name to resolve.
+    reference: String,
+    /// Optional type hint: artifact, belief, fact, topic.
+    kind_hint: Option<String>,
+    /// Optional fact-kind hint when resolving a fact.
+    fact_kind: Option<String>,
     trunk: Option<String>,
 }
 
@@ -329,17 +344,18 @@ pub struct BonsaiServer {
 }
 
 impl BonsaiServer {
-    pub fn from_env() -> Self {
-        let registry = TrunkRegistry::load(None).unwrap_or_default();
+    pub fn from_env() -> Result<Self, String> {
+        let registry = TrunkRegistry::load(None)
+            .map_err(|e| format!("cannot load the Trunk registry: {e}"))?;
         let author = std::env::var("BONSAI_AUTHOR")
             .ok()
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "agent".to_string());
-        BonsaiServer {
+        Ok(BonsaiServer {
             registry,
             author,
             contracts: Arc::new(Mutex::new(HashMap::new())),
-        }
+        })
     }
 
     fn all_trunk_names(&self) -> Vec<String> {
@@ -573,7 +589,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Read content bytes back from the CAS by digest (UTF-8 text). Capped at 64 KiB by default; set max_bytes (negative = unlimited) for more."
+        description = "Read content bytes back from the CAS by digest (UTF-8 text). Capped at 64 KiB by default; set max_bytes (negative = unlimited) for more. Set offset/length to read a span."
     )]
     fn show(&self, Parameters(p): Parameters<ShowParams>) -> String {
         let cap = match p.max_bytes {
@@ -581,19 +597,111 @@ impl BonsaiServer {
             Some(_) => usize::MAX,
             None => 65536,
         };
-        match self.with_contract(p.trunk.as_deref(), |c| c.resolve(&p.digest)) {
-            Ok(Some(bytes)) => {
-                let text = String::from_utf8_lossy(&bytes);
-                let shown = truncate_utf8(&text, cap);
-                ok(json!({
-                    "digest": p.digest,
-                    "size": bytes.len(),
-                    "returned": shown.len(),
-                    "truncated": shown.len() < text.len(),
-                    "text": shown,
-                }))
+        let span = p.offset.is_some() || p.length.is_some();
+        match self.with_contract(p.trunk.as_deref(), |c| {
+            let Some(full) = c.resolve(&p.digest) else {
+                return err(format!("no blob {} in the CAS", p.digest));
+            };
+            let size = full.len();
+            let bytes = if span {
+                let offset = p.offset.unwrap_or(0).max(0) as usize;
+                if offset > size {
+                    return err(format!("offset {offset} beyond blob size {size}"));
+                }
+                let length = match p.length {
+                    Some(l) if l >= 0 => (l as usize).min(size - offset),
+                    _ => size - offset,
+                };
+                match c.read_span(&p.digest, offset, length) {
+                    Some(b) => b,
+                    None => return err(format!("span {offset}+{length} out of range")),
+                }
+            } else {
+                full
+            };
+            let text = String::from_utf8_lossy(&bytes);
+            let shown = truncate_utf8(&text, cap);
+            ok(json!({
+                "digest": p.digest,
+                "size": size,
+                "returned": shown.len(),
+                "truncated": shown.len() < text.len(),
+                "text": shown,
+            }))
+        }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+
+    #[tool(
+        description = "Resolve a reference (digest, source URI, claim id, or topic id/name) to its current fold entry. Beliefs include their text."
+    )]
+    fn view(&self, Parameters(p): Parameters<ViewParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| {
+            let folded = c.fold(None);
+            let resolved = match resolve_ref(
+                &folded,
+                &p.reference,
+                p.kind_hint.as_deref(),
+                p.fact_kind.as_deref(),
+                true,
+            ) {
+                Ok(r) => r,
+                Err(e) => return err(e.to_string()),
+            };
+            let doc = c.fold_json(None);
+            match resolved {
+                Resolved::Topic { id } => {
+                    match doc.get("topics").and_then(|t| t.get(id.as_str())) {
+                        Some(v) => ok(json!({ "type": "topic", "id": id, "entry": v })),
+                        None => err(format!("topic {id} not in the fold")),
+                    }
+                }
+                Resolved::Artifact { digest } => {
+                    match doc.get("artifacts").and_then(|a| a.get(digest.as_str())) {
+                        Some(v) => ok(json!({ "type": "artifact", "digest": digest, "entry": v })),
+                        None => err(format!("artifact {digest} not in the fold")),
+                    }
+                }
+                Resolved::Belief { digest } => {
+                    let entry = doc
+                        .get("beliefs")
+                        .and_then(|b| b.get(digest.as_str()))
+                        .cloned();
+                    let text = c
+                        .resolve(&digest)
+                        .map(|b| String::from_utf8_lossy(&b).into_owned());
+                    match entry {
+                        Some(v) => ok(
+                            json!({ "type": "belief", "digest": digest, "entry": v, "text": text }),
+                        ),
+                        None => err(format!("belief {digest} not in the fold")),
+                    }
+                }
+                Resolved::Fact { kind, claim_id } => {
+                    let found = doc
+                        .get("facts")
+                        .and_then(|f| f.as_array())
+                        .and_then(|arr| {
+                            arr.iter().find(|f| {
+                                f.get("claim_id").and_then(Value::as_str) == Some(claim_id.as_str())
+                                    && f.get("kind").and_then(Value::as_str) == Some(kind.as_str())
+                            })
+                        })
+                        .cloned();
+                    match found {
+                        Some(v) => ok(json!({ "type": "fact", "entry": v })),
+                        None => err(format!(
+                            "fact {}/{} not in the fold",
+                            kind.as_str(),
+                            claim_id
+                        )),
+                    }
+                }
             }
-            Ok(None) => err(format!("no blob {} in the CAS", p.digest)),
+        }) {
+            Ok(s) => s,
             Err(e) => err(e),
         }
     }

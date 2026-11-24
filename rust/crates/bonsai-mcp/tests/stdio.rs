@@ -131,10 +131,10 @@ fn tools_list_and_write_read_roundtrip() {
         .unwrap()
         .clone();
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
-    assert_eq!(tools.len(), 13, "tools: {names:?}");
+    assert_eq!(tools.len(), 14, "tools: {names:?}");
     for want in [
         "arrive", "believe", "fact", "file", "cite", "edge", "withdraw", "search", "recall",
-        "fold", "show", "queue", "topic",
+        "fold", "show", "view", "queue", "topic",
     ] {
         assert!(names.contains(&want), "missing tool {want}");
     }
@@ -222,4 +222,124 @@ fn show_caps_large_blob() {
     let full = c.call("show", json!({ "digest": digest, "max_bytes": -1 }));
     assert_eq!(full["result"]["truncated"], false);
     assert_eq!(full["result"]["returned"], 70_000);
+}
+
+fn temp_two_trunks() -> PathBuf {
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let base = std::env::temp_dir().join(format!("bonsai-mcp-2t-{}-{}", std::process::id(), n));
+    let _ = fs::remove_dir_all(&base);
+    let (s1, s2, cfg) = (base.join("s1"), base.join("s2"), base.join("cfg"));
+    fs::create_dir_all(&s1).unwrap();
+    fs::create_dir_all(&s2).unwrap();
+    fs::create_dir_all(cfg.join("bonsai")).unwrap();
+    let registry = json!({
+        "current": "a",
+        "trunks": { "a": s1.display().to_string(), "b": s2.display().to_string() },
+    });
+    fs::write(cfg.join("bonsai").join("trunks.json"), registry.to_string()).unwrap();
+    cfg
+}
+
+#[test]
+fn write_tools_roundtrip() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    assert_eq!(
+        c.call("topic", json!({ "id": "t1", "name": "T1" }))["result"]["accepted"],
+        true
+    );
+    assert_eq!(
+        c.call("topic", json!({ "id": "t2", "name": "T2" }))["result"]["accepted"],
+        true
+    );
+    assert_eq!(
+        c.call(
+            "edge",
+            json!({ "from": "t1", "to": "t2", "relation": "subtopic" })
+        )["result"]["accepted"],
+        true
+    );
+
+    let a = c.call(
+        "arrive",
+        json!({ "content": "doc body", "kind": "note", "source_uri": "doc/a.md" }),
+    );
+    assert_eq!(a["result"]["accepted"], true);
+    let digest = a["result"]["digest"].as_str().unwrap().to_string();
+
+    assert_eq!(
+        c.call("file", json!({ "topic": "t1", "item": digest }))["result"]["accepted"],
+        true
+    );
+    assert_eq!(
+        c.call("believe", json!({ "text": "a claim" }))["result"]["accepted"],
+        true
+    );
+
+    // view resolves the artifact by digest.
+    let v = c.call("view", json!({ "reference": digest }));
+    assert_eq!(v["result"]["type"], "artifact");
+    assert_eq!(v["result"]["entry"]["source_uri"], "doc/a.md");
+
+    assert_eq!(
+        c.call(
+            "withdraw",
+            json!({ "target": digest, "reason": "replaced" })
+        )["result"]["accepted"],
+        true
+    );
+
+    // The subtopic edge shows in the fold.
+    let full = c.call("fold", json!({ "full": true }));
+    let topics = full["result"]["topics"].as_object().unwrap();
+    let subs = topics.get("t1").unwrap()["subtopics"].as_array().unwrap();
+    assert!(subs.iter().any(|s| s.as_str() == Some("t2")));
+}
+
+#[test]
+fn cross_trunk_search() {
+    let cfg = temp_two_trunks();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    assert_eq!(
+        c.call(
+            "arrive",
+            json!({ "content": "shared needle here", "kind": "note", "trunk": "a" })
+        )["result"]["accepted"],
+        true
+    );
+    assert_eq!(
+        c.call(
+            "arrive",
+            json!({ "content": "shared needle there", "kind": "note", "trunk": "b" })
+        )["result"]["accepted"],
+        true
+    );
+
+    let r = c.call("search", json!({ "query": "needle", "trunk": "all" }));
+    let hits = r["result"]["hits"].as_array().unwrap();
+    let mut trunks: Vec<&str> = hits.iter().filter_map(|h| h["trunk"].as_str()).collect();
+    trunks.sort();
+    trunks.dedup();
+    assert!(
+        trunks.contains(&"a") && trunks.contains(&"b"),
+        "trunks: {trunks:?}"
+    );
+}
+
+#[test]
+fn error_paths() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    let bad = c.call("search", json!({ "query": "x", "trunk": "nope" }));
+    assert_eq!(bad["ok"], false);
+    assert!(bad["error"].as_str().unwrap().contains("no Trunk named"));
+
+    let missing = c.call("show", json!({ "digest": "deadbeef" }));
+    assert_eq!(missing["ok"], false);
 }
