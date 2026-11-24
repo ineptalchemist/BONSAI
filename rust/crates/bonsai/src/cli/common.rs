@@ -1,9 +1,8 @@
 //! Shared CLI plumbing: store resolution, opening, writes, and labels.
 
-use std::path::{Path, PathBuf};
 use bonsai_substrate::identity::py_repr_str;
+use std::path::{Path, PathBuf};
 
-use bonsai_substrate::cas::Cas;
 use bonsai_substrate::events::RejectReason;
 use bonsai_substrate::log::AppendResult;
 use bonsai_substrate::trunk::TrunkRegistry;
@@ -16,23 +15,7 @@ pub const EXIT_REFUSED: i32 = 1;
 pub const EXIT_USAGE: i32 = 2;
 pub const EXIT_INTERNAL: i32 = 70;
 
-/// A user-facing failure (reported, no traceback).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CliError(pub String);
-
-impl std::fmt::Display for CliError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-pub fn short(value: &str, full: bool) -> String {
-    if full {
-        value.to_string()
-    } else {
-        value.chars().take(12).collect()
-    }
-}
+pub use crate::error::{short, CliError};
 
 pub fn registry() -> Result<TrunkRegistry, CliError> {
     TrunkRegistry::load(None).map_err(|e| CliError(e.to_string()))
@@ -41,7 +24,10 @@ pub fn registry() -> Result<TrunkRegistry, CliError> {
 fn trunk_path(name: &str) -> Result<PathBuf, CliError> {
     let registry = registry()?;
     let path = registry.get(name).cloned().ok_or_else(|| {
-        CliError(format!("no Trunk named {}; run `climb` to list them", py_repr_str(name)))
+        CliError(format!(
+            "no Trunk named {}; run `climb` to list them",
+            py_repr_str(name)
+        ))
     })?;
     if !path.is_dir() {
         return Err(CliError(format!(
@@ -91,12 +77,14 @@ fn shellexpand(path: &str) -> PathBuf {
 }
 
 fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 
 /// Open the store at ``root`` (CAS + Log + the read/write contract).
 pub fn open(root: &Path) -> Contract {
-    Contract::new(root.join("log.db"), Cas::local(root.join("cas")))
+    Contract::open(root)
 }
 
 pub fn read_bytes(path: &str) -> Result<Vec<u8>, CliError> {
@@ -108,7 +96,9 @@ pub fn shell_quote(s: &str) -> String {
     if s.is_empty() {
         return "''".to_string();
     }
-    if s.chars().all(|c| c.is_alphanumeric() || "@%+=:,./-".contains(c)) {
+    if s.chars()
+        .all(|c| c.is_alphanumeric() || "@%+=:,./-".contains(c))
+    {
         return s.to_string();
     }
     format!("'{}'", s.replace('\'', "'\"'\"'"))
@@ -117,7 +107,9 @@ pub fn shell_quote(s: &str) -> String {
 /// Expand a leading ``~`` / ``~/`` (Python ``Path.expanduser``).
 pub fn expanduser(s: &str) -> String {
     if s == "~" {
-        return std::env::var_os("HOME").map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
+        return std::env::var_os("HOME")
+            .map(|h| h.to_string_lossy().into_owned())
+            .unwrap_or_default();
     }
     if let Some(rest) = s.strip_prefix("~/") {
         return std::env::var_os("HOME")
@@ -137,7 +129,9 @@ pub fn write_restored(destination: &str, data: &[u8]) -> Result<(), CliError> {
     let mut f = match opts.open(destination) {
         Ok(f) => f,
         Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
-            return Err(CliError(format!("refusing to write through a symlink: {destination}")));
+            return Err(CliError(format!(
+                "refusing to write through a symlink: {destination}"
+            )));
         }
         Err(e) => return Err(CliError(e.to_string())),
     };
@@ -163,8 +157,9 @@ pub fn resolve_blob(contract: &Contract, digest: &str) -> Result<Vec<u8>, CliErr
 
 /// The declared author for a write (no default — the caller states it).
 pub fn author(value: Option<&str>) -> Result<&str, CliError> {
-    value
-        .ok_or_else(|| CliError("a write requires an explicit --author (human, agent, root, or system)".into()))
+    value.ok_or_else(|| {
+        CliError("a write requires an explicit --author (human, agent, root, or system)".into())
+    })
 }
 
 /// Print a gate refusal, and the next step when it recorded a proposal.
@@ -181,7 +176,10 @@ pub fn print_reject(
         return;
     }
     let Some(proposal) = proposal else { return };
-    eprintln!("  proposal {} recorded", &proposal[..proposal.len().min(12)]);
+    eprintln!(
+        "  proposal {} recorded",
+        &proposal[..proposal.len().min(12)]
+    );
     let root_prefix = root
         .map(|r| format!("--root {} ", shell_quote(&r.display().to_string())))
         .unwrap_or_default();
@@ -192,15 +190,16 @@ pub fn print_reject(
 }
 
 /// Relay a write; print the outcome and return the exit code.
-pub fn write(
-    contract: &mut Contract,
-    event: &Value,
-    author: &str,
-    root: &Path,
-) -> i32 {
+pub fn write(contract: &mut Contract, event: &Value, author: &str, root: &Path) -> i32 {
     match contract.append(event, author) {
         AppendResult::Reject(r) => {
-            print_reject(r.reason, r.detail.as_deref(), r.proposal.as_deref(), Some(root), "");
+            print_reject(
+                r.reason,
+                r.detail.as_deref(),
+                r.proposal.as_deref(),
+                Some(root),
+                "",
+            );
             EXIT_REFUSED
         }
         AppendResult::Accept(a) => {

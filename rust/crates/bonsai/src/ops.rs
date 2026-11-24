@@ -10,9 +10,8 @@ use bonsai_substrate::log::AppendResult;
 use bonsai_substrate::trunk::{path_for_uri, TrunkRegistry};
 use serde_json::{json, Value};
 
-use crate::cli::common::CliError;
-use crate::cli::resolve::latest_arrivals;
-use crate::cli::write::guess_mime;
+use crate::error::CliError;
+use crate::query::{guess_mime, latest_arrivals};
 use crate::Contract;
 
 /// Mirror every tracked source that has drifted from the disk, as the
@@ -25,7 +24,7 @@ pub fn refresh(root: &Path, trunk: Option<&str>) -> Result<(), CliError> {
         .or_else(|| registry.current.clone())
         .unwrap_or_default();
     let roots = registry.roots_for(&trunk_name);
-    let mut contract = Contract::new(root.join("log.db"), bonsai_substrate::cas::Cas::local(root.join("cas")));
+    let mut contract = Contract::open(root);
     let folded = contract.fold(None);
     let tracked: HashSet<String> = folded
         .facts
@@ -73,7 +72,10 @@ pub fn refresh(root: &Path, trunk: Option<&str>) -> Result<(), CliError> {
         if let Some(k) = &inherited {
             payload["kind"] = Value::String(k.clone());
         }
-        events.push((json!({"type": "artifact-arrived", "payload": payload}), uri.clone()));
+        events.push((
+            json!({"type": "artifact-arrived", "payload": payload}),
+            uri.clone(),
+        ));
     }
 
     for (event, uri) in &events {

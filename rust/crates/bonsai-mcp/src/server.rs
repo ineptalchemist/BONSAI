@@ -9,8 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use bonsai::cli::common::{blob_size, open};
-use bonsai::cli::resolve::{
+use bonsai::query::{
     approved_proposals, embedded_event, embedded_payload, live_arrivals_by_uri, proposals,
     resolve_item, resolve_ref, resolve_topic, Resolved,
 };
@@ -281,7 +280,11 @@ fn cite_spec(c: &Contract, spec: &str) -> Result<Value, String> {
     };
     let length = match len {
         Some(l) => l,
-        None => blob_size(c, parts[0]).map_err(|e| e.to_string())? as i64 - offset,
+        None => {
+            c.blob_size(parts[0])
+                .ok_or_else(|| format!("no blob {} in the CAS", parts[0]))? as i64
+                - offset
+        }
     };
     Ok(json!({ "hash": parts[0], "offset": offset, "length": length }))
 }
@@ -397,7 +400,7 @@ impl BonsaiServer {
             .contracts
             .lock()
             .map_err(|_| "contract cache poisoned".to_string())?;
-        let c = map.entry(name).or_insert_with(|| open(&path));
+        let c = map.entry(name).or_insert_with(|| Contract::open(&path));
         Ok(f(c))
     }
 }
@@ -915,9 +918,9 @@ impl BonsaiServer {
             let offset = p.offset.unwrap_or(0);
             let length = match p.length {
                 Some(l) => l,
-                None => match blob_size(c, &p.target) {
-                    Ok(sz) => sz as i64 - offset,
-                    Err(e) => return err(e.to_string()),
+                None => match c.blob_size(&p.target) {
+                    Some(sz) => sz as i64 - offset,
+                    None => return err(format!("no blob {} in the CAS", p.target)),
                 },
             };
             let relation = p.relation.clone().unwrap_or_else(|| "supports".to_string());

@@ -10,15 +10,18 @@ use bonsai_substrate::identity::{claim_id, py_repr_str, py_repr_value, Span};
 use bonsai_substrate::log::Log;
 use serde_json::{json, Value};
 
-use crate::Contract;
 use crate::pyjson::dumps_compact_utf8;
+use crate::Contract;
 
 use super::common::short;
 
 pub fn excerpt(contract: &Contract, digest: &str) -> String {
     match contract.resolve(digest) {
         Some(bytes) => {
-            let text: String = String::from_utf8_lossy(&bytes).split_whitespace().collect::<Vec<_>>().join(" ");
+            let text: String = String::from_utf8_lossy(&bytes)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
             if text.chars().count() > 64 {
                 format!("{}...", text.chars().take(64).collect::<String>())
             } else {
@@ -40,7 +43,10 @@ fn clip(text: &str, limit: usize) -> String {
 pub fn span_text(contract: &Contract, span: &Span, limit: usize) -> String {
     match contract.read_span(&span.hash, span.offset, span.length) {
         Some(data) => clip(
-            &String::from_utf8_lossy(&data).split_whitespace().collect::<Vec<_>>().join(" "),
+            &String::from_utf8_lossy(&data)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
             limit,
         ),
         None => "(blob missing from the CAS)".to_string(),
@@ -132,7 +138,10 @@ pub fn summarize_event(type_: EventType, payload: &Value, full: bool) -> String 
     let mut summary = dumps_compact_utf8(payload);
     match type_ {
         EventType::RejectedClaim => {
-            let embedded = payload.get("event").cloned().unwrap_or(Value::Object(Default::default()));
+            let embedded = payload
+                .get("event")
+                .cloned()
+                .unwrap_or(Value::Object(Default::default()));
             let refused = embedded.get("type").and_then(Value::as_str);
             summary = format!(
                 "{}  (refused {})",
@@ -140,16 +149,26 @@ pub fn summarize_event(type_: EventType, payload: &Value, full: bool) -> String 
                 refused.unwrap_or("None")
             );
             if refused == Some(EventType::Approval.as_str()) {
-                let proposal = embedded.get("payload").and_then(|p| p.get("proposal")).and_then(Value::as_str);
+                let proposal = embedded
+                    .get("payload")
+                    .and_then(|p| p.get("proposal"))
+                    .and_then(Value::as_str);
                 if let Some(p) = proposal {
                     summary.push_str(&format!("  proposal {}", short(p, full)));
                 }
             }
         }
         EventType::Approval => {
-            let proposal = payload.get("proposal").and_then(Value::as_str).unwrap_or("?");
+            let proposal = payload
+                .get("proposal")
+                .and_then(Value::as_str)
+                .unwrap_or("?");
             let event = payload.get("event").and_then(Value::as_str).unwrap_or("?");
-            summary = format!("approves {} -> {}", short(proposal, full), short(event, full));
+            summary = format!(
+                "approves {} -> {}",
+                short(proposal, full),
+                short(event, full)
+            );
             if payload.get("role").and_then(Value::as_str) == Some("coauthor") {
                 summary.push_str("  [coauthor]");
             }
@@ -161,7 +180,10 @@ pub fn summarize_event(type_: EventType, payload: &Value, full: bool) -> String 
             }
         }
         EventType::PolicySet => {
-            summary = format!("agent -> {}", payload.get("agent").and_then(Value::as_str).unwrap_or("?"));
+            summary = format!(
+                "agent -> {}",
+                payload.get("agent").and_then(Value::as_str).unwrap_or("?")
+            );
         }
         EventType::FactAdded | EventType::FactReplaced => {
             let kind = payload.get("kind").and_then(Value::as_str).unwrap_or("?");
@@ -169,7 +191,10 @@ pub fn summarize_event(type_: EventType, payload: &Value, full: bool) -> String 
             let value = payload.get("value").unwrap_or(&Value::Null);
             summary = format!("{kind}  {claim} = {}", py_repr(value));
             if let Some(reason) = payload.get("reasonText").and_then(Value::as_str) {
-                summary.push_str(&format!("  -- {}", py_repr(&Value::String(reason.to_string()))));
+                summary.push_str(&format!(
+                    "  -- {}",
+                    py_repr(&Value::String(reason.to_string()))
+                ));
             }
             if kind == "membership" {
                 if let Some(pair) = parse_membership_key(claim) {
@@ -178,17 +203,36 @@ pub fn summarize_event(type_: EventType, payload: &Value, full: bool) -> String 
             }
         }
         EventType::ArtifactArrived => {
-            let uri = payload.get("source_uri").and_then(Value::as_str).unwrap_or("");
-            let suffix = if uri.is_empty() { String::new() } else { format!("  {uri}") };
-            summary = format!("{}{suffix}", short(payload.get("sha256").and_then(Value::as_str).unwrap_or("?"), full));
+            let uri = payload
+                .get("source_uri")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let suffix = if uri.is_empty() {
+                String::new()
+            } else {
+                format!("  {uri}")
+            };
+            summary = format!(
+                "{}{suffix}",
+                short(
+                    payload.get("sha256").and_then(Value::as_str).unwrap_or("?"),
+                    full
+                )
+            );
         }
         EventType::BeliefAdded => {
-            summary = short(payload.get("sha256").and_then(Value::as_str).unwrap_or("?"), full);
+            summary = short(
+                payload.get("sha256").and_then(Value::as_str).unwrap_or("?"),
+                full,
+            );
         }
         EventType::Withdraw => {
             summary = format!(
                 "{}  ({})",
-                short(payload.get("target").and_then(Value::as_str).unwrap_or("?"), full),
+                short(
+                    payload.get("target").and_then(Value::as_str).unwrap_or("?"),
+                    full
+                ),
                 payload.get("reason").and_then(Value::as_str).unwrap_or("?")
             );
         }
@@ -197,29 +241,56 @@ pub fn summarize_event(type_: EventType, payload: &Value, full: bool) -> String 
                 "{} -> {}  ({})",
                 payload.get("from").and_then(Value::as_str).unwrap_or("?"),
                 payload.get("to").and_then(Value::as_str).unwrap_or("?"),
-                payload.get("relation").and_then(Value::as_str).unwrap_or("?")
+                payload
+                    .get("relation")
+                    .and_then(Value::as_str)
+                    .unwrap_or("?")
             );
         }
         EventType::Link => {
-            let target = payload.get("target").and_then(|t| t.get("hash")).and_then(Value::as_str).unwrap_or("?");
+            let target = payload
+                .get("target")
+                .and_then(|t| t.get("hash"))
+                .and_then(Value::as_str)
+                .unwrap_or("?");
             summary = format!(
                 "{} -> {}  ({})",
-                short(payload.get("claim").and_then(Value::as_str).unwrap_or("?"), full),
+                short(
+                    payload.get("claim").and_then(Value::as_str).unwrap_or("?"),
+                    full
+                ),
                 short(target, full),
-                payload.get("relation").and_then(Value::as_str).unwrap_or("?")
+                payload
+                    .get("relation")
+                    .and_then(Value::as_str)
+                    .unwrap_or("?")
             );
         }
         EventType::TopicCreate => {
             let name = payload.get("name").and_then(Value::as_str).unwrap_or("");
-            summary = payload.get("id").and_then(Value::as_str).unwrap_or("?").to_string();
+            summary = payload
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("?")
+                .to_string();
             if !name.is_empty() {
                 summary.push_str(&format!("  \"{name}\""));
             }
         }
         EventType::SensitivityMark => {
             let level = payload.get("level").and_then(Value::as_str).unwrap_or("");
-            let suffix = if level.is_empty() { String::new() } else { format!("  ({level})") };
-            summary = format!("{}{suffix}", short(payload.get("target").and_then(Value::as_str).unwrap_or("?"), full));
+            let suffix = if level.is_empty() {
+                String::new()
+            } else {
+                format!("  ({level})")
+            };
+            summary = format!(
+                "{}{suffix}",
+                short(
+                    payload.get("target").and_then(Value::as_str).unwrap_or("?"),
+                    full
+                )
+            );
         }
     }
     if full {
@@ -242,26 +313,41 @@ pub fn format_fold(folded: &Fold, contract: &Contract, full: bool) -> String {
         topic_ids.sort();
         for topic_id in topic_ids {
             let topic = &folded.topics[topic_id];
-            let label = topic.name.as_deref().map(|n| format!(" \"{n}\"")).unwrap_or_default();
+            let label = topic
+                .name
+                .as_deref()
+                .map(|n| format!(" \"{n}\""))
+                .unwrap_or_default();
             let mut bits: Vec<String> = Vec::new();
             if !topic.subtopics.is_empty() {
                 let mut st: Vec<&String> = topic.subtopics.iter().collect();
                 st.sort();
-                bits.push(format!("subtopics: {}", st.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")));
+                bits.push(format!(
+                    "subtopics: {}",
+                    st.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+                ));
             }
             if !topic.see_also.is_empty() {
                 let mut sa: Vec<&String> = topic.see_also.iter().collect();
                 sa.sort();
-                bits.push(format!("see-also: {}", sa.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")));
+                bits.push(format!(
+                    "see-also: {}",
+                    sa.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+                ));
             }
-            let extra = if bits.is_empty() { String::new() } else { format!("  ({})", bits.join("; ")) };
+            let extra = if bits.is_empty() {
+                String::new()
+            } else {
+                format!("  ({})", bits.join("; "))
+            };
             lines.push(format!("  {topic_id}{label}{extra}"));
         }
     }
 
     if !folded.beliefs.is_empty() {
         lines.push(format!("\nbeliefs ({})", folded.beliefs.len()));
-        let mut superseded_by: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let mut superseded_by: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
         for (digest, belief) in &folded.beliefs {
             if let Some(sup) = &belief.supersedes {
                 superseded_by.insert(sup.clone(), digest.clone());
@@ -274,7 +360,13 @@ pub fn format_fold(folded: &Fold, contract: &Contract, full: bool) -> String {
             let mut mark = if belief.current {
                 "[current]".to_string()
             } else {
-                format!("[superseded by {}]", short(superseded_by.get(digest).map(|s| s.as_str()).unwrap_or(""), full))
+                format!(
+                    "[superseded by {}]",
+                    short(
+                        superseded_by.get(digest).map(|s| s.as_str()).unwrap_or(""),
+                        full
+                    )
+                )
             };
             if belief.scarred_by.is_some() {
                 mark = format!("[scar] {mark}");
@@ -328,26 +420,39 @@ pub fn format_fold(folded: &Fold, contract: &Contract, full: bool) -> String {
             if let Some(uri) = &artifact.source_uri {
                 parts.push(uri.clone());
             }
-            lines.push(format!("  {}  {}", short(digest, full), parts.join("  ")).trim_end().to_string());
+            lines.push(
+                format!("  {}  {}", short(digest, full), parts.join("  "))
+                    .trim_end()
+                    .to_string(),
+            );
         }
     }
 
     if !folded.facts.is_empty() {
         lines.push(format!("\nregistry ({})", folded.facts.len()));
-        let mut keys: Vec<(&FactKind, &String)> = folded.facts.keys().map(|(k, c)| (k, c)).collect();
+        let mut keys: Vec<(&FactKind, &String)> =
+            folded.facts.keys().map(|(k, c)| (k, c)).collect();
         keys.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()).then(a.1.cmp(b.1)));
         for (kind, fact_id) in keys {
             let fact = &folded.facts[&(*kind, fact_id.clone())];
             let label = &fact.claim;
             if *kind == FactKind::Membership {
                 if let Some(pair) = parse_membership_key(label) {
-                    lines.push(format!("  membership {} <- {}", pair.0, short(&pair.1, full)));
+                    lines.push(format!(
+                        "  membership {} <- {}",
+                        pair.0,
+                        short(&pair.1, full)
+                    ));
                     continue;
                 }
             }
             let mut line = format!("  {:<10} {label} = {}", kind.as_str(), py_repr(&fact.value));
             if let Some(reason) = &fact.reason_text {
-                let r = if reason.chars().count() > 100 { format!("{}...", reason.chars().take(97).collect::<String>()) } else { reason.clone() };
+                let r = if reason.chars().count() > 100 {
+                    format!("{}...", reason.chars().take(97).collect::<String>())
+                } else {
+                    reason.clone()
+                };
                 line.push_str(&format!("  -- {r}"));
             }
             lines.push(line);
@@ -361,7 +466,11 @@ pub fn format_fold(folded: &Fold, contract: &Contract, full: bool) -> String {
         for topic_id in topic_ids {
             let mut items: Vec<&String> = folded.membership[topic_id].iter().collect();
             items.sort();
-            let joined = items.iter().map(|i| short(i, full)).collect::<Vec<_>>().join(", ");
+            let joined = items
+                .iter()
+                .map(|i| short(i, full))
+                .collect::<Vec<_>>()
+                .join(", ");
             lines.push(format!("  {topic_id}: {joined}"));
         }
     }
@@ -381,15 +490,28 @@ pub fn format_fold(folded: &Fold, contract: &Contract, full: bool) -> String {
         digests.sort();
         for digest in digests {
             let level = &folded.sensitivity[digest];
-            let suffix = level.as_ref().map(|l| format!("  ({l})")).unwrap_or_default();
+            let suffix = level
+                .as_ref()
+                .map(|l| format!("  ({l})"))
+                .unwrap_or_default();
             lines.push(format!("  {}{suffix}", short(digest, full)));
         }
     }
 
     if !folded.misc.is_empty() {
         let count = folded.misc.len();
-        let shown = folded.misc.iter().take(10).map(|i| short(i, full)).collect::<Vec<_>>().join(", ");
-        let more = if count > 10 { format!(" (+{} more)", count - 10) } else { String::new() };
+        let shown = folded
+            .misc
+            .iter()
+            .take(10)
+            .map(|i| short(i, full))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let more = if count > 10 {
+            format!(" (+{} more)", count - 10)
+        } else {
+            String::new()
+        };
         lines.push(format!("\nmisc ({count}): {shown}{more}"));
     }
 
@@ -397,13 +519,21 @@ pub fn format_fold(folded: &Fold, contract: &Contract, full: bool) -> String {
 }
 
 pub fn scar_line(scar: &Scar, full: bool) -> String {
-    let reason = scar.reason_text.as_deref().map(|r| format!("  \"{r}\"")).unwrap_or_default();
+    let reason = scar
+        .reason_text
+        .as_deref()
+        .map(|r| format!("  \"{r}\""))
+        .unwrap_or_default();
     let reversals = if scar.reversals.is_empty() {
         String::new()
     } else {
         format!(
             "  reversed by {}",
-            scar.reversals.iter().map(|r| short(r, full)).collect::<Vec<_>>().join(", ")
+            scar.reversals
+                .iter()
+                .map(|r| short(r, full))
+                .collect::<Vec<_>>()
+                .join(", ")
         )
     };
     format!(
@@ -425,7 +555,11 @@ pub fn search_line(hit: &crate::SearchHit, full: bool) -> String {
             sensitivity_suffix(hit.sensitivity.as_deref())
         ),
         "artifact" => {
-            let kind = hit.kind.as_deref().map(|k| format!("[{k}]")).unwrap_or_else(|| "[artifact]".to_string());
+            let kind = hit
+                .kind
+                .as_deref()
+                .map(|k| format!("[{k}]"))
+                .unwrap_or_else(|| "[artifact]".to_string());
             let uri = hit.source_uri.as_deref().unwrap_or("");
             format!(
                 "artifact  {:<12} {kind:<12} {uri}  \"{}\"{}",
@@ -435,12 +569,30 @@ pub fn search_line(hit: &crate::SearchHit, full: bool) -> String {
             )
         }
         "fact" => {
-            let detail = if hit.matched_field == "reasonText" { format!("  \"{}\"", hit.snippet) } else { String::new() };
-            format!("fact      {} = {}{detail}{}", hit.claim.as_deref().unwrap_or(""), py_repr(hit.value.as_ref().unwrap_or(&Value::Null)), sensitivity_suffix(hit.sensitivity.as_deref()))
+            let detail = if hit.matched_field == "reasonText" {
+                format!("  \"{}\"", hit.snippet)
+            } else {
+                String::new()
+            };
+            format!(
+                "fact      {} = {}{detail}{}",
+                hit.claim.as_deref().unwrap_or(""),
+                py_repr(hit.value.as_ref().unwrap_or(&Value::Null)),
+                sensitivity_suffix(hit.sensitivity.as_deref())
+            )
         }
         _ => {
-            let name = hit.name.as_deref().map(|n| format!("\"{n}\"")).unwrap_or_default();
-            format!("topic     {:<12} {name}", short(hit.topic_id.as_deref().unwrap_or(""), full)).trim_end().to_string()
+            let name = hit
+                .name
+                .as_deref()
+                .map(|n| format!("\"{n}\""))
+                .unwrap_or_default();
+            format!(
+                "topic     {:<12} {name}",
+                short(hit.topic_id.as_deref().unwrap_or(""), full)
+            )
+            .trim_end()
+            .to_string()
         }
     }
 }
@@ -459,7 +611,16 @@ pub fn recall_hit_json(rated: &crate::RecallRated) -> Value {
     let mut payload = search_hit_json(&rated.hit);
     if let Value::Object(map) = &mut payload {
         map.insert("score".to_string(), json!(rated.score));
-        map.insert("matched_terms".to_string(), Value::Array(rated.matched_terms.iter().map(|t| Value::String(t.clone())).collect()));
+        map.insert(
+            "matched_terms".to_string(),
+            Value::Array(
+                rated
+                    .matched_terms
+                    .iter()
+                    .map(|t| Value::String(t.clone()))
+                    .collect(),
+            ),
+        );
     }
     payload
 }
@@ -583,7 +744,12 @@ fn artifact_versions(log: &Log, folded: &Fold, uri: &str) -> Vec<Value> {
     versions
 }
 
-fn provenance_lines(folded: &Fold, prov: Option<&Provenance>, log: &Log, full: bool) -> Vec<String> {
+fn provenance_lines(
+    folded: &Fold,
+    prov: Option<&Provenance>,
+    log: &Log,
+    full: bool,
+) -> Vec<String> {
     let mut lines = vec![format!("  provenance: {}", provenance_label(folded, prov))];
     if let Some(prov) = prov {
         if let Some(proposal_hash) = &prov.proposal {
@@ -591,7 +757,10 @@ fn provenance_lines(folded: &Fold, prov: Option<&Provenance>, log: &Log, full: b
                 .get_by_hash(proposal_hash)
                 .map(|p| format!(" (seq {})", p.seq))
                 .unwrap_or_default();
-            lines.push(format!("  proposal: {}{seq_text}", short(proposal_hash, full)));
+            lines.push(format!(
+                "  proposal: {}{seq_text}",
+                short(proposal_hash, full)
+            ));
         }
         if prov.role.as_deref() == Some("coauthor") {
             lines.push("  co-authorship: the accepted content differs from the draft".to_string());
@@ -606,7 +775,12 @@ fn provenance_lines(folded: &Fold, prov: Option<&Provenance>, log: &Log, full: b
 fn topic_items(
     folded: &Fold,
     topic_id: &str,
-) -> (Vec<(Value, Vec<String>)>, Vec<String>, Vec<String>, Vec<String>) {
+) -> (
+    Vec<(Value, Vec<String>)>,
+    Vec<String>,
+    Vec<String>,
+    Vec<String>,
+) {
     let resolved = resolved_items(folded, topic_id);
     let mut items: Vec<(&String, &std::collections::HashSet<String>)> = resolved.iter().collect();
     items.sort_by(|a, b| a.0.cmp(b.0));
@@ -644,7 +818,11 @@ fn topic_items(
     (artifacts, beliefs, facts, unresolved)
 }
 
-pub fn topic_json(topic: &bonsai_projection::fold::Topic, folded: &Fold, contract: &Contract) -> Value {
+pub fn topic_json(
+    topic: &bonsai_projection::fold::Topic,
+    folded: &Fold,
+    contract: &Contract,
+) -> Value {
     let (artifacts_raw, beliefs_raw, facts_raw, unresolved) = topic_items(folded, &topic.id);
     let mut subtopics: Vec<&String> = topic.subtopics.iter().collect();
     subtopics.sort();
@@ -669,7 +847,10 @@ pub fn topic_json(topic: &bonsai_projection::fold::Topic, folded: &Fold, contrac
         .map(|(a, filed)| {
             let mut v = a.clone();
             if let Value::Object(map) = &mut v {
-                map.insert("filed_as".to_string(), Value::Array(filed.iter().cloned().map(Value::String).collect()));
+                map.insert(
+                    "filed_as".to_string(),
+                    Value::Array(filed.iter().cloned().map(Value::String).collect()),
+                );
             }
             v
         })
@@ -724,8 +905,14 @@ pub fn scar_json(scar: &Scar) -> Value {
     })
 }
 
-pub fn belief_json(belief: &bonsai_projection::fold::Belief, folded: &Fold, contract: &Contract) -> Value {
-    let prov = folded.provenance.get(&belief_provenance_key(&belief.digest));
+pub fn belief_json(
+    belief: &bonsai_projection::fold::Belief,
+    folded: &Fold,
+    contract: &Contract,
+) -> Value {
+    let prov = folded
+        .provenance
+        .get(&belief_provenance_key(&belief.digest));
     let stale: Vec<Value> = stale_supports(folded, &belief.digest)
         .iter()
         .map(|l| {
@@ -750,9 +937,20 @@ pub fn belief_json(belief: &bonsai_projection::fold::Belief, folded: &Fold, cont
     }).pipe_provenance(prov)
 }
 
-pub fn artifact_json(artifact: &bonsai_projection::fold::Artifact, folded: &Fold, log: &Log, contract: &Contract) -> Value {
-    let prov = folded.provenance.get(&artifact_provenance_key(&artifact.digest));
-    let incoming: Vec<&Link> = folded.links.iter().filter(|l| l.target.hash == artifact.digest).collect();
+pub fn artifact_json(
+    artifact: &bonsai_projection::fold::Artifact,
+    folded: &Fold,
+    log: &Log,
+    contract: &Contract,
+) -> Value {
+    let prov = folded
+        .provenance
+        .get(&artifact_provenance_key(&artifact.digest));
+    let incoming: Vec<&Link> = folded
+        .links
+        .iter()
+        .filter(|l| l.target.hash == artifact.digest)
+        .collect();
     json!({
         "seq": folded.seq, "type": "artifact", "digest": artifact.digest,
         "author": artifact.author, "event_seq": artifact.seq,
@@ -771,19 +969,30 @@ fn fact_history(folded: &Fold, log: &Log, fact: &bonsai_projection::fold::Fact) 
     let withdrawn = log.withdrawn();
     let mut history = Vec::new();
     for event in log.events() {
-        if !matches!(event.event_type, EventType::FactAdded | EventType::FactReplaced) {
+        if !matches!(
+            event.event_type,
+            EventType::FactAdded | EventType::FactReplaced
+        ) {
             continue;
         }
         let payload = &event.payload;
-        if FactKind::from_str(payload.get("kind").and_then(Value::as_str).unwrap_or("")) != Some(fact.kind) {
+        if FactKind::from_str(payload.get("kind").and_then(Value::as_str).unwrap_or(""))
+            != Some(fact.kind)
+        {
             continue;
         }
         if claim_id(payload.get("claim").and_then(Value::as_str).unwrap_or("")) != fact.claim_id {
             continue;
         }
-        let (prov_label, prov_fields) = if matches!(fact.kind, FactKind::Value | FactKind::Choice | FactKind::Decision) {
+        let (prov_label, prov_fields) = if matches!(
+            fact.kind,
+            FactKind::Value | FactKind::Choice | FactKind::Decision
+        ) {
             let prov = event_provenance(log, &event);
-            (provenance_label(folded, Some(&prov)), provenance_fields(Some(&prov)))
+            (
+                provenance_label(folded, Some(&prov)),
+                provenance_fields(Some(&prov)),
+            )
         } else {
             (event.author.clone(), provenance_fields(None))
         };
@@ -807,19 +1016,37 @@ fn fact_history(folded: &Fold, log: &Log, fact: &bonsai_projection::fold::Fact) 
     history
 }
 
-pub fn fact_json(fact: &bonsai_projection::fold::Fact, folded: &Fold, log: &Log, contract: &Contract) -> Value {
-    let pair = if fact.kind == FactKind::Membership { parse_membership_key(&fact.claim) } else { None };
-    let prov = folded.provenance.get(&fact_provenance_key(fact.kind, &fact.claim_id));
+pub fn fact_json(
+    fact: &bonsai_projection::fold::Fact,
+    folded: &Fold,
+    log: &Log,
+    contract: &Contract,
+) -> Value {
+    let pair = if fact.kind == FactKind::Membership {
+        parse_membership_key(&fact.claim)
+    } else {
+        None
+    };
+    let prov = folded
+        .provenance
+        .get(&fact_provenance_key(fact.kind, &fact.claim_id));
     let cites: Vec<Value> = fact
         .cites
         .as_ref()
-        .map(|c| c.iter().map(|s| {
-            let mut p = s.to_pointer();
-            if let Value::Object(map) = &mut p {
-                map.insert("text".to_string(), Value::String(span_text(contract, s, 120)));
-            }
-            p
-        }).collect())
+        .map(|c| {
+            c.iter()
+                .map(|s| {
+                    let mut p = s.to_pointer();
+                    if let Value::Object(map) = &mut p {
+                        map.insert(
+                            "text".to_string(),
+                            Value::String(span_text(contract, s, 120)),
+                        );
+                    }
+                    p
+                })
+                .collect()
+        })
         .unwrap_or_default();
     json!({
         "seq": folded.seq, "type": "fact", "claim_id": fact.claim_id, "claim": fact.claim,
@@ -849,8 +1076,20 @@ impl PipeProvenance for Value {
     }
 }
 
-pub fn topic_text(topic: &bonsai_projection::fold::Topic, folded: &Fold, contract: &Contract, full: bool) -> String {
-    let mut lines = vec![format!("topic {}", topic.id) + &topic.name.as_deref().map(|n| format!("  \"{n}\"")).unwrap_or_default()];
+pub fn topic_text(
+    topic: &bonsai_projection::fold::Topic,
+    folded: &Fold,
+    contract: &Contract,
+    full: bool,
+) -> String {
+    let mut lines = vec![
+        format!("topic {}", topic.id)
+            + &topic
+                .name
+                .as_deref()
+                .map(|n| format!("  \"{n}\""))
+                .unwrap_or_default(),
+    ];
     let parents = topic_parents(folded, &topic.id);
     if !parents.is_empty() {
         lines.push(format!("  parents: {}", parents.join(", ")));
@@ -858,12 +1097,24 @@ pub fn topic_text(topic: &bonsai_projection::fold::Topic, folded: &Fold, contrac
     if !topic.subtopics.is_empty() {
         let mut st: Vec<&String> = topic.subtopics.iter().collect();
         st.sort();
-        lines.push(format!("  subtopics: {}", st.iter().map(|c| topic_ref(folded, c)).collect::<Vec<_>>().join(", ")));
+        lines.push(format!(
+            "  subtopics: {}",
+            st.iter()
+                .map(|c| topic_ref(folded, c))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
     }
     if !topic.see_also.is_empty() {
         let mut sa: Vec<&String> = topic.see_also.iter().collect();
         sa.sort();
-        lines.push(format!("  see-also: {}", sa.iter().map(|p| topic_ref(folded, p)).collect::<Vec<_>>().join(", ")));
+        lines.push(format!(
+            "  see-also: {}",
+            sa.iter()
+                .map(|p| topic_ref(folded, p))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
     }
     let schema_heads: Vec<String> = schema_filings(folded)
         .get(&topic.id)
@@ -875,7 +1126,11 @@ pub fn topic_text(topic: &bonsai_projection::fold::Topic, folded: &Fold, contrac
         lines.push(format!(
             "  schema: ambiguous ({}): {}",
             schema_heads.len(),
-            schema_heads.iter().map(|h| short(h, full)).collect::<Vec<_>>().join(", ")
+            schema_heads
+                .iter()
+                .map(|h| short(h, full))
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
     let (artifacts, beliefs, facts, unresolved) = topic_items(folded, &topic.id);
@@ -885,10 +1140,16 @@ pub fn topic_text(topic: &bonsai_projection::fold::Topic, folded: &Fold, contrac
     if !artifacts.is_empty() {
         lines.push(format!("  artifacts ({})", artifacts.len()));
         for (artifact, filed) in &artifacts {
-            let kind = artifact["kind"].as_str().map(|k| format!("[{k}]")).unwrap_or_else(|| "[artifact]".to_string());
+            let kind = artifact["kind"]
+                .as_str()
+                .map(|k| format!("[{k}]"))
+                .unwrap_or_else(|| "[artifact]".to_string());
             let digest = artifact["digest"].as_str().unwrap_or("");
             let mut bits = vec![kind];
-            if let Some(size) = artifact["size"].as_u64().or(artifact["size"].as_i64().map(|v| v as u64)) {
+            if let Some(size) = artifact["size"]
+                .as_u64()
+                .or(artifact["size"].as_i64().map(|v| v as u64))
+            {
                 bits.push(format!("{size} B"));
             }
             if let Some(mime) = artifact["mime"].as_str() {
@@ -900,7 +1161,14 @@ pub fn topic_text(topic: &bonsai_projection::fold::Topic, folded: &Fold, contrac
             let mut line = format!("    {}  {}", short(digest, full), bits.join("  "));
             let filed_other: Vec<&String> = filed.iter().filter(|d| d.as_str() != digest).collect();
             if !filed_other.is_empty() {
-                line.push_str(&format!("  (filed as {})", filed_other.iter().map(|d| short(d, full)).collect::<Vec<_>>().join(", ")));
+                line.push_str(&format!(
+                    "  (filed as {})",
+                    filed_other
+                        .iter()
+                        .map(|d| short(d, full))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
             }
             lines.push(line);
         }
@@ -909,10 +1177,16 @@ pub fn topic_text(topic: &bonsai_projection::fold::Topic, folded: &Fold, contrac
         lines.push(format!("  beliefs ({})", beliefs.len()));
         for digest in &beliefs {
             let belief = &folded.beliefs[digest];
-            let mark = if belief.current { "[current]" } else { "[superseded]" };
+            let mark = if belief.current {
+                "[current]"
+            } else {
+                "[superseded]"
+            };
             lines.push(format!(
                 "    {:<15} {}  {mark}  \"{}\"",
-                belief.standing, short(digest, full), excerpt(contract, digest)
+                belief.standing,
+                short(digest, full),
+                excerpt(contract, digest)
             ));
         }
     }
@@ -923,10 +1197,19 @@ pub fn topic_text(topic: &bonsai_projection::fold::Topic, folded: &Fold, contrac
                 if &fact.claim_id == claim_id {
                     if fact.kind == FactKind::Membership {
                         if let Some(pair) = parse_membership_key(&fact.claim) {
-                            lines.push(format!("    membership  {} <- {}", pair.0, short(&pair.1, full)));
+                            lines.push(format!(
+                                "    membership  {} <- {}",
+                                pair.0,
+                                short(&pair.1, full)
+                            ));
                         }
                     } else {
-                        lines.push(format!("    {:<10} {} = {}", fact.kind.as_str(), fact.claim, py_repr(&fact.value)));
+                        lines.push(format!(
+                            "    {:<10} {} = {}",
+                            fact.kind.as_str(),
+                            fact.claim,
+                            py_repr(&fact.value)
+                        ));
                     }
                 }
             }
@@ -941,26 +1224,54 @@ pub fn topic_text(topic: &bonsai_projection::fold::Topic, folded: &Fold, contrac
     lines.join("\n")
 }
 
-pub fn belief_text(belief: &bonsai_projection::fold::Belief, folded: &Fold, log: &Log, contract: &Contract, full: bool) -> String {
-    let mut lines = vec![format!("belief {}  (event seq {})", short(&belief.digest, full), belief.seq)];
-    let prov = folded.provenance.get(&belief_provenance_key(&belief.digest));
+pub fn belief_text(
+    belief: &bonsai_projection::fold::Belief,
+    folded: &Fold,
+    log: &Log,
+    contract: &Contract,
+    full: bool,
+) -> String {
+    let mut lines = vec![format!(
+        "belief {}  (event seq {})",
+        short(&belief.digest, full),
+        belief.seq
+    )];
+    let prov = folded
+        .provenance
+        .get(&belief_provenance_key(&belief.digest));
     lines.extend(provenance_lines(folded, prov, log, full));
     lines.push(format!("  standing: {}", belief.standing));
     if let Some(scarred_by) = &belief.scarred_by {
-        let reason = scar_for(folded, scarred_by).and_then(|s| s.reason_text.clone()).map(|r| format!(" — \"{r}\"")).unwrap_or_default();
-        lines.push(format!("  [scar] re-asserts refuted {}{reason}", short(scarred_by, full)));
+        let reason = scar_for(folded, scarred_by)
+            .and_then(|s| s.reason_text.clone())
+            .map(|r| format!(" — \"{r}\""))
+            .unwrap_or_default();
+        lines.push(format!(
+            "  [scar] re-asserts refuted {}{reason}",
+            short(scarred_by, full)
+        ));
     }
     if belief.current {
         lines.push("  current: yes".to_string());
     } else {
-        lines.push(format!("  current: no — superseded by {}", superseding(folded, &belief.digest).iter().map(|d| short(d, full)).collect::<Vec<_>>().join(", ")));
+        lines.push(format!(
+            "  current: no — superseded by {}",
+            superseding(folded, &belief.digest)
+                .iter()
+                .map(|d| short(d, full))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
     }
     if let Some(sup) = &belief.supersedes {
         lines.push(format!("  supersedes: {}", short(sup, full)));
     }
     let stale = stale_supports(folded, &belief.digest);
     if !stale.is_empty() {
-        lines.push(format!("  stale supports: {} (citing superseded artifact versions)", stale.len()));
+        lines.push(format!(
+            "  stale supports: {} (citing superseded artifact versions)",
+            stale.len()
+        ));
     }
     if let Some(mark) = sensitivity_label(folded, &belief.digest) {
         lines.push(format!("  sensitivity: {mark}"));
@@ -976,26 +1287,53 @@ pub fn belief_text(belief: &bonsai_projection::fold::Belief, folded: &Fold, log:
     let links = belief_links(folded, &belief.digest);
     lines.push(format!("  links out ({})", links.len()));
     for link in links {
-        let span = format!("[{}..{})", link.target.offset, link.target.offset + link.target.length);
+        let span = format!(
+            "[{}..{})",
+            link.target.offset,
+            link.target.offset + link.target.length
+        );
         lines.push(format!(
             "    {:<12} -> {}  [{}]  {span}  \"{}\"",
-            link.relation.as_str(), short(&link.target.hash, full), link_target_label(folded, link), span_text(contract, &link.target, 120)
+            link.relation.as_str(),
+            short(&link.target.hash, full),
+            link_target_label(folded, link),
+            span_text(contract, &link.target, 120)
         ));
     }
-    let incoming: Vec<&Link> = folded.links.iter().filter(|l| l.target.hash == belief.digest).collect();
+    let incoming: Vec<&Link> = folded
+        .links
+        .iter()
+        .filter(|l| l.target.hash == belief.digest)
+        .collect();
     lines.push(format!("  links in ({})", incoming.len()));
     for link in incoming {
-        let span = format!("[{}..{})", link.target.offset, link.target.offset + link.target.length);
+        let span = format!(
+            "[{}..{})",
+            link.target.offset,
+            link.target.offset + link.target.length
+        );
         lines.push(format!(
             "    {:<12} <- {}  {span}  \"{}\"",
-            link.relation.as_str(), short(&link.claim, full), span_text(contract, &link.target, 120)
+            link.relation.as_str(),
+            short(&link.claim, full),
+            span_text(contract, &link.target, 120)
         ));
     }
     lines.join("\n")
 }
 
-pub fn artifact_text(artifact: &bonsai_projection::fold::Artifact, folded: &Fold, log: &Log, contract: &Contract, full: bool) -> String {
-    let mut lines = vec![format!("artifact {}  (event seq {})", short(&artifact.digest, full), artifact.seq)];
+pub fn artifact_text(
+    artifact: &bonsai_projection::fold::Artifact,
+    folded: &Fold,
+    log: &Log,
+    contract: &Contract,
+    full: bool,
+) -> String {
+    let mut lines = vec![format!(
+        "artifact {}  (event seq {})",
+        short(&artifact.digest, full),
+        artifact.seq
+    )];
     let mut head = Vec::new();
     if let Some(kind) = artifact.kind {
         head.push(format!("kind: {kind}"));
@@ -1015,13 +1353,26 @@ pub fn artifact_text(artifact: &bonsai_projection::fold::Artifact, folded: &Fold
     if let Some(sup) = &artifact.supersedes {
         lines.push(format!("  supersedes: {}", short(sup, full)));
     }
-    let successors = folded.superseded_by.get(&artifact.digest).cloned().unwrap_or_default();
+    let successors = folded
+        .superseded_by
+        .get(&artifact.digest)
+        .cloned()
+        .unwrap_or_default();
     if !successors.is_empty() {
-        lines.push(format!("  current: no — superseded by {}", successors.iter().map(|d| short(d, full)).collect::<Vec<_>>().join(", ")));
+        lines.push(format!(
+            "  current: no — superseded by {}",
+            successors
+                .iter()
+                .map(|d| short(d, full))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
     } else {
         lines.push("  current: yes".to_string());
     }
-    let prov = folded.provenance.get(&artifact_provenance_key(&artifact.digest));
+    let prov = folded
+        .provenance
+        .get(&artifact_provenance_key(&artifact.digest));
     lines.extend(provenance_lines(folded, prov, log, full));
     if let Some(mark) = sensitivity_label(folded, &artifact.digest) {
         lines.push(format!("  sensitivity: {mark}"));
@@ -1030,13 +1381,23 @@ pub fn artifact_text(artifact: &bonsai_projection::fold::Artifact, folded: &Fold
     if !linked.is_empty() {
         lines.push(format!("  linked in: {}", linked.join(", ")));
     }
-    let incoming: Vec<&Link> = folded.links.iter().filter(|l| l.target.hash == artifact.digest).collect();
+    let incoming: Vec<&Link> = folded
+        .links
+        .iter()
+        .filter(|l| l.target.hash == artifact.digest)
+        .collect();
     lines.push(format!("  links in ({})", incoming.len()));
     for link in incoming {
-        let span = format!("[{}..{})", link.target.offset, link.target.offset + link.target.length);
+        let span = format!(
+            "[{}..{})",
+            link.target.offset,
+            link.target.offset + link.target.length
+        );
         lines.push(format!(
             "    {:<12} {} -> {span}  \"{}\"",
-            link.relation.as_str(), short(&link.claim, full), span_text(contract, &link.target, 120)
+            link.relation.as_str(),
+            short(&link.claim, full),
+            span_text(contract, &link.target, 120)
         ));
     }
     if let Some(uri) = &artifact.source_uri {
@@ -1044,30 +1405,62 @@ pub fn artifact_text(artifact: &bonsai_projection::fold::Artifact, folded: &Fold
         if versions.len() > 1 {
             lines.push(format!("  versions ({})", versions.len()));
             for row in &versions {
-                let size = row["size"].as_u64().or(row["size"].as_i64().map(|v| v as u64)).map(|s| format!("{s} B")).unwrap_or_else(|| "-".to_string());
-                let status = if row["live"].as_bool().unwrap_or(false) { "live" } else { "withdrawn" };
-                lines.push(format!("    seq {:<5} {}  {:>9}  {status}", row["seq"].as_u64().unwrap_or(0), short(row["digest"].as_str().unwrap_or(""), full), size));
+                let size = row["size"]
+                    .as_u64()
+                    .or(row["size"].as_i64().map(|v| v as u64))
+                    .map(|s| format!("{s} B"))
+                    .unwrap_or_else(|| "-".to_string());
+                let status = if row["live"].as_bool().unwrap_or(false) {
+                    "live"
+                } else {
+                    "withdrawn"
+                };
+                lines.push(format!(
+                    "    seq {:<5} {}  {:>9}  {status}",
+                    row["seq"].as_u64().unwrap_or(0),
+                    short(row["digest"].as_str().unwrap_or(""), full),
+                    size
+                ));
             }
         }
     }
     lines.join("\n")
 }
 
-pub fn fact_text(fact: &bonsai_projection::fold::Fact, folded: &Fold, log: &Log, contract: &Contract, full: bool) -> String {
-    let pair = if fact.kind == FactKind::Membership { parse_membership_key(&fact.claim) } else { None };
+pub fn fact_text(
+    fact: &bonsai_projection::fold::Fact,
+    folded: &Fold,
+    log: &Log,
+    contract: &Contract,
+    full: bool,
+) -> String {
+    let pair = if fact.kind == FactKind::Membership {
+        parse_membership_key(&fact.claim)
+    } else {
+        None
+    };
     let title = if let Some(pair) = &pair {
         format!("fact membership  {} <- {}", pair.0, short(&pair.1, full))
     } else if fact.kind == FactKind::Name {
-        format!("fact name  {} -> {}", py_repr(&Value::String(fact.claim.clone())), py_repr(&fact.value))
+        format!(
+            "fact name  {} -> {}",
+            py_repr(&Value::String(fact.claim.clone())),
+            py_repr(&fact.value)
+        )
     } else {
         format!("fact {}  {}", fact.kind.as_str(), fact.claim)
     };
     let mut lines = vec![format!("{title}  (event seq {})", fact.seq)];
     lines.push(format!("  value: {}", py_repr(&fact.value)));
     if let Some(reason) = &fact.reason_text {
-        lines.push(format!("  reason: {}", py_repr(&Value::String(reason.clone()))));
+        lines.push(format!(
+            "  reason: {}",
+            py_repr(&Value::String(reason.clone()))
+        ));
     }
-    let prov = folded.provenance.get(&fact_provenance_key(fact.kind, &fact.claim_id));
+    let prov = folded
+        .provenance
+        .get(&fact_provenance_key(fact.kind, &fact.claim_id));
     if prov.is_none() {
         lines.push(format!("  author: {}", fact.author));
     } else {
@@ -1085,18 +1478,32 @@ pub fn fact_text(fact: &bonsai_projection::fold::Fact, folded: &Fold, log: &Log,
         for span in cites {
             lines.push(format!(
                 "    {} [{}..{})  \"{}\"",
-                short(&span.hash, full), span.offset, span.offset + span.length, span_text(contract, span, 120)
+                short(&span.hash, full),
+                span.offset,
+                span.offset + span.length,
+                span_text(contract, span, 120)
             ));
         }
     }
-    let links: Vec<&Link> = folded.links.iter().filter(|l| l.claim == fact.claim_id).collect();
+    let links: Vec<&Link> = folded
+        .links
+        .iter()
+        .filter(|l| l.claim == fact.claim_id)
+        .collect();
     if !links.is_empty() {
         lines.push(format!("  links out ({})", links.len()));
         for link in links {
-            let span = format!("[{}..{})", link.target.offset, link.target.offset + link.target.length);
+            let span = format!(
+                "[{}..{})",
+                link.target.offset,
+                link.target.offset + link.target.length
+            );
             lines.push(format!(
                 "    {:<12} -> {}  [{}]  {span}  \"{}\"",
-                link.relation.as_str(), short(&link.target.hash, full), link_target_label(folded, link), span_text(contract, &link.target, 120)
+                link.relation.as_str(),
+                short(&link.target.hash, full),
+                link_target_label(folded, link),
+                span_text(contract, &link.target, 120)
             ));
         }
     }

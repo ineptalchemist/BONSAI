@@ -7,9 +7,9 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use bonsai_projection::checkpoint::fold_to_json;
 use bonsai_projection::checkpoint::{save_checkpoint, verify_checkpoint};
 use bonsai_projection::fold::{fold, Fold};
-use bonsai_projection::checkpoint::fold_to_json;
 use bonsai_retrieval::recall::{recall as recall_records, Rated};
 use bonsai_retrieval::search::{search as search_records, Hit};
 use bonsai_substrate::cas::Cas;
@@ -29,6 +29,17 @@ impl Contract {
             cas: cas.clone(),
             log: Log::new(path, cas),
         }
+    }
+
+    /// Open the store rooted at ``root`` (``root/log.db`` + ``root/cas``).
+    pub fn open(root: impl AsRef<Path>) -> Contract {
+        let root = root.as_ref();
+        Contract::new(root.join("log.db"), Cas::local(root.join("cas")))
+    }
+
+    /// The blob's length in bytes, when the digest is present.
+    pub fn blob_size(&self, digest: &str) -> Option<usize> {
+        self.resolve(digest).map(|b| b.len())
     }
 
     pub fn cas(&self) -> &Cas {
@@ -62,7 +73,10 @@ impl Contract {
         let anchor = if folded.seq == 0 {
             String::new()
         } else {
-            self.log.event_at(folded.seq).map(|e| e.hash).unwrap_or_default()
+            self.log
+                .event_at(folded.seq)
+                .map(|e| e.hash)
+                .unwrap_or_default()
         };
         save_checkpoint(&folded, &anchor)
     }
@@ -87,7 +101,10 @@ impl Contract {
         }
         let mut digests: HashSet<String> = HashSet::new();
         for event in self.log.events() {
-            if matches!(event.event_type, EventType::ArtifactArrived | EventType::BeliefAdded) {
+            if matches!(
+                event.event_type,
+                EventType::ArtifactArrived | EventType::BeliefAdded
+            ) {
                 if let Some(d) = event.payload.get("sha256").and_then(Value::as_str) {
                     digests.insert(d.to_string());
                 }
@@ -166,7 +183,11 @@ impl Contract {
     }
 
     /// Whether a write would be accepted, without appending or recording.
-    pub fn preflight(&mut self, event: &Value, author: &str) -> Option<bonsai_substrate::log::Reject> {
+    pub fn preflight(
+        &mut self,
+        event: &Value,
+        author: &str,
+    ) -> Option<bonsai_substrate::log::Reject> {
         self.log.preflight(event, author)
     }
 
@@ -183,14 +204,16 @@ impl Contract {
 }
 
 pub use bonsai_projection::fold::{membership_key, Fold as ContractFold};
-pub use bonsai_retrieval::search::Hit as SearchHit;
 pub use bonsai_retrieval::recall::Rated as RecallRated;
+pub use bonsai_retrieval::search::Hit as SearchHit;
 pub use bonsai_substrate::log::AppendResult;
 pub use bonsai_substrate::trunk::{default_config_path, TrunkRegistry};
 
 pub mod cli;
+pub mod error;
 pub mod ops;
 pub mod pyjson;
+pub mod query;
 
 #[cfg(test)]
 mod tests {
@@ -223,6 +246,11 @@ mod tests {
         assert_eq!(contract.fold(None).artifacts.len(), 1);
         let cp = contract.checkpoint(None);
         assert!(contract.verify_checkpoint(&cp));
-        assert_eq!(contract.search("hello", None, None, None, None, "terms", false, false).len(), 1);
+        assert_eq!(
+            contract
+                .search("hello", None, None, None, None, "terms", false, false)
+                .len(),
+            1
+        );
     }
 }
