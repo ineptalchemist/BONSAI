@@ -579,6 +579,28 @@ pub fn cmd_scars(root: Option<&str>, trunk: Option<&str>, json: bool, full: bool
     Ok(EXIT_OK)
 }
 
+/// A one-line excerpt of a proposal's embedded content: the belief/artifact
+/// text (whitespace-collapsed, capped), or a summary for facts/edges/etc.
+fn proposal_excerpt(contract: &crate::Contract, event: &bonsai_substrate::log::Event) -> String {
+    let embedded = event.payload.get("event").cloned().unwrap_or(Value::Null);
+    let ty = embedded.get("type").and_then(Value::as_str).unwrap_or("");
+    let payload = embedded.get("payload").cloned().unwrap_or(Value::Null);
+    if matches!(ty, "belief-added" | "artifact-arrived") {
+        if let Some(digest) = payload.get("sha256").and_then(Value::as_str) {
+            if let Some(bytes) = contract.resolve(digest) {
+                let text = String::from_utf8_lossy(&bytes);
+                let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                return flat.chars().take(160).collect();
+            }
+        }
+    }
+    super::format::summarize_event(
+        EventType::from_str(ty).unwrap_or(EventType::RejectedClaim),
+        &payload,
+        false,
+    )
+}
+
 pub fn cmd_queue(root: Option<&str>, trunk: Option<&str>, show_all: bool, proposal_type: Option<&str>, uri: Option<&str>, limit: Option<i64>, ids: bool, json: bool, full: bool) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(None);
@@ -610,6 +632,7 @@ pub fn cmd_queue(root: Option<&str>, trunk: Option<&str>, show_all: bool, propos
             "submitter": event.payload.get("author").and_then(Value::as_str),
             "created_at": event.created_at,
             "status": if approved.contains(&event.hash) { "approved" } else if declined.contains(&event.hash) { "declined" } else { "pending" },
+            "excerpt": proposal_excerpt(&contract, event),
         })).collect();
         println!("{}", dumps(&serde_json::json!({"seq": folded.seq, "proposals": rows})));
         return Ok(EXIT_OK);

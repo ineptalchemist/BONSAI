@@ -20,7 +20,7 @@ const AUTHOR = process.env.BONSAI_REVIEW_AUTHOR ?? "human"
 const DEFAULT_TRUNKS = ["projects", "agents", "system", "research", "personal"]
 const POLL_MS = 60_000
 
-type Proposal = { trunk: string; hash: string; type: string }
+type Proposal = { trunk: string; hash: string; type: string; excerpt: string }
 
 async function run(args: string[]): Promise<{ ok: boolean; stdout: string; stderr: string }> {
   try {
@@ -54,7 +54,7 @@ async function pending(): Promise<Proposal[]> {
     try {
       const d = JSON.parse(r.stdout)
       for (const p of d?.proposals ?? []) {
-        if (p?.proposal) out.push({ trunk, hash: p.proposal, type: p.proposed ?? "?" })
+        if (p?.proposal) out.push({ trunk, hash: p.proposal, type: p.proposed ?? "?", excerpt: p.excerpt ?? "" })
       }
     } catch {
       // skip an unparsable queue
@@ -117,6 +117,7 @@ export default Plugin.define({
         placeholder: "↑/↓ select · Ctrl+A approve · Ctrl+D decline · Esc close",
         options: items.map((it) => ({
           title: `${it.trunk} · ${it.type} · ${it.hash.slice(0, 12)}`,
+          description: it.excerpt || undefined,
           value: it,
         })),
         actions: [
