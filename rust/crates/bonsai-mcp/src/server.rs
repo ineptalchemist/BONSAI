@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use bonsai::query::{
-    approved_proposals, embedded_event, embedded_payload, live_arrivals_by_uri, proposals,
-    resolve_item, resolve_ref, resolve_topic, Resolved,
+    approved_proposals, declined_proposals, embedded_event, embedded_payload, live_arrivals_by_uri,
+    proposals, resolve_item, resolve_ref, resolve_topic, Resolved,
 };
 use bonsai::{membership_key, AppendResult, Contract, SearchHit, TrunkRegistry};
 use rmcp::handler::server::wrapper::Parameters;
@@ -715,9 +715,9 @@ impl BonsaiServer {
     fn queue(&self, Parameters(p): Parameters<QueueParams>) -> String {
         match self.with_contract(p.trunk.as_deref(), |c| {
             let approved: HashSet<String> = approved_proposals(c.log()).into_iter().collect();
+            let declined: HashSet<String> = declined_proposals(c.log()).into_iter().collect();
             let show_all = p.all.unwrap_or(false);
-            let mut props = proposals(c.log(), true);
-            props.retain(|e| show_all || !approved.contains(&e.hash));
+            let props = proposals(c.log(), show_all);
             let mut out: Vec<Value> = Vec::new();
             for e in props {
                 let embedded = embedded_event(&e);
@@ -727,10 +727,18 @@ impl BonsaiServer {
                         continue;
                     }
                 }
+                let status = if approved.contains(&e.hash) {
+                    "approved"
+                } else if declined.contains(&e.hash) {
+                    "declined"
+                } else {
+                    "pending"
+                };
                 out.push(json!({
                     "seq": e.seq,
                     "proposal": e.hash,
                     "proposed": ty,
+                    "status": status,
                     "payload": embedded_payload(&e),
                 }));
                 if let Some(l) = p.limit {

@@ -115,6 +115,7 @@ pub struct Log {
     topics: HashSet<String>,
     edges: HashSet<(String, String)>,
     approved_proposals: HashSet<String>,
+    declined_proposals: HashSet<String>,
     approved_events: HashSet<String>,
     artifact_superseded_by: Ledger,
     belief_superseded_by: Ledger,
@@ -202,6 +203,7 @@ impl Log {
             topics: HashSet::new(),
             edges: HashSet::new(),
             approved_proposals: HashSet::new(),
+            declined_proposals: HashSet::new(),
             approved_events: HashSet::new(),
             artifact_superseded_by: Ledger::new(),
             belief_superseded_by: Ledger::new(),
@@ -538,7 +540,47 @@ impl Log {
                     return Some(r);
                 }
             }
+            EventType::ProposalDeclined => {
+                if let Some(r) = self.decline_check(payload) {
+                    return Some(r);
+                }
+            }
             _ => {}
+        }
+        None
+    }
+
+    fn decline_check(&self, payload: &Value) -> Option<(RejectReason, String)> {
+        let proposal_hash = payload["proposal"].as_str().unwrap_or("");
+        let Some(proposal) = self.get_by_hash(proposal_hash) else {
+            return Some((
+                RejectReason::DeclineProposalMissing,
+                format!("no such proposal: {proposal_hash}"),
+            ));
+        };
+        let is_proposal = proposal.event_type == EventType::RejectedClaim
+            && proposal
+                .payload
+                .get("reason")
+                .and_then(Value::as_str)
+                == Some(RejectReason::ApprovalRequired.as_str());
+        if !is_proposal {
+            return Some((
+                RejectReason::DeclineProposalInvalid,
+                format!("not a proposal awaiting approval: {proposal_hash}"),
+            ));
+        }
+        if self.approved_proposals.contains(proposal_hash) {
+            return Some((
+                RejectReason::ProposalAlreadyApproved,
+                format!("proposal is already approved: {proposal_hash}"),
+            ));
+        }
+        if self.declined_proposals.contains(proposal_hash) {
+            return Some((
+                RejectReason::ProposalAlreadyDeclined,
+                format!("proposal is already declined: {proposal_hash}"),
+            ));
         }
         None
     }
@@ -1132,6 +1174,7 @@ impl Log {
         self.topics.clear();
         self.edges.clear();
         self.approved_proposals.clear();
+        self.declined_proposals.clear();
         self.approved_events.clear();
         self.artifact_superseded_by.clear();
         self.belief_superseded_by.clear();
@@ -1211,6 +1254,11 @@ impl Log {
                 }
                 if let Some(e) = payload.get("event").and_then(Value::as_str) {
                     self.approved_events.insert(e.to_string());
+                }
+            }
+            EventType::ProposalDeclined => {
+                if let Some(p) = payload.get("proposal").and_then(Value::as_str) {
+                    self.declined_proposals.insert(p.to_string());
                 }
             }
             EventType::PolicySet => {

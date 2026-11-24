@@ -236,6 +236,10 @@ bonsai --author human approve <proposal> --edit edited.md --note "tightened"  # 
 bonsai --author human approve --batch --type artifact-arrived --dry-run   # plan + token
 bonsai --author human approve --batch --type artifact-arrived --plan <token>  # approve the plan
 
+bonsai --author human decline <proposal>              # reject it; leaves the queue
+bonsai --author human decline <proposal> --text "out of scope"  # with a reason
+bonsai --author human review                         # interactive approve/decline/skip
+
 bonsai search retrieval                     # find records containing a token
 bonsai search "retrieval quality"           # every token, in any order
 bonsai search "retrieval quality" --match phrase   # the literal string (old behavior)
@@ -383,6 +387,13 @@ filter on it.
 proposal's identity (source URI, fact claim/kind, belief lineage) but carries
 the human's bytes, and the approval names the draft. The optional `--note` (max
 200 characters) is a short attestation. A rekind proposal is never editable.
+
+`decline` closes a pending proposal without applying it: it appends a
+`proposal-declined` event (human/root only), records the reviewer, and removes
+the proposal from the queue. `review` walks the queue interactively — each item
+shows its type and a content excerpt, and `a`/`d`/`s`/`q` approves, declines,
+skips, or quits. Declined proposals surface under `queue --all` with
+`status: declined`.
 
 For a **fact** proposal (`value`/`choice`), the file is not prose but UTF-8 JSON
 holding the content triple — `{"value": ..., "reasonText": ..., "cites": [...]}` —

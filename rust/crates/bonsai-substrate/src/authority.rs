@@ -70,7 +70,7 @@ fn build_default_policy() -> Policy {
     let mut p = Policy::new();
     // root — everything a human can.
     for e in [
-        BeliefAdded, Approval, Edge, ArtifactArrived, FactAdded, FactReplaced, Link,
+        BeliefAdded, Approval, ProposalDeclined, Edge, ArtifactArrived, FactAdded, FactReplaced, Link,
         SensitivityMark, TopicCreate, Withdraw, PolicySet,
     ] {
         p.insert(key(Root, e), ALLOW);

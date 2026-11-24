@@ -495,15 +495,33 @@ pub fn approved_proposals(log: &Log) -> Vec<String> {
         .collect()
 }
 
-pub fn proposals(log: &Log, include_approved: bool) -> Vec<Event> {
+/// The proposals a human/root has declined (their `proposal-declined` targets).
+pub fn declined_proposals(log: &Log) -> Vec<String> {
+    log.events()
+        .iter()
+        .filter(|e| e.event_type == EventType::ProposalDeclined)
+        .filter_map(|e| {
+            e.payload
+                .get("proposal")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .collect()
+}
+
+/// Pending proposals (`approval-required` rejections). Resolved ones —
+/// approved or declined — are included only when `include_resolved` is set.
+pub fn proposals(log: &Log, include_resolved: bool) -> Vec<Event> {
     let approved: std::collections::HashSet<String> = approved_proposals(log).into_iter().collect();
+    let declined: std::collections::HashSet<String> = declined_proposals(log).into_iter().collect();
     log.events()
         .into_iter()
         .filter(|e| {
             e.event_type == EventType::RejectedClaim
                 && e.payload.get("reason").and_then(Value::as_str)
                     == Some(RejectReason::ApprovalRequired.as_str())
-                && (include_approved || !approved.contains(&e.hash))
+                && (include_resolved
+                    || (!approved.contains(&e.hash) && !declined.contains(&e.hash)))
         })
         .collect()
 }

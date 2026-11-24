@@ -583,6 +583,7 @@ pub fn cmd_queue(root: Option<&str>, trunk: Option<&str>, show_all: bool, propos
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(None);
     let approved: HashSet<String> = super::resolve::approved_proposals(contract.log()).into_iter().collect();
+    let declined: HashSet<String> = super::resolve::declined_proposals(contract.log()).into_iter().collect();
     let mut proposals = super::resolve::proposals(contract.log(), show_all);
     if let Some(ty) = proposal_type {
         proposals.retain(|e| super::resolve::embedded_event(e).get("type").and_then(Value::as_str) == Some(ty));
@@ -608,7 +609,7 @@ pub fn cmd_queue(root: Option<&str>, trunk: Option<&str>, show_all: bool, propos
             "proposed": event.payload.get("event").and_then(|e| e.get("type")).and_then(Value::as_str),
             "submitter": event.payload.get("author").and_then(Value::as_str),
             "created_at": event.created_at,
-            "status": if approved.contains(&event.hash) { "approved" } else { "pending" },
+            "status": if approved.contains(&event.hash) { "approved" } else if declined.contains(&event.hash) { "declined" } else { "pending" },
         })).collect();
         println!("{}", dumps(&serde_json::json!({"seq": folded.seq, "proposals": rows})));
         return Ok(EXIT_OK);
@@ -622,7 +623,7 @@ pub fn cmd_queue(root: Option<&str>, trunk: Option<&str>, show_all: bool, propos
         let embedded = event.payload.get("event").cloned().unwrap_or(Value::Object(Default::default()));
         let proposed = embedded.get("type").and_then(Value::as_str).unwrap_or("?");
         let submitter = event.payload.get("author").and_then(Value::as_str).unwrap_or("?");
-        let status = if approved.contains(&event.hash) { "approved" } else { "pending" };
+        let status = if approved.contains(&event.hash) { "approved" } else if declined.contains(&event.hash) { "declined" } else { "pending" };
         let summary = super::format::summarize_event(EventType::from_str(proposed).unwrap_or(EventType::RejectedClaim), embedded.get("payload").unwrap_or(&Value::Object(Default::default())), full);
         println!(
             "  seq {:<5} {:<12} {status:<8} {submitter:<6} {proposed:<16} {summary}",

@@ -263,6 +263,12 @@ pub enum Command {
         #[arg(long)]
         full: bool,
     },
+    Decline {
+        proposal: String,
+        #[arg(long)]
+        text: Option<String>,
+    },
+    Review,
     View {
         reference: String,
         #[arg(long = "type", value_parser = ["artifact-arrived", "belief-added", "fact-added", "fact-replaced"])]
@@ -717,6 +723,8 @@ fn dispatch(cli: Cli) -> Result<i32, CliError> {
             plan.as_deref(),
             full,
         )),
+        Decline { proposal, text } => Ok(write::cmd_decline(root, trunk, author, &proposal, text.as_deref())),
+        Review => Ok(write::cmd_review(root, trunk, author)),
         Policy { set, json } => Ok(write::cmd_policy(root, trunk, author, set.as_deref(), json)),
     }
 }

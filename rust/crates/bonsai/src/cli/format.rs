@@ -160,6 +160,13 @@ pub fn summarize_event(type_: EventType, payload: &Value, full: bool) -> String 
                 summary.push_str(&format!("  \"{note}\""));
             }
         }
+        EventType::ProposalDeclined => {
+            let proposal = payload.get("proposal").and_then(Value::as_str).unwrap_or("?");
+            summary = format!("declines {}", short(proposal, full));
+            if let Some(t) = payload.get("reasonText").and_then(Value::as_str) {
+                summary.push_str(&format!("  \"{t}\""));
+            }
+        }
         EventType::PolicySet => {
             summary = format!("agent -> {}", payload.get("agent").and_then(Value::as_str).unwrap_or("?"));
         }

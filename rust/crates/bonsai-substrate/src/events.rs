@@ -38,6 +38,7 @@ macro_rules! str_enum {
 str_enum!(EventType {
     ArtifactArrived => "artifact-arrived",
     Approval => "approval",
+    ProposalDeclined => "proposal-declined",
     BeliefAdded => "belief-added",
     FactAdded => "fact-added",
     FactReplaced => "fact-replaced",
@@ -122,6 +123,10 @@ str_enum!(RejectReason {
     ApprovalEventClaimed => "approval-event-claimed",
     ApprovalLineageStale => "approval-lineage-stale",
     ApprovalBatchConflict => "approval-batch-conflict",
+    DeclineProposalMissing => "decline-proposal-missing",
+    DeclineProposalInvalid => "decline-proposal-invalid",
+    ProposalAlreadyApproved => "proposal-already-approved",
+    ProposalAlreadyDeclined => "proposal-already-declined",
     Forbidden => "forbidden",
 });
 
@@ -511,6 +516,25 @@ fn validate_rejected_claim(payload: &Value) -> Vec<ValidationError> {
     errors
 }
 
+fn validate_proposal_declined(payload: &Value) -> Vec<ValidationError> {
+    let mut errors = Vec::new();
+    if let Value::Object(map) = payload {
+        let allowed = ["proposal", "reasonText"];
+        let mut extra: Vec<String> = map
+            .keys()
+            .filter(|k| !allowed.contains(&k.as_str()))
+            .cloned()
+            .collect();
+        extra.sort();
+        if !extra.is_empty() {
+            add(&mut errors, format!("payload has unexpected key(s): {}", extra.join(", ")));
+        }
+    }
+    digest_field(payload, "proposal", &mut errors, true);
+    str_field(payload, "reasonText", &mut errors, false, false);
+    errors
+}
+
 fn validate_sensitivity_mark(payload: &Value) -> Vec<ValidationError> {
     let mut errors = Vec::new();
     digest_field(payload, "target", &mut errors, true);
@@ -555,6 +579,7 @@ fn validate_for(event_type: EventType, payload: &Value) -> Vec<ValidationError> 
     match event_type {
         EventType::ArtifactArrived => validate_artifact_arrived(payload),
         EventType::Approval => validate_approval(payload),
+        EventType::ProposalDeclined => validate_proposal_declined(payload),
         EventType::BeliefAdded => validate_belief_added(payload),
         EventType::FactAdded | EventType::FactReplaced => validate_fact(payload),
         EventType::Link => validate_link(payload),

@@ -1,0 +1,141 @@
+//! End-to-end CLI tests for `review` (approve/decline over stdin) and the
+//! `decline` verb. Each test uses an isolated Trunk via a temp `XDG_CONFIG_HOME`.
+
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+fn temp_trunk() -> PathBuf {
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let base = std::env::temp_dir().join(format!("bonsai-review-test-{}-{}", std::process::id(), n));
+    let _ = fs::remove_dir_all(&base);
+    let store = base.join("store");
+    let cfg = base.join("cfg");
+    fs::create_dir_all(&store).unwrap();
+    fs::create_dir_all(cfg.join("bonsai")).unwrap();
+    let registry = serde_json::json!({
+        "current": "t1",
+        "trunks": { "t1": store.display().to_string() },
+    });
+    fs::write(cfg.join("bonsai").join("trunks.json"), registry.to_string()).unwrap();
+    cfg
+}
+
+fn run(cfg: &PathBuf, args: &[&str], stdin: Option<&str>) -> (i32, String, String) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bonsai"));
+    cmd.env("XDG_CONFIG_HOME", cfg)
+        .env_remove("BONSAI_ROOT")
+        .env_remove("BONSAI_TRUNK")
+        .args(args)
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().expect("spawn bonsai");
+    if let Some(input) = stdin {
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn queue_json(cfg: &PathBuf, all: bool) -> serde_json::Value {
+    let mut args = vec!["--trunk", "t1", "queue", "--json"];
+    if all {
+        args.push("--all");
+    }
+    let (code, out, err) = run(cfg, &args, None);
+    assert_eq!(code, 0, "queue failed: {err}");
+    serde_json::from_str(out.trim()).expect("queue JSON")
+}
+
+#[test]
+fn review_approves_and_declines() {
+    let cfg = temp_trunk();
+
+    // Two agent writes become two pending proposals.
+    for text in ["proposal one", "proposal two"] {
+        let (code, _, err) = run(
+            &cfg,
+            &["--trunk", "t1", "--author", "agent", "believe", text],
+            None,
+        );
+        // The agent write is refused (approval-required) and recorded as a proposal.
+        assert_eq!(code, 1, "{err}");
+    }
+    assert_eq!(queue_json(&cfg, false)["proposals"].as_array().unwrap().len(), 2);
+
+    // Review: approve the first, decline the second.
+    let (code, out, err) = run(
+        &cfg,
+        &["--trunk", "t1", "--author", "human", "review"],
+        Some("a\nd\n"),
+    );
+    assert_eq!(code, 0, "review failed: {err}\n{out}");
+    assert!(
+        out.contains("review: approved 1, declined 1"),
+        "review output: {out}"
+    );
+
+    // The default queue is clear; --all shows one approved and one declined.
+    assert_eq!(queue_json(&cfg, false)["proposals"].as_array().unwrap().len(), 0);
+    let all = queue_json(&cfg, true);
+    let rows = all["proposals"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let mut statuses: Vec<&str> = rows.iter().filter_map(|r| r["status"].as_str()).collect();
+    statuses.sort();
+    assert_eq!(statuses, vec!["approved", "declined"]);
+}
+
+#[test]
+fn decline_requires_human_and_rejects_bad_targets() {
+    let cfg = temp_trunk();
+
+    let (code, _, _) = run(&cfg, &["--trunk", "t1", "--author", "agent", "believe", "x"], None);
+    // Refused (proposal recorded) → exit 1.
+    assert_eq!(code, 1);
+    let proposal = queue_json(&cfg, false)["proposals"][0]["proposal"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // The agent may not decline its own proposal.
+    let (code, _, err) = run(
+        &cfg,
+        &["--trunk", "t1", "--author", "agent", "decline", &proposal],
+        None,
+    );
+    assert_eq!(code, 2, "agent decline should be a usage error");
+    assert!(err.contains("decline requires --author human or root"), "{err}");
+
+    // A human declines; a second decline is refused.
+    let (code, _, err) = run(
+        &cfg,
+        &["--trunk", "t1", "--author", "human", "decline", &proposal],
+        None,
+    );
+    assert_eq!(code, 0, "{err}");
+    let (code, _, err) = run(
+        &cfg,
+        &["--trunk", "t1", "--author", "human", "decline", &proposal],
+        None,
+    );
+    assert_eq!(code, 1, "re-decline should be refused");
+    assert!(err.contains("proposal-already-declined"), "{err}");
+}

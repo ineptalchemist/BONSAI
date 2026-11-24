@@ -2004,6 +2004,116 @@ pub fn cmd_sync(
 
 // ------------------------------------------------------------ approval
 
+pub fn cmd_decline(
+    root: Option<&str>,
+    trunk: Option<&str>,
+    author_: Option<&str>,
+    proposal: &str,
+    text: Option<&str>,
+) -> i32 {
+    match (|| -> Result<i32, CliError> {
+        let author = author(author_)?;
+        if author == "agent" {
+            return Err(CliError("decline requires --author human or root".into()));
+        }
+        let r = store_root(root, trunk)?;
+        let mut contract = open(&r);
+        let proposal = resolve_proposal(contract.log(), Some(proposal), None, None, false)?;
+        let mut payload = serde_json::json!({ "proposal": proposal });
+        if let Some(t) = text {
+            payload["reasonText"] = Value::String(t.to_string());
+        }
+        Ok(write(
+            &mut contract,
+            &serde_json::json!({ "type": "proposal-declined", "payload": payload }),
+            author,
+            &r,
+        ))
+    })() {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e}");
+            super::common::EXIT_USAGE
+        }
+    }
+}
+
+pub fn cmd_review(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>) -> i32 {
+    use std::io::Write;
+    match (|| -> Result<i32, CliError> {
+        author(author_)?;
+        let r = store_root(root, trunk)?;
+        let contract = open(&r);
+        let pending = proposals(contract.log(), false);
+        if pending.is_empty() {
+            println!("queue empty: no proposals awaiting approval");
+            return Ok(EXIT_OK);
+        }
+        let stdin = std::io::stdin();
+        let (mut approved, mut declined, mut skipped) = (0usize, 0usize, 0usize);
+        for (i, e) in pending.iter().enumerate() {
+            let embedded = super::resolve::embedded_event(e);
+            let mut label = proposal_label(e);
+            if matches!(
+                embedded.get("type").and_then(Value::as_str),
+                Some("belief-added") | Some("artifact-arrived")
+            ) {
+                if let Some(d) = embedded
+                    .get("payload")
+                    .and_then(|p| p.get("sha256"))
+                    .and_then(Value::as_str)
+                {
+                    if let Some(bytes) = contract.resolve(d) {
+                        let text = String::from_utf8_lossy(&bytes);
+                        let snip: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                        let snip: String = snip.chars().take(200).collect();
+                        label.push_str(&format!("  \"{snip}\""));
+                    }
+                }
+            }
+            println!("\n[{}/{}] {label}", i + 1, pending.len());
+            let submitter = e.payload.get("author").and_then(Value::as_str).unwrap_or("?");
+            println!(
+                "      proposal {}  (submitted by {submitter})",
+                &e.hash[..12.min(e.hash.len())]
+            );
+            print!("  [a]pprove  [d]ecline  [s]kip  [q]uit > ");
+            let _ = std::io::stdout().flush();
+            let mut line = String::new();
+            if stdin.read_line(&mut line).map(|n| n == 0).unwrap_or(true) {
+                break;
+            }
+            match line.trim().chars().next() {
+                Some('a') | Some('A') => {
+                    let code = cmd_approve(
+                        root, trunk, author_, Some(e.hash.as_str()), None, None, false, None, None,
+                        None, None, false, None, None, false, None, false,
+                    );
+                    if code == EXIT_OK {
+                        approved += 1;
+                    }
+                }
+                Some('d') | Some('D') => {
+                    let code = cmd_decline(root, trunk, author_, &e.hash, None);
+                    if code == EXIT_OK {
+                        declined += 1;
+                    }
+                }
+                Some('q') | Some('Q') => break,
+                _ => skipped += 1,
+            }
+        }
+        println!("\nreview: approved {approved}, declined {declined}, skipped {skipped}");
+        Ok(EXIT_OK)
+    })() {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e}");
+            super::common::EXIT_USAGE
+        }
+    }
+}
+
 fn approval_payload(
     proposal: &str,
     accepted: &str,
