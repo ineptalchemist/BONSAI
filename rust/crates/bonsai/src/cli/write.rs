@@ -2103,7 +2103,10 @@ pub fn cmd_review(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>
                 _ => skipped += 1,
             }
         }
-        println!("\nreview: approved {approved}, declined {declined}, skipped {skipped}");
+        let remaining = pending.len() - approved - declined - skipped;
+        println!(
+            "\nreview: approved {approved}, declined {declined}, skipped {skipped}, remaining {remaining}"
+        );
         Ok(EXIT_OK)
     })() {
         Ok(code) => code,

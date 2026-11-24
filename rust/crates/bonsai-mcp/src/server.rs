@@ -710,7 +710,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "List pending agent proposals (queue). Read-only; approval stays a human/CLI action."
+        description = "List pending agent proposals (queue). Read-only; approve/decline stay a human/CLI action. Set all=true to include resolved proposals, each with a status field (pending/approved/declined)."
     )]
     fn queue(&self, Parameters(p): Parameters<QueueParams>) -> String {
         match self.with_contract(p.trunk.as_deref(), |c| {

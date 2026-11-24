@@ -166,6 +166,10 @@ bonsai --trunk projects --author agent sync /home/oca/notes_directory/bonsai_dec
 # Human: approve a same-type batch (dry-run first; the token binds the set)
 #   bonsai --trunk projects --author human approve --batch --type artifact-arrived --dry-run
 #   bonsai --trunk projects --author human approve --batch --type artifact-arrived --plan <token>
+
+# Human: decline a proposal, or review the queue interactively (approve/decline/skip)
+#   bonsai --trunk projects --author human decline <hash> --text "out of scope"
+#   bonsai --trunk projects --author human review
 ```
 
 `link --under` matches the recorded `source_uri` prefix, not the filesystem path.
