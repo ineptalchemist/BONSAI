@@ -73,6 +73,8 @@ struct FoldParams {
 struct ShowParams {
     /// Content digest (sha256 hex) to read back from the CAS.
     digest: String,
+    /// Max bytes of text to return (default 65536; negative = unlimited).
+    max_bytes: Option<i64>,
     trunk: Option<String>,
 }
 
@@ -105,8 +107,10 @@ struct ArriveParams {
     /// Stable source URI (e.g. "vault/bonsai/foo.md").
     source_uri: Option<String>,
     mime: Option<String>,
-    /// Event hash of the version this supersedes.
+    /// Artifact digest (or event hash) of the version this supersedes.
     supersedes: Option<String>,
+    /// Do not auto-supersede a prior live artifact with the same source_uri.
+    no_supersede: Option<bool>,
     trunk: Option<String>,
 }
 
@@ -221,6 +225,18 @@ fn parse_scalar(text: &str) -> Value {
         Ok(v @ (Value::Null | Value::Bool(_) | Value::String(_) | Value::Number(_))) => v,
         _ => Value::String(text.to_string()),
     }
+}
+
+/// Truncate to at most `cap` bytes without splitting a UTF-8 character.
+fn truncate_utf8(s: &str, cap: usize) -> &str {
+    if s.len() <= cap {
+        return s;
+    }
+    let mut end = cap.min(s.len());
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
 }
 
 fn cite_spec(c: &Contract, spec: &str) -> Result<Value, String> {
@@ -449,7 +465,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "BM25F ranked candidates (never authoritative). One Trunk, or all when trunk=\"all\"."
+        description = "BM25F ranked candidates (never authoritative). One Trunk, or all when trunk=\"all\" (cross-Trunk scores are per-corpus, not comparable)."
     )]
     fn recall(&self, Parameters(p): Parameters<RecallParams>) -> String {
         let all = Self::is_all(p.trunk.as_deref());
@@ -506,7 +522,13 @@ impl BonsaiServer {
         if !all {
             out.truncate(take);
         }
-        ok(json!({ "hits": out }))
+        let mut result = json!({ "hits": out });
+        if all {
+            result["note"] = json!(
+                "cross-Trunk recall: results are concatenated per Trunk and BM25F scores are per-corpus, not comparable across Trunks."
+            );
+        }
+        ok(result)
     }
 
     #[tool(
@@ -550,14 +572,27 @@ impl BonsaiServer {
         }
     }
 
-    #[tool(description = "Read content bytes back from the CAS by digest (UTF-8 text plus size).")]
+    #[tool(
+        description = "Read content bytes back from the CAS by digest (UTF-8 text). Capped at 64 KiB by default; set max_bytes (negative = unlimited) for more."
+    )]
     fn show(&self, Parameters(p): Parameters<ShowParams>) -> String {
+        let cap = match p.max_bytes {
+            Some(v) if v >= 0 => v as usize,
+            Some(_) => usize::MAX,
+            None => 65536,
+        };
         match self.with_contract(p.trunk.as_deref(), |c| c.resolve(&p.digest)) {
-            Ok(Some(bytes)) => ok(json!({
-                "digest": p.digest,
-                "size": bytes.len(),
-                "text": String::from_utf8_lossy(&bytes),
-            })),
+            Ok(Some(bytes)) => {
+                let text = String::from_utf8_lossy(&bytes);
+                let shown = truncate_utf8(&text, cap);
+                ok(json!({
+                    "digest": p.digest,
+                    "size": bytes.len(),
+                    "returned": shown.len(),
+                    "truncated": shown.len() < text.len(),
+                    "text": shown,
+                }))
+            }
             Ok(None) => err(format!("no blob {} in the CAS", p.digest)),
             Err(e) => err(e),
         }
@@ -638,7 +673,26 @@ impl BonsaiServer {
             if let Some(m) = &p.mime {
                 payload["mime"] = json!(m);
             }
-            if let Some(s) = &p.supersedes {
+            // Mirror the CLI: an explicit supersedes wins; otherwise a
+            // re-arrival of the same source_uri links the latest live prior
+            // version, keeping lineage (and `file`'s current-head resolution)
+            // intact — the D98 latest-wins note model depends on it.
+            let supersede = match &p.supersedes {
+                Some(s) => Some(s.clone()),
+                None if !p.no_supersede.unwrap_or(false) => p.source_uri.as_ref().and_then(|uri| {
+                    let folded = c.fold(None);
+                    folded
+                        .artifacts
+                        .values()
+                        .filter(|a| {
+                            a.source_uri.as_deref() == Some(uri.as_str()) && a.digest != digest
+                        })
+                        .max_by_key(|a| a.seq)
+                        .map(|a| a.digest.clone())
+                }),
+                None => None,
+            };
+            if let Some(s) = supersede {
                 payload["supersedes"] = json!(s);
             }
             append_json(

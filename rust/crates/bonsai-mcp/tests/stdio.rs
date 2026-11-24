@@ -144,10 +144,7 @@ fn tools_list_and_write_read_roundtrip() {
         json!({ "content": "hello integration test", "kind": "note", "source_uri": "test/hello.md" }),
     );
     assert_eq!(arrived["result"]["accepted"], true);
-    assert_eq!(
-        arrived["result"]["digest"].as_str().unwrap().len(),
-        64
-    );
+    assert_eq!(arrived["result"]["digest"].as_str().unwrap().len(), 64);
 
     let folded = c.call("fold", json!({}));
     assert_eq!(folded["result"]["counts"]["artifacts"], 1);
@@ -175,4 +172,54 @@ fn agent_write_becomes_a_proposal() {
     let props = queued["result"]["proposals"].as_array().unwrap();
     assert_eq!(props.len(), 1, "queue={queued}");
     assert_eq!(props[0]["proposed"], "artifact-arrived");
+}
+
+#[test]
+fn arrive_autosupersedes_same_uri() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    let a1 = c.call(
+        "arrive",
+        json!({ "content": "v1", "kind": "note", "source_uri": "doc/x.md" }),
+    );
+    let d1 = a1["result"]["digest"].as_str().unwrap().to_string();
+
+    let a2 = c.call(
+        "arrive",
+        json!({ "content": "v2", "kind": "note", "source_uri": "doc/x.md" }),
+    );
+    assert_eq!(a2["result"]["accepted"], true);
+    let d2 = a2["result"]["digest"].as_str().unwrap().to_string();
+    assert_ne!(d1, d2);
+
+    // The second arrival links the first; only the second is current.
+    let full = c.call("fold", json!({ "full": true }));
+    let arts = full["result"]["artifacts"].as_object().unwrap();
+    let e1 = arts.get(&d1).expect("first artifact");
+    let e2 = arts.get(&d2).expect("second artifact");
+    assert_eq!(e2["supersedes"], d1);
+    assert_eq!(e2["current"], true);
+    assert_eq!(e1["current"], false);
+}
+
+#[test]
+fn show_caps_large_blob() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    let big = "a".repeat(70_000);
+    let a = c.call("arrive", json!({ "content": big, "kind": "note" }));
+    let digest = a["result"]["digest"].as_str().unwrap().to_string();
+
+    let capped = c.call("show", json!({ "digest": digest }));
+    assert_eq!(capped["result"]["size"], 70_000);
+    assert_eq!(capped["result"]["truncated"], true);
+    assert!(capped["result"]["returned"].as_u64().unwrap() <= 65_536);
+
+    let full = c.call("show", json!({ "digest": digest, "max_bytes": -1 }));
+    assert_eq!(full["result"]["truncated"], false);
+    assert_eq!(full["result"]["returned"], 70_000);
 }
