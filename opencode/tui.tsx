@@ -114,6 +114,7 @@ export default Plugin.define({
       }
       await context.ui.dialog.select({
         title: "Bonsai — review proposals",
+        placeholder: "↑/↓ select · Ctrl+A approve · Ctrl+D decline · Esc close",
         options: items.map((it) => ({
           title: `${it.trunk} · ${it.type} · ${it.hash.slice(0, 12)}`,
           value: it,
