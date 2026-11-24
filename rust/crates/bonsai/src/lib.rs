@@ -14,7 +14,7 @@ use bonsai_retrieval::recall::{recall as recall_records, Rated};
 use bonsai_retrieval::search::{search as search_records, Hit};
 use bonsai_substrate::cas::Cas;
 use bonsai_substrate::events::EventType;
-use bonsai_substrate::log::{AppendResult, Log};
+use bonsai_substrate::log::Log;
 use serde_json::Value;
 
 /// The read/write split over a CAS and a Log.
@@ -182,9 +182,10 @@ impl Contract {
     }
 }
 
-pub use bonsai_projection::fold::Fold as ContractFold;
+pub use bonsai_projection::fold::{membership_key, Fold as ContractFold};
 pub use bonsai_retrieval::search::Hit as SearchHit;
 pub use bonsai_retrieval::recall::Rated as RecallRated;
+pub use bonsai_substrate::log::AppendResult;
 pub use bonsai_substrate::trunk::{default_config_path, TrunkRegistry};
 
 pub mod cli;

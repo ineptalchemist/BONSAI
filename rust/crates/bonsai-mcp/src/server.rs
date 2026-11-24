@@ -1,0 +1,829 @@
+//! The agent-facing write/read surface over the bonsai Contract.
+//!
+//! Every tool maps to a `Contract` method; nothing here re-implements the
+//! substrate. Writes are server-stamped with `BONSAI_AUTHOR` (default `agent`)
+//! and the gate decides — refusals are returned as tool results, never as
+//! protocol errors, so the model can act on the reason.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use bonsai::cli::common::{blob_size, open};
+use bonsai::cli::resolve::{
+    approved_proposals, embedded_event, embedded_payload, live_arrivals_by_uri, proposals,
+    resolve_item, resolve_topic,
+};
+use bonsai::{membership_key, AppendResult, Contract, SearchHit, TrunkRegistry};
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::schemars;
+use rmcp::{tool, tool_router};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+// ---------------------------------------------------------------- params
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct SearchParams {
+    /// Free-text query; every token must match by default.
+    query: String,
+    /// Restrict to record kinds: belief, artifact, fact, topic.
+    #[serde(rename = "in")]
+    only: Option<Vec<String>>,
+    /// Restrict artifact hits to these kinds: source, note, decision, schema.
+    kind: Option<Vec<String>>,
+    /// Restrict by provenance origin: human, agent, co-authored, system.
+    origin: Option<Vec<String>>,
+    /// Only approved (true) / unapproved (false) writes.
+    approved: Option<bool>,
+    /// "terms" (default, all tokens) or "phrase" (literal substring).
+    #[serde(rename = "match")]
+    match_: Option<String>,
+    /// Match any token instead of all.
+    any: Option<bool>,
+    case_sensitive: Option<bool>,
+    /// Max hits across the result set.
+    limit: Option<i64>,
+    /// A Trunk name, or "all" to search every Trunk (hits tagged with `trunk`).
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RecallParams {
+    query: String,
+    #[serde(rename = "in")]
+    only: Option<Vec<String>>,
+    kind: Option<Vec<String>>,
+    /// Require all query terms (default: any term contributes).
+    require_all: Option<bool>,
+    limit: Option<i64>,
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct FoldParams {
+    /// Fold the log prefix up to this seq (default: the whole log).
+    seq: Option<u64>,
+    /// Return the full projection (can be large); default is a compact summary.
+    full: Option<bool>,
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct ShowParams {
+    /// Content digest (sha256 hex) to read back from the CAS.
+    digest: String,
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct QueueParams {
+    /// Filter by proposed event type, e.g. belief-added, artifact-arrived.
+    #[serde(rename = "type")]
+    type_: Option<String>,
+    limit: Option<i64>,
+    /// Include already-approved proposals.
+    all: Option<bool>,
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct TopicParams {
+    /// Opaque topic id (or an existing name to resolve).
+    id: String,
+    /// Optional display name to register for the topic.
+    name: Option<String>,
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct ArriveParams {
+    /// UTF-8 document content (a note, decision, source excerpt, or schema).
+    content: String,
+    /// Kind: source, note, decision, schema.
+    kind: Option<String>,
+    /// Stable source URI (e.g. "vault/bonsai/foo.md").
+    source_uri: Option<String>,
+    mime: Option<String>,
+    /// Event hash of the version this supersedes.
+    supersedes: Option<String>,
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct BelieveParams {
+    /// The falsifiable prose claim.
+    text: String,
+    /// Event hash of the belief this supersedes.
+    supersedes: Option<String>,
+    /// Event hash of a refuted belief this rescinds.
+    rescinds: Option<String>,
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct FactParams {
+    /// The fact's claim key (e.g. "platform.impl").
+    claim: String,
+    /// Fact kind: value, choice, membership, name, track.
+    kind: String,
+    /// The value as a string; JSON scalars are parsed (true, 3, "x"), else literal.
+    value: String,
+    /// Required for `choice`.
+    reason: Option<String>,
+    /// Evidence refs, each "HASH[:OFFSET[:LENGTH]]".
+    cites: Option<Vec<String>>,
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct FileParams {
+    /// Topic id or name to file under.
+    topic: String,
+    /// Item to file: an artifact digest, belief, or fact reference.
+    item: String,
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct CiteParams {
+    /// The claim id (belief/artifact/fact) being grounded.
+    claim: String,
+    /// Artifact digest the span points into.
+    target: String,
+    offset: Option<i64>,
+    length: Option<i64>,
+    /// "supports" (default) or "contradicts".
+    relation: Option<String>,
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct EdgeParams {
+    /// Source topic id or name.
+    from: String,
+    /// Target topic id or name.
+    to: String,
+    /// "subtopic" (default) or "see-also".
+    relation: Option<String>,
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct WithdrawParams {
+    /// Event hash (or a live artifact/belief digest) to withdraw.
+    target: String,
+    /// "replaced" or "false".
+    reason: String,
+    reason_text: Option<String>,
+    trunk: Option<String>,
+}
+
+// ---------------------------------------------------------------- helpers
+
+fn ok(v: Value) -> String {
+    serde_json::to_string(&json!({ "ok": true, "result": v })).unwrap()
+}
+
+fn err(msg: impl Into<String>) -> String {
+    serde_json::to_string(&json!({ "ok": false, "error": msg.into() })).unwrap()
+}
+
+fn hit_json(h: &SearchHit) -> Value {
+    let h = h.clone();
+    json!({
+        "type": h.r#type,
+        "seq": h.seq,
+        "matched_field": h.matched_field,
+        "snippet": h.snippet,
+        "digest": h.digest,
+        "claim": h.claim,
+        "claim_id": h.claim_id,
+        "topic_id": h.topic_id,
+        "standing": h.standing,
+        "value": h.value,
+        "name": h.name,
+        "source_uri": h.source_uri,
+        "kind": h.kind,
+        "sensitivity": h.sensitivity,
+        "origin": h.origin,
+        "authority": h.authority,
+        "approved_by": h.approved_by,
+    })
+}
+
+fn parse_scalar(text: &str) -> Value {
+    let trimmed = text.trim();
+    if matches!(trimmed, "NaN" | "Infinity" | "-Infinity") {
+        return Value::String(text.to_string());
+    }
+    match serde_json::from_str::<Value>(trimmed) {
+        Ok(v @ (Value::Null | Value::Bool(_) | Value::String(_) | Value::Number(_))) => v,
+        _ => Value::String(text.to_string()),
+    }
+}
+
+fn cite_spec(c: &Contract, spec: &str) -> Result<Value, String> {
+    let parts: Vec<&str> = spec.split(':').collect();
+    if parts.len() > 3 {
+        return Err(format!(
+            "bad cite {spec:?} (expected HASH[:OFFSET[:LENGTH]])"
+        ));
+    }
+    let offset = if parts.len() > 1 && !parts[1].is_empty() {
+        parts[1]
+            .trim()
+            .parse::<i64>()
+            .map_err(|_| format!("bad cite {spec:?} (offsets must be integers)"))?
+    } else {
+        0
+    };
+    let len = if parts.len() > 2 && !parts[2].is_empty() {
+        Some(
+            parts[2]
+                .trim()
+                .parse::<i64>()
+                .map_err(|_| format!("bad cite {spec:?} (offsets must be integers)"))?,
+        )
+    } else {
+        None
+    };
+    let length = match len {
+        Some(l) => l,
+        None => blob_size(c, parts[0]).map_err(|e| e.to_string())? as i64 - offset,
+    };
+    Ok(json!({ "hash": parts[0], "offset": offset, "length": length }))
+}
+
+fn resolve_withdraw_target(c: &Contract, spec: &str) -> Result<String, String> {
+    if c.log().get_by_hash(spec).is_some() {
+        return Ok(spec.to_string());
+    }
+    let folded = c.fold(None);
+    if let Some(a) = folded.artifacts.get(spec) {
+        return c
+            .log()
+            .event_at(a.seq)
+            .map(|e| e.hash)
+            .ok_or_else(|| format!("the live event for {spec} is missing from the log"));
+    }
+    if let Some(b) = folded.beliefs.get(spec) {
+        return c
+            .log()
+            .event_at(b.seq)
+            .map(|e| e.hash)
+            .ok_or_else(|| format!("the live event for {spec} is missing from the log"));
+    }
+    Err(format!(
+        "no event or live artifact/belief matches {spec} (pass an event hash)"
+    ))
+}
+
+/// Append an event and render the outcome. `extra` fields merge into the
+/// accept result (e.g. the stored digest). A gate refusal is a *successful*
+/// tool call carrying the reason, not a protocol error.
+fn append_json(c: &mut Contract, event: &Value, author: &str, extra: Option<Value>) -> String {
+    let mut v = match c.append(event, author) {
+        AppendResult::Accept(a) => {
+            json!({ "accepted": true, "seq": a.event.seq, "hash": a.event.hash })
+        }
+        AppendResult::Reject(r) => json!({
+            "accepted": false,
+            "rejected": true,
+            "reason": r.reason.as_str(),
+            "detail": r.detail,
+            "proposal": r.proposal,
+        }),
+    };
+    if let (Some(Value::Object(extra_map)), Value::Object(map)) = (extra, &mut v) {
+        for (k, val) in extra_map {
+            map.insert(k, val);
+        }
+    }
+    ok(v)
+}
+
+// ---------------------------------------------------------------- server
+
+#[derive(Clone)]
+pub struct BonsaiServer {
+    registry: TrunkRegistry,
+    author: String,
+    contracts: Arc<Mutex<HashMap<String, Contract>>>,
+}
+
+impl BonsaiServer {
+    pub fn from_env() -> Self {
+        let registry = TrunkRegistry::load(None).unwrap_or_default();
+        let author = std::env::var("BONSAI_AUTHOR")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "agent".to_string());
+        BonsaiServer {
+            registry,
+            author,
+            contracts: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    fn all_trunk_names(&self) -> Vec<String> {
+        self.registry.trunks.keys().cloned().collect()
+    }
+
+    fn is_all(trunk: Option<&str>) -> bool {
+        matches!(trunk, Some("all") | Some("*"))
+    }
+
+    fn trunk_name(&self, trunk: Option<&str>) -> Result<String, String> {
+        let name = trunk
+            .map(str::to_string)
+            .filter(|s| !s.is_empty())
+            .or_else(|| std::env::var("BONSAI_TRUNK").ok().filter(|s| !s.is_empty()))
+            .or_else(|| self.registry.current.clone())
+            .ok_or_else(|| "no trunk given; pass `trunk` or set BONSAI_TRUNK".to_string())?;
+        if !self.registry.trunks.contains_key(&name) {
+            return Err(format!(
+                "no Trunk named {name:?}; run `bonsai climb` to list them"
+            ));
+        }
+        Ok(name)
+    }
+
+    fn with_contract<T>(
+        &self,
+        trunk: Option<&str>,
+        f: impl FnOnce(&mut Contract) -> T,
+    ) -> Result<T, String> {
+        let name = self.trunk_name(trunk)?;
+        let path: PathBuf = self
+            .registry
+            .trunks
+            .get(&name)
+            .cloned()
+            .ok_or_else(|| format!("no Trunk named {name:?}"))?;
+        let mut map = self
+            .contracts
+            .lock()
+            .map_err(|_| "contract cache poisoned".to_string())?;
+        let c = map.entry(name).or_insert_with(|| open(&path));
+        Ok(f(c))
+    }
+}
+
+#[tool_router(server_handler)]
+impl BonsaiServer {
+    // ------------------------------------------------------------ read tools
+
+    #[tool(
+        description = "Deterministic tokenized search. Search one Trunk, or all Trunks when trunk=\"all\" (each hit tagged with its Trunk)."
+    )]
+    fn search(&self, Parameters(p): Parameters<SearchParams>) -> String {
+        let all = Self::is_all(p.trunk.as_deref());
+        let trunks = if all {
+            self.all_trunk_names()
+        } else {
+            match self.trunk_name(p.trunk.as_deref()) {
+                Ok(n) => vec![n],
+                Err(e) => return err(e),
+            }
+        };
+        let only_v = p.only.clone().unwrap_or_default();
+        let kind_v = p.kind.clone().unwrap_or_default();
+        let origin_v = p.origin.clone().unwrap_or_default();
+        let only: Option<HashSet<&str>> = if only_v.is_empty() {
+            None
+        } else {
+            Some(only_v.iter().map(String::as_str).collect())
+        };
+        let kinds: Option<HashSet<&str>> = if kind_v.is_empty() {
+            None
+        } else {
+            Some(kind_v.iter().map(String::as_str).collect())
+        };
+        let origins: Option<HashSet<&str>> = if origin_v.is_empty() {
+            None
+        } else {
+            Some(origin_v.iter().map(String::as_str).collect())
+        };
+        let match_ = p.match_.clone().unwrap_or_else(|| "terms".to_string());
+        let any = p.any.unwrap_or(false);
+        let cs = p.case_sensitive.unwrap_or(false);
+        let limit = p.limit.unwrap_or(if all { 20 } else { 50 });
+        let take = if limit >= 0 {
+            limit as usize
+        } else {
+            usize::MAX
+        };
+        let mut out: Vec<Value> = Vec::new();
+        for name in trunks {
+            let res = self.with_contract(Some(&name), |c| {
+                c.search(
+                    &p.query,
+                    only.as_ref(),
+                    kinds.as_ref(),
+                    origins.as_ref(),
+                    p.approved,
+                    &match_,
+                    any,
+                    cs,
+                )
+            });
+            match res {
+                Ok(hits) => {
+                    let per = if all { take } else { usize::MAX };
+                    for h in hits.iter().take(per) {
+                        let mut v = hit_json(h);
+                        if all {
+                            v["trunk"] = json!(name);
+                        }
+                        out.push(v);
+                    }
+                }
+                Err(e) => return err(e),
+            }
+        }
+        if !all {
+            out.truncate(take);
+        }
+        ok(json!({ "hits": out }))
+    }
+
+    #[tool(
+        description = "BM25F ranked candidates (never authoritative). One Trunk, or all when trunk=\"all\"."
+    )]
+    fn recall(&self, Parameters(p): Parameters<RecallParams>) -> String {
+        let all = Self::is_all(p.trunk.as_deref());
+        let trunks = if all {
+            self.all_trunk_names()
+        } else {
+            match self.trunk_name(p.trunk.as_deref()) {
+                Ok(n) => vec![n],
+                Err(e) => return err(e),
+            }
+        };
+        let only_v = p.only.clone().unwrap_or_default();
+        let kind_v = p.kind.clone().unwrap_or_default();
+        let only: Option<HashSet<&str>> = if only_v.is_empty() {
+            None
+        } else {
+            Some(only_v.iter().map(String::as_str).collect())
+        };
+        let kinds: Option<HashSet<&str>> = if kind_v.is_empty() {
+            None
+        } else {
+            Some(kind_v.iter().map(String::as_str).collect())
+        };
+        let require_all = p.require_all.unwrap_or(false);
+        let limit = p.limit.unwrap_or(if all { 20 } else { 50 });
+        let take = if limit >= 0 {
+            limit as usize
+        } else {
+            usize::MAX
+        };
+        let mut out: Vec<Value> = Vec::new();
+        for name in trunks {
+            let res = self.with_contract(Some(&name), |c| {
+                c.recall(&p.query, only.as_ref(), kinds.as_ref(), require_all)
+            });
+            match res {
+                Ok(rated) => {
+                    let per = if all { take } else { usize::MAX };
+                    for r in rated.iter().take(per) {
+                        let mut v = json!({
+                            "score": r.score,
+                            "matched_terms": r.matched_terms.clone(),
+                            "hit": hit_json(&r.hit),
+                        });
+                        if all {
+                            v["trunk"] = json!(name);
+                        }
+                        out.push(v);
+                    }
+                }
+                Err(e) => return err(e),
+            }
+        }
+        if !all {
+            out.truncate(take);
+        }
+        ok(json!({ "hits": out }))
+    }
+
+    #[tool(
+        description = "The current fold (view = fold(log)). Default: a compact summary (counts + topic list). Set full=true for the whole projection (can be large)."
+    )]
+    fn fold(&self, Parameters(p): Parameters<FoldParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| {
+            if p.full.unwrap_or(false) {
+                return ok(c.fold_json(p.seq));
+            }
+            let f = c.fold(p.seq);
+            let mut topics: Vec<_> = f.topics.values().collect();
+            topics.sort_by(|a, b| a.id.cmp(&b.id));
+            let rows: Vec<Value> = topics
+                .iter()
+                .map(|t| {
+                    json!({
+                        "id": &t.id,
+                        "name": t.name.as_deref(),
+                        "members": f.membership.get(&t.id).map(|s| s.len()).unwrap_or(0),
+                        "subtopics": t.subtopics.len(),
+                        "see_also": t.see_also.len(),
+                    })
+                })
+                .collect();
+            ok(json!({
+                "seq": f.seq,
+                "counts": {
+                    "topics": f.topics.len(),
+                    "artifacts": f.artifacts.len(),
+                    "beliefs": f.beliefs.len(),
+                    "facts": f.facts.len(),
+                    "links": f.links.len(),
+                    "misc": f.misc.len(),
+                },
+                "topics": rows,
+            }))
+        }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+
+    #[tool(description = "Read content bytes back from the CAS by digest (UTF-8 text plus size).")]
+    fn show(&self, Parameters(p): Parameters<ShowParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| c.resolve(&p.digest)) {
+            Ok(Some(bytes)) => ok(json!({
+                "digest": p.digest,
+                "size": bytes.len(),
+                "text": String::from_utf8_lossy(&bytes),
+            })),
+            Ok(None) => err(format!("no blob {} in the CAS", p.digest)),
+            Err(e) => err(e),
+        }
+    }
+
+    #[tool(
+        description = "List pending agent proposals (queue). Read-only; approval stays a human/CLI action."
+    )]
+    fn queue(&self, Parameters(p): Parameters<QueueParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| {
+            let approved: HashSet<String> = approved_proposals(c.log()).into_iter().collect();
+            let show_all = p.all.unwrap_or(false);
+            let mut props = proposals(c.log(), true);
+            props.retain(|e| show_all || !approved.contains(&e.hash));
+            let mut out: Vec<Value> = Vec::new();
+            for e in props {
+                let embedded = embedded_event(&e);
+                let ty = embedded.get("type").and_then(Value::as_str).unwrap_or("");
+                if let Some(want) = &p.type_ {
+                    if ty != want {
+                        continue;
+                    }
+                }
+                out.push(json!({
+                    "seq": e.seq,
+                    "proposal": e.hash,
+                    "proposed": ty,
+                    "payload": embedded_payload(&e),
+                }));
+                if let Some(l) = p.limit {
+                    if l >= 0 && out.len() >= l as usize {
+                        break;
+                    }
+                }
+            }
+            ok(json!({ "proposals": out }))
+        }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+
+    // ----------------------------------------------------------- write tools
+
+    #[tool(description = "Create a topic (the index), optionally with a display name.")]
+    fn topic(&self, Parameters(p): Parameters<TopicParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| {
+            let mut payload = json!({ "id": p.id });
+            if let Some(n) = &p.name {
+                payload["name"] = json!(n);
+            }
+            append_json(
+                c,
+                &json!({ "type": "topic-create", "payload": payload }),
+                &self.author,
+                None,
+            )
+        }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+
+    #[tool(
+        description = "Ingest a document as an artifact (kind: source/note/decision/schema). Returns the digest."
+    )]
+    fn arrive(&self, Parameters(p): Parameters<ArriveParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| {
+            let data = p.content.as_bytes();
+            let digest = c.put(data);
+            let mut payload = json!({ "sha256": digest, "size": data.len() });
+            if let Some(k) = &p.kind {
+                payload["kind"] = json!(k);
+            }
+            if let Some(u) = &p.source_uri {
+                payload["source_uri"] = json!(u);
+            }
+            if let Some(m) = &p.mime {
+                payload["mime"] = json!(m);
+            }
+            if let Some(s) = &p.supersedes {
+                payload["supersedes"] = json!(s);
+            }
+            append_json(
+                c,
+                &json!({ "type": "artifact-arrived", "payload": payload }),
+                &self.author,
+                Some(json!({ "digest": digest })),
+            )
+        }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+
+    #[tool(description = "Add a belief (a falsifiable prose claim). Returns the digest.")]
+    fn believe(&self, Parameters(p): Parameters<BelieveParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| {
+            let digest = c.put(p.text.as_bytes());
+            let mut payload = json!({ "sha256": digest });
+            if let Some(s) = &p.supersedes {
+                payload["supersedes"] = json!(s);
+            }
+            if let Some(r) = &p.rescinds {
+                payload["rescinds"] = json!(r);
+            }
+            append_json(
+                c,
+                &json!({ "type": "belief-added", "payload": payload }),
+                &self.author,
+                Some(json!({ "digest": digest })),
+            )
+        }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+
+    #[tool(
+        description = "Add a keyed fact (kind: value/choice/membership/name/track). value requires a cite; choice requires a reason."
+    )]
+    fn fact(&self, Parameters(p): Parameters<FactParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| {
+            let mut payload = json!({
+                "claim": p.claim,
+                "kind": p.kind,
+                "value": parse_scalar(&p.value),
+            });
+            if let Some(r) = &p.reason {
+                payload["reasonText"] = json!(r);
+            }
+            if let Some(cites) = &p.cites {
+                let mut arr = Vec::new();
+                for spec in cites {
+                    match cite_spec(c, spec) {
+                        Ok(v) => arr.push(v),
+                        Err(e) => return err(e),
+                    }
+                }
+                if !arr.is_empty() {
+                    payload["cites"] = Value::Array(arr);
+                }
+            }
+            append_json(
+                c,
+                &json!({ "type": "fact-added", "payload": payload }),
+                &self.author,
+                None,
+            )
+        }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+
+    #[tool(
+        description = "File an item into a topic (membership). Resolves topic names and item references."
+    )]
+    fn file(&self, Parameters(p): Parameters<FileParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| {
+            let folded = c.fold(None);
+            let topic_id = match resolve_topic(&folded, &p.topic) {
+                Ok(t) => t,
+                Err(e) => return err(e.to_string()),
+            };
+            let live = live_arrivals_by_uri(c.log());
+            let resolved = match resolve_item(&folded, &p.item, false, Some(&live)) {
+                Ok(r) => r,
+                Err(e) => return err(e.to_string()),
+            };
+            let payload = json!({
+                "claim": membership_key(&topic_id, &resolved),
+                "kind": "membership",
+                "value": resolved,
+            });
+            append_json(
+                c,
+                &json!({ "type": "fact-added", "payload": payload }),
+                &self.author,
+                None,
+            )
+        }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+
+    #[tool(
+        description = "Ground a claim in a span of an artifact (supports/contradicts). Defaults to the whole blob."
+    )]
+    fn cite(&self, Parameters(p): Parameters<CiteParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| {
+            let offset = p.offset.unwrap_or(0);
+            let length = match p.length {
+                Some(l) => l,
+                None => match blob_size(c, &p.target) {
+                    Ok(sz) => sz as i64 - offset,
+                    Err(e) => return err(e.to_string()),
+                },
+            };
+            let relation = p.relation.clone().unwrap_or_else(|| "supports".to_string());
+            let payload = json!({
+                "claim": p.claim,
+                "target": { "hash": p.target, "offset": offset, "length": length },
+                "relation": relation,
+            });
+            append_json(
+                c,
+                &json!({ "type": "link", "payload": payload }),
+                &self.author,
+                None,
+            )
+        }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+
+    #[tool(
+        description = "Add a topic edge (subtopic hierarchy, cycle-gated; or see-also peer). Resolves topic names."
+    )]
+    fn edge(&self, Parameters(p): Parameters<EdgeParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| {
+            let folded = c.fold(None);
+            let source = match resolve_topic(&folded, &p.from) {
+                Ok(t) => t,
+                Err(e) => return err(e.to_string()),
+            };
+            let target = match resolve_topic(&folded, &p.to) {
+                Ok(t) => t,
+                Err(e) => return err(e.to_string()),
+            };
+            let relation = p.relation.clone().unwrap_or_else(|| "subtopic".to_string());
+            let payload = json!({ "from": source, "to": target, "relation": relation });
+            append_json(
+                c,
+                &json!({ "type": "edge", "payload": payload }),
+                &self.author,
+                None,
+            )
+        }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+
+    #[tool(description = "Withdraw an earlier event (reason: replaced|false). Monotonic.")]
+    fn withdraw(&self, Parameters(p): Parameters<WithdrawParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| {
+            let target = match resolve_withdraw_target(c, &p.target) {
+                Ok(t) => t,
+                Err(e) => return err(e),
+            };
+            let mut payload = json!({ "target": target, "reason": p.reason });
+            if let Some(t) = &p.reason_text {
+                payload["reasonText"] = json!(t);
+            }
+            append_json(
+                c,
+                &json!({ "type": "withdraw", "payload": payload }),
+                &self.author,
+                None,
+            )
+        }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+}
