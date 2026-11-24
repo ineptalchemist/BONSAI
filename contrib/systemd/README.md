@@ -14,8 +14,9 @@ systemctl --user enable --now bonsai-refresh@projects.timer
 journalctl --user -u bonsai-refresh@projects.service -f
 ```
 
-If `uv` is not at the mise shim path, edit `ExecStart` to the absolute path from
-`command -v uv` — systemd does not run a login shell.
+`ExecStart` points at the installed Rust binary (`~/.local/bin/bonsai`); edit it
+to the absolute path from `command -v bonsai` if yours lives elsewhere — systemd
+does not run a login shell.
 
 Smoke test: `systemctl --user start bonsai-refresh@projects.service`, then
 `journalctl --user -u bonsai-refresh@projects.service -n 20`.

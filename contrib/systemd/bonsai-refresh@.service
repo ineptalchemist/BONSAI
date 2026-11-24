@@ -4,7 +4,7 @@ Description=bonsai tracked-note refresh (%i Trunk)
 [Service]
 Type=oneshot
 WorkingDirectory=%h/bonsai
-# The mechanical mirror: `--author system`, never `agent`. The mise shim is a
-# stable absolute path; pin a different one at install time if your toolchain
-# lives elsewhere (systemd does not run a login shell).
-ExecStart=%h/.local/share/mise/shims/uv run bonsai --trunk %i --author system refresh
+# The mechanical mirror: `--author system`, never `agent`. The installed Rust
+# binary is the driver; pin an absolute path at install time if yours lives
+# elsewhere (systemd does not run a login shell).
+ExecStart=%h/.local/bin/bonsai --trunk %i --author system refresh
