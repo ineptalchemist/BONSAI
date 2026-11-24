@@ -1,7 +1,7 @@
 //! Read-only commands: navigation, search, projections, and the log.
 
-use bonsai_substrate::identity::py_repr_str;
 use std::collections::HashSet;
+use bonsai_substrate::identity::py_repr_str;
 
 use bonsai_projection::checkpoint::fold_to_json;
 use bonsai_projection::conventions::{check, check_topic};
@@ -15,13 +15,8 @@ use serde_json::Value;
 use crate::pyjson::dumps;
 
 use super::common::{open, short, store_root, CliError, EXIT_OK, EXIT_REFUSED, EXIT_USAGE};
-use super::format::{
-    format_fold, recall_hit_json, recall_line, scar_json, search_hit_json, search_line,
-    summarize_event,
-};
-use super::resolve::{
-    live_arrivals_by_uri, resolve_blob_digest, resolve_topic, span_from_spec, Resolved,
-};
+use super::format::{format_fold, recall_hit_json, recall_line, scar_json, search_hit_json, search_line, summarize_event};
+use super::resolve::{live_arrivals_by_uri, resolve_blob_digest, resolve_topic, span_from_spec, Resolved};
 
 /// A minimal unified diff (for identical inputs it yields no lines, matching
 /// `difflib.unified_diff(..., lineterm="")`).
@@ -107,12 +102,7 @@ fn unified_diff(left: &str, right: &str, fromfile: &str, tofile: &str) -> Vec<St
     let mut body: Vec<String> = Vec::new();
     let (mut l_start, mut r_start) = (0usize, 0usize);
 
-    fn flush_hunk(
-        out: &mut Vec<String>,
-        body: &mut Vec<String>,
-        l_start: &mut usize,
-        r_start: &mut usize,
-    ) {
+    fn flush_hunk(out: &mut Vec<String>, body: &mut Vec<String>, l_start: &mut usize, r_start: &mut usize) {
         if body.is_empty() {
             return;
         }
@@ -185,10 +175,7 @@ pub fn cmd_verify(root: Option<&str>, trunk: Option<&str>) -> Result<i32, CliErr
     }
     let folded = contract.fold(None);
     let head = contract.head_hash();
-    let suffix = head
-        .as_deref()
-        .map(|h| format!(", head {}", &h[..12]))
-        .unwrap_or_default();
+    let suffix = head.as_deref().map(|h| format!(", head {}", &h[..12])).unwrap_or_default();
     if !contract.verify(true) {
         println!("chain ok: {} events{suffix}", folded.seq);
         println!("CONTENT BROKEN: a stored blob does not hash to its digest");
@@ -199,13 +186,7 @@ pub fn cmd_verify(root: Option<&str>, trunk: Option<&str>) -> Result<i32, CliErr
     Ok(EXIT_OK)
 }
 
-pub fn cmd_fold(
-    root: Option<&str>,
-    trunk: Option<&str>,
-    seq: Option<u64>,
-    json: bool,
-    full: bool,
-) -> Result<i32, CliError> {
+pub fn cmd_fold(root: Option<&str>, trunk: Option<&str>, seq: Option<u64>, json: bool, full: bool) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     if json {
         println!("{}", dumps(&fold_to_json(&contract.fold(seq))));
@@ -216,13 +197,7 @@ pub fn cmd_fold(
     Ok(EXIT_OK)
 }
 
-pub fn cmd_graph(
-    root: Option<&str>,
-    trunk: Option<&str>,
-    seq: Option<u64>,
-    format: &str,
-    full: bool,
-) -> Result<i32, CliError> {
+pub fn cmd_graph(root: Option<&str>, trunk: Option<&str>, seq: Option<u64>, format: &str, full: bool) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(seq);
     let graph = topic_graph(&folded, full);
@@ -236,12 +211,7 @@ pub fn cmd_graph(
     Ok(EXIT_OK)
 }
 
-pub fn cmd_log(
-    root: Option<&str>,
-    trunk: Option<&str>,
-    tail: Option<i64>,
-    full: bool,
-) -> Result<i32, CliError> {
+pub fn cmd_log(root: Option<&str>, trunk: Option<&str>, tail: Option<i64>, full: bool) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let mut events = contract.log().events();
     if let Some(tail) = tail {
@@ -263,12 +233,7 @@ pub fn cmd_log(
     Ok(EXIT_OK)
 }
 
-pub fn cmd_names(
-    root: Option<&str>,
-    trunk: Option<&str>,
-    name: Option<&str>,
-    json: bool,
-) -> Result<i32, CliError> {
+pub fn cmd_names(root: Option<&str>, trunk: Option<&str>, name: Option<&str>, json: bool) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(None);
     if name.is_none() {
@@ -279,12 +244,7 @@ pub fn cmd_names(
                 .into_iter()
                 .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
                 .collect();
-            println!(
-                "{}",
-                dumps(
-                    &serde_json::json!({"seq": folded.seq, "names": serde_json::Value::Object(names)})
-                )
-            );
+            println!("{}", dumps(&serde_json::json!({"seq": folded.seq, "names": serde_json::Value::Object(names)})));
             return Ok(EXIT_OK);
         }
         if folded.names.is_empty() {
@@ -304,33 +264,20 @@ pub fn cmd_names(
     if target.is_none() {
         let matches = super::resolve::topic_matches(&folded, name);
         if matches.len() > 1 {
-            return Err(CliError(format!(
-                "ambiguous name {}; matches topics: {}",
-                py_repr_str(name),
-                matches.join(", ")
-            )));
+            return Err(CliError(format!("ambiguous name {}; matches topics: {}", py_repr_str(name), matches.join(", "))));
         }
         target = matches.into_iter().next();
     }
-    let target = target
-        .ok_or_else(|| CliError(format!("no name or topic matches {}", py_repr_str(name))))?;
+    let target = target.ok_or_else(|| CliError(format!("no name or topic matches {}", py_repr_str(name))))?;
     if json {
-        println!(
-            "{}",
-            dumps(&serde_json::json!({"name": name, "id": target}))
-        );
+        println!("{}", dumps(&serde_json::json!({"name": name, "id": target})));
     } else {
         println!("{target}");
     }
     Ok(EXIT_OK)
 }
 
-pub fn cmd_topics(
-    root: Option<&str>,
-    trunk: Option<&str>,
-    json: bool,
-    full: bool,
-) -> Result<i32, CliError> {
+pub fn cmd_topics(root: Option<&str>, trunk: Option<&str>, json: bool, full: bool) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(None);
     let schemas = bonsai_projection::schema::schema_filings(&folded);
@@ -360,10 +307,7 @@ pub fn cmd_topics(
                 })
             })
             .collect();
-        println!(
-            "{}",
-            dumps(&serde_json::json!({"seq": folded.seq, "topics": topics, "misc": folded.misc}))
-        );
+        println!("{}", dumps(&serde_json::json!({"seq": folded.seq, "topics": topics, "misc": folded.misc})));
         return Ok(EXIT_OK);
     }
     if folded.topics.is_empty() {
@@ -373,14 +317,8 @@ pub fn cmd_topics(
     println!("topics ({})", folded.topics.len());
     let mut ordered: Vec<&String> = folded.topics.keys().collect();
     ordered.sort_by(|a, b| {
-        let an = folded.topics[*a]
-            .name
-            .clone()
-            .unwrap_or_else(|| (*a).clone());
-        let bn = folded.topics[*b]
-            .name
-            .clone()
-            .unwrap_or_else(|| (*b).clone());
+        let an = folded.topics[*a].name.clone().unwrap_or_else(|| (*a).clone());
+        let bn = folded.topics[*b].name.clone().unwrap_or_else(|| (*b).clone());
         an.cmp(&bn).then((*a).cmp(*b))
     });
     for topic_id in ordered {
@@ -388,11 +326,7 @@ pub fn cmd_topics(
         let mut bits = vec![format!("{} items", resolved_items(&folded, topic_id).len())];
         if let Some(filings) = schemas.get(topic_id) {
             let count = filings.len();
-            bits.push(if count == 1 {
-                "schema".to_string()
-            } else {
-                format!("schemas x{count}")
-            });
+            bits.push(if count == 1 { "schema".to_string() } else { format!("schemas x{count}") });
         }
         if !topic.subtopics.is_empty() {
             bits.push(format!("{} subtopics", topic.subtopics.len()));
@@ -404,95 +338,46 @@ pub fn cmd_topics(
         if !parents.is_empty() {
             bits.push(format!("parents: {}", parents.join(", ")));
         }
-        let label = topic
-            .name
-            .as_deref()
-            .map(|n| format!(" \"{n}\""))
-            .unwrap_or_default();
+        let label = topic.name.as_deref().map(|n| format!(" \"{n}\"")).unwrap_or_default();
         println!("  {topic_id}{label}  ({})", bits.join(", "));
     }
     if !folded.misc.is_empty() {
-        println!(
-            "\nmisc: {} unlinked items (see `bonsai fold`)",
-            folded.misc.len()
-        );
+        println!("\nmisc: {} unlinked items (see `bonsai fold`)", folded.misc.len());
     }
     let _ = full;
     Ok(EXIT_OK)
 }
 
 pub fn cmd_search(
-    root: Option<&str>,
-    trunk: Option<&str>,
-    query: &str,
-    only: Vec<String>,
-    origin: Vec<String>,
-    approved: bool,
-    unapproved: bool,
-    kind: Vec<String>,
-    match_: &str,
-    any: bool,
-    limit: i64,
-    case_sensitive: bool,
-    json: bool,
-    full: bool,
+    root: Option<&str>, trunk: Option<&str>, query: &str,
+    only: Vec<String>, origin: Vec<String>, approved: bool, unapproved: bool,
+    kind: Vec<String>, match_: &str, any: bool, limit: i64,
+    case_sensitive: bool, json: bool, full: bool,
 ) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(None);
-    let only_set =
-        (!only.is_empty()).then(|| only.iter().map(|s| s.as_str()).collect::<HashSet<_>>());
-    let kind_set =
-        (!kind.is_empty()).then(|| kind.iter().map(|s| s.as_str()).collect::<HashSet<_>>());
-    let origin_set =
-        (!origin.is_empty()).then(|| origin.iter().map(|s| s.as_str()).collect::<HashSet<_>>());
-    let approved_opt = if approved {
-        Some(true)
-    } else if unapproved {
-        Some(false)
-    } else {
-        None
-    };
+    let only_set = (!only.is_empty()).then(|| only.iter().map(|s| s.as_str()).collect::<HashSet<_>>());
+    let kind_set = (!kind.is_empty()).then(|| kind.iter().map(|s| s.as_str()).collect::<HashSet<_>>());
+    let origin_set = (!origin.is_empty()).then(|| origin.iter().map(|s| s.as_str()).collect::<HashSet<_>>());
+    let approved_opt = if approved { Some(true) } else if unapproved { Some(false) } else { None };
     // The reference's search() validation, raised before any results.
     if match_ != "terms" && match_ != "phrase" {
-        return Err(CliError(format!(
-            "unknown match mode {}; use terms or phrase",
-            py_repr_str(match_)
-        )));
+        return Err(CliError(format!("unknown match mode {}; use terms or phrase", py_repr_str(match_))));
     }
     if case_sensitive && match_ != "phrase" {
-        return Err(CliError(
-            "--case-sensitive is phrase-only; add --phrase".into(),
-        ));
+        return Err(CliError("--case-sensitive is phrase-only; add --phrase".into()));
     }
     if any && match_ != "terms" {
         return Err(CliError("--any is terms-only".into()));
     }
-    if kind_set.is_some()
-        && only_set
-            .as_ref()
-            .is_some_and(|o| o.iter().any(|t| *t != "artifact"))
-    {
-        return Err(CliError(
-            "--kind is artifact-only; use --in artifact or omit --in".into(),
-        ));
+    if kind_set.is_some() && only_set.as_ref().is_some_and(|o| o.iter().any(|t| *t != "artifact")) {
+        return Err(CliError("--kind is artifact-only; use --in artifact or omit --in".into()));
     }
-    let hits = contract.search(
-        query,
-        only_set.as_ref(),
-        kind_set.as_ref(),
-        origin_set.as_ref(),
-        approved_opt,
-        match_,
-        any,
-        case_sensitive,
-    );
+    let hits = contract.search(query, only_set.as_ref(), kind_set.as_ref(), origin_set.as_ref(), approved_opt, match_, any, case_sensitive);
     let hits: Vec<_> = hits.into_iter().take(limit.max(0) as usize).collect();
     if json {
         let results: Vec<serde_json::Value> = hits.iter().map(search_hit_json).collect();
-        println!(
-            "{}",
-            dumps(&serde_json::json!({"seq": folded.seq, "query": query, "results": results}))
-        );
+        println!("{}", dumps(&serde_json::json!({"seq": folded.seq, "query": query, "results": results})));
         return Ok(EXIT_OK);
     }
     if hits.is_empty() {
@@ -507,54 +392,29 @@ pub fn cmd_search(
 }
 
 pub fn cmd_recall(
-    root: Option<&str>,
-    trunk: Option<&str>,
-    query: &str,
-    require_all: bool,
-    only: Vec<String>,
-    kind: Vec<String>,
-    limit: i64,
-    json: bool,
-    full: bool,
+    root: Option<&str>, trunk: Option<&str>, query: &str, require_all: bool,
+    only: Vec<String>, kind: Vec<String>, limit: i64, json: bool, full: bool,
 ) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(None);
-    let only_set =
-        (!only.is_empty()).then(|| only.iter().map(|s| s.as_str()).collect::<HashSet<_>>());
-    let kind_set =
-        (!kind.is_empty()).then(|| kind.iter().map(|s| s.as_str()).collect::<HashSet<_>>());
-    if kind_set.is_some()
-        && only_set
-            .as_ref()
-            .is_some_and(|o| o.iter().any(|t| *t != "artifact"))
-    {
-        return Err(CliError(
-            "--kind is artifact-only; use --in artifact or omit --in".into(),
-        ));
+    let only_set = (!only.is_empty()).then(|| only.iter().map(|s| s.as_str()).collect::<HashSet<_>>());
+    let kind_set = (!kind.is_empty()).then(|| kind.iter().map(|s| s.as_str()).collect::<HashSet<_>>());
+    if kind_set.is_some() && only_set.as_ref().is_some_and(|o| o.iter().any(|t| *t != "artifact")) {
+        return Err(CliError("--kind is artifact-only; use --in artifact or omit --in".into()));
     }
     let resolve = |d: &str| contract.resolve(d);
-    let result = recall_result(
-        &folded,
-        &resolve,
-        query,
-        only_set.as_ref(),
-        kind_set.as_ref(),
-        require_all,
-    );
+    let result = recall_result(&folded, &resolve, query, only_set.as_ref(), kind_set.as_ref(), require_all);
     let hits = &result.results[..result.results.len().min(limit.max(0) as usize)];
     let hint = bonsai_substrate::text::tokens(query).is_empty();
     if json {
         let results: Vec<serde_json::Value> = hits.iter().map(recall_hit_json).collect();
-        println!(
-            "{}",
-            dumps(&serde_json::json!({
-                "seq": folded.seq, "query": query, "method": "scan",
-                "analyzer_version": result.analyzer_version,
-                "params": {"k1": 1.2, "b": 0.75, "weights": {"prose": 1.0, "source_uri": 2.0, "claim": 2.0, "value": 1.5, "reasonText": 1.5, "name": 2.0, "id": 2.0}},
-                "corpus": {"documents": result.stats.documents, "bytes": result.stats.corpus_bytes, "max_document_bytes": result.stats.max_document_bytes},
-                "results": results,
-            }))
-        );
+        println!("{}", dumps(&serde_json::json!({
+            "seq": folded.seq, "query": query, "method": "scan",
+            "analyzer_version": result.analyzer_version,
+            "params": {"k1": 1.2, "b": 0.75, "weights": {"prose": 1.0, "source_uri": 2.0, "claim": 2.0, "value": 1.5, "reasonText": 1.5, "name": 2.0, "id": 2.0}},
+            "corpus": {"documents": result.stats.documents, "bytes": result.stats.corpus_bytes, "max_document_bytes": result.stats.max_document_bytes},
+            "results": results,
+        })));
         return Ok(EXIT_OK);
     }
     if hint {
@@ -571,14 +431,7 @@ pub fn cmd_recall(
     Ok(EXIT_OK)
 }
 
-pub fn cmd_check(
-    root: Option<&str>,
-    trunk: Option<&str>,
-    topic: Option<&str>,
-    strict: bool,
-    json: bool,
-    full: bool,
-) -> Result<i32, CliError> {
+pub fn cmd_check(root: Option<&str>, trunk: Option<&str>, topic: Option<&str>, strict: bool, json: bool, full: bool) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(None);
     let (topic_id, violations, scope) = match topic {
@@ -594,17 +447,13 @@ pub fn cmd_check(
             (None, v, scope)
         }
     };
-    let failing =
-        violations.iter().any(|v| v.severity == "error") || (strict && !violations.is_empty());
+    let failing = violations.iter().any(|v| v.severity == "error") || (strict && !violations.is_empty());
     if json {
         let list: Vec<serde_json::Value> = violations
             .iter()
             .map(|v| serde_json::json!({"code": v.code, "subject": v.subject, "message": v.message, "severity": v.severity}))
             .collect();
-        println!(
-            "{}",
-            dumps(&serde_json::json!({"seq": folded.seq, "topic": topic_id, "violations": list}))
-        );
+        println!("{}", dumps(&serde_json::json!({"seq": folded.seq, "topic": topic_id, "violations": list})));
         return Ok(if failing { EXIT_REFUSED } else { EXIT_OK });
     }
     if violations.is_empty() {
@@ -612,29 +461,14 @@ pub fn cmd_check(
         return Ok(EXIT_OK);
     }
     let count = violations.len();
-    println!(
-        "conventions check ({scope}, {count} finding{})",
-        if count != 1 { "s" } else { "" }
-    );
+    println!("conventions check ({scope}, {count} finding{})", if count != 1 { "s" } else { "" });
     for v in &violations {
-        println!(
-            "  {:<7} {:<20} {:<14} {}",
-            v.severity,
-            v.code,
-            short(&v.subject, full),
-            v.message
-        );
+        println!("  {:<7} {:<20} {:<14} {}", v.severity, v.code, short(&v.subject, full), v.message);
     }
     Ok(if failing { EXIT_REFUSED } else { EXIT_OK })
 }
 
-pub fn cmd_edges(
-    root: Option<&str>,
-    trunk: Option<&str>,
-    topic: Option<&str>,
-    json: bool,
-    full: bool,
-) -> Result<i32, CliError> {
+pub fn cmd_edges(root: Option<&str>, trunk: Option<&str>, topic: Option<&str>, json: bool, full: bool) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(None);
     let topic = match topic {
@@ -662,10 +496,7 @@ pub fn cmd_edges(
         }));
     }
     if json {
-        println!(
-            "{}",
-            dumps(&serde_json::json!({"seq": folded.seq, "topic": topic, "edges": rows}))
-        );
+        println!("{}", dumps(&serde_json::json!({"seq": folded.seq, "topic": topic, "edges": rows})));
         return Ok(EXIT_OK);
     }
     let header = match &topic {
@@ -674,11 +505,7 @@ pub fn cmd_edges(
     };
     println!("{header}");
     for row in &rows {
-        let orphan = if row["orphaned"].as_bool().unwrap_or(false) {
-            "  (orphaned)"
-        } else {
-            ""
-        };
+        let orphan = if row["orphaned"].as_bool().unwrap_or(false) { "  (orphaned)" } else { "" };
         println!(
             "  seq {:<5} {:<12} {:<9} {} -> {}  {}{orphan}",
             row["seq"].as_u64().unwrap_or(0),
@@ -692,12 +519,7 @@ pub fn cmd_edges(
     Ok(EXIT_OK)
 }
 
-pub fn cmd_forks(
-    root: Option<&str>,
-    trunk: Option<&str>,
-    json: bool,
-    full: bool,
-) -> Result<i32, CliError> {
+pub fn cmd_forks(root: Option<&str>, trunk: Option<&str>, json: bool, full: bool) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(None);
     let roots = fork_roots(&folded);
@@ -706,11 +528,7 @@ pub fn cmd_forks(
         return Ok(EXIT_OK);
     }
     if roots.len() > 1 {
-        let listed = roots
-            .iter()
-            .map(|r| short(r, full))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let listed = roots.iter().map(|r| short(r, full)).collect::<Vec<_>>().join(", ");
         return Err(CliError(format!(
             "{} topics are named `{FORK_ROOT_NAME}` ({listed}); rename or withdraw all but one",
             roots.len()
@@ -722,10 +540,7 @@ pub fn cmd_forks(
             "id": f.topic_id, "name": f.name, "closed": f.closed(),
             "decisions": f.decisions.iter().map(|d| serde_json::json!({"digest": d.digest, "author": d.author, "filed": d.filed})).collect::<Vec<_>>(),
         })).collect();
-        println!(
-            "{}",
-            dumps(&serde_json::json!({"seq": folded.seq, "forks": list}))
-        );
+        println!("{}", dumps(&serde_json::json!({"seq": folded.seq, "forks": list})));
         return Ok(EXIT_OK);
     }
     if items.is_empty() {
@@ -734,57 +549,23 @@ pub fn cmd_forks(
     }
     let open_forks: Vec<_> = items.iter().filter(|f| !f.closed()).collect();
     let closed: Vec<_> = items.iter().filter(|f| f.closed()).collect();
-    println!(
-        "forks ({}): {} open, {} closed",
-        items.len(),
-        open_forks.len(),
-        closed.len()
-    );
+    println!("forks ({}): {} open, {} closed", items.len(), open_forks.len(), closed.len());
     for f in &open_forks {
-        println!(
-            "{}",
-            format!(
-                "  open    {:<8} {}",
-                f.topic_id,
-                f.name.as_deref().unwrap_or("")
-            )
-            .trim_end()
-        );
+        println!("{}", format!("  open    {:<8} {}", f.topic_id, f.name.as_deref().unwrap_or("")).trim_end());
     }
     for f in &closed {
-        let decisions = f
-            .decisions
-            .iter()
-            .map(|d| format!("{} ({})", short(&d.digest, full), d.author))
-            .collect::<Vec<_>>()
-            .join(", ");
-        println!(
-            "{}",
-            format!(
-                "  closed  {:<8} {}  <- {decisions}",
-                f.topic_id,
-                f.name.as_deref().unwrap_or("")
-            )
-            .trim_end()
-        );
+        let decisions = f.decisions.iter().map(|d| format!("{} ({})", short(&d.digest, full), d.author)).collect::<Vec<_>>().join(", ");
+        println!("{}", format!("  closed  {:<8} {}  <- {decisions}", f.topic_id, f.name.as_deref().unwrap_or("")).trim_end());
     }
     Ok(EXIT_OK)
 }
 
-pub fn cmd_scars(
-    root: Option<&str>,
-    trunk: Option<&str>,
-    json: bool,
-    full: bool,
-) -> Result<i32, CliError> {
+pub fn cmd_scars(root: Option<&str>, trunk: Option<&str>, json: bool, full: bool) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(None);
     if json {
         let scars: Vec<serde_json::Value> = folded.scars.iter().map(scar_json).collect();
-        println!(
-            "{}",
-            dumps(&serde_json::json!({"seq": folded.seq, "scar_key_version": 1, "scars": scars}))
-        );
+        println!("{}", dumps(&serde_json::json!({"seq": folded.seq, "scar_key_version": 1, "scars": scars})));
         return Ok(EXIT_OK);
     }
     if folded.scars.is_empty() {
@@ -798,39 +579,16 @@ pub fn cmd_scars(
     Ok(EXIT_OK)
 }
 
-pub fn cmd_queue(
-    root: Option<&str>,
-    trunk: Option<&str>,
-    show_all: bool,
-    proposal_type: Option<&str>,
-    uri: Option<&str>,
-    limit: Option<i64>,
-    ids: bool,
-    json: bool,
-    full: bool,
-) -> Result<i32, CliError> {
+pub fn cmd_queue(root: Option<&str>, trunk: Option<&str>, show_all: bool, proposal_type: Option<&str>, uri: Option<&str>, limit: Option<i64>, ids: bool, json: bool, full: bool) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(None);
-    let approved: HashSet<String> = super::resolve::approved_proposals(contract.log())
-        .into_iter()
-        .collect();
+    let approved: HashSet<String> = super::resolve::approved_proposals(contract.log()).into_iter().collect();
     let mut proposals = super::resolve::proposals(contract.log(), show_all);
     if let Some(ty) = proposal_type {
-        proposals.retain(|e| {
-            super::resolve::embedded_event(e)
-                .get("type")
-                .and_then(Value::as_str)
-                == Some(ty)
-        });
+        proposals.retain(|e| super::resolve::embedded_event(e).get("type").and_then(Value::as_str) == Some(ty));
     }
     if let Some(prefix) = uri {
-        proposals.retain(|e| {
-            super::resolve::embedded_payload(e)
-                .get("source_uri")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .starts_with(prefix)
-        });
+        proposals.retain(|e| super::resolve::embedded_payload(e).get("source_uri").and_then(Value::as_str).unwrap_or("").starts_with(prefix));
     }
     if let Some(limit) = limit {
         if limit < 0 {
@@ -852,10 +610,7 @@ pub fn cmd_queue(
             "created_at": event.created_at,
             "status": if approved.contains(&event.hash) { "approved" } else { "pending" },
         })).collect();
-        println!(
-            "{}",
-            dumps(&serde_json::json!({"seq": folded.seq, "proposals": rows}))
-        );
+        println!("{}", dumps(&serde_json::json!({"seq": folded.seq, "proposals": rows})));
         return Ok(EXIT_OK);
     }
     if proposals.is_empty() {
@@ -864,80 +619,36 @@ pub fn cmd_queue(
     }
     println!("proposals ({})", proposals.len());
     for event in &proposals {
-        let embedded = event
-            .payload
-            .get("event")
-            .cloned()
-            .unwrap_or(Value::Object(Default::default()));
+        let embedded = event.payload.get("event").cloned().unwrap_or(Value::Object(Default::default()));
         let proposed = embedded.get("type").and_then(Value::as_str).unwrap_or("?");
-        let submitter = event
-            .payload
-            .get("author")
-            .and_then(Value::as_str)
-            .unwrap_or("?");
-        let status = if approved.contains(&event.hash) {
-            "approved"
-        } else {
-            "pending"
-        };
-        let summary = super::format::summarize_event(
-            EventType::from_str(proposed).unwrap_or(EventType::RejectedClaim),
-            embedded
-                .get("payload")
-                .unwrap_or(&Value::Object(Default::default())),
-            full,
-        );
+        let submitter = event.payload.get("author").and_then(Value::as_str).unwrap_or("?");
+        let status = if approved.contains(&event.hash) { "approved" } else { "pending" };
+        let summary = super::format::summarize_event(EventType::from_str(proposed).unwrap_or(EventType::RejectedClaim), embedded.get("payload").unwrap_or(&Value::Object(Default::default())), full);
         println!(
             "  seq {:<5} {:<12} {status:<8} {submitter:<6} {proposed:<16} {summary}",
-            event.seq,
-            short(&event.hash, full)
+            event.seq, short(&event.hash, full)
         );
     }
     Ok(EXIT_OK)
 }
 
-pub fn cmd_view(
-    root: Option<&str>,
-    trunk: Option<&str>,
-    reference: &str,
-    ty: Option<&str>,
-    fact_kind: Option<&str>,
-    json: bool,
-    full: bool,
-) -> Result<i32, CliError> {
+pub fn cmd_view(root: Option<&str>, trunk: Option<&str>, reference: &str, ty: Option<&str>, fact_kind: Option<&str>, json: bool, full: bool) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(None);
     let resolved = super::resolve::resolve_ref(&folded, reference, ty, fact_kind, false)?;
     let is_tracked = match &resolved {
         Resolved::Artifact { digest } => {
             let a = &folded.artifacts[digest];
-            a.source_uri
-                .as_ref()
-                .map(|uri| {
-                    folded
-                        .facts
-                        .values()
-                        .any(|f| f.kind == FactKind::Track && &f.claim == uri)
-                })
-                .unwrap_or(false)
+            a.source_uri.as_ref().map(|uri| folded.facts.values().any(|f| f.kind == FactKind::Track && &f.claim == uri)).unwrap_or(false)
         }
         _ => false,
     };
     if json {
         let payload = match &resolved {
-            Resolved::Topic { id } => {
-                super::format::topic_json(&folded.topics[id], &folded, &contract)
-            }
-            Resolved::Belief { digest } => {
-                super::format::belief_json(&folded.beliefs[digest], &folded, &contract)
-            }
+            Resolved::Topic { id } => super::format::topic_json(&folded.topics[id], &folded, &contract),
+            Resolved::Belief { digest } => super::format::belief_json(&folded.beliefs[digest], &folded, &contract),
             Resolved::Artifact { digest } => {
-                let mut p = super::format::artifact_json(
-                    &folded.artifacts[digest],
-                    &folded,
-                    contract.log(),
-                    &contract,
-                );
+                let mut p = super::format::artifact_json(&folded.artifacts[digest], &folded, contract.log(), &contract);
                 if let Value::Object(map) = &mut p {
                     map.insert("tracked".to_string(), serde_json::Value::Bool(is_tracked));
                 }
@@ -952,73 +663,34 @@ pub fn cmd_view(
         return Ok(EXIT_OK);
     }
     match &resolved {
-        Resolved::Topic { id } => println!(
-            "{}",
-            super::format::topic_text(&folded.topics[id], &folded, &contract, full)
-        ),
-        Resolved::Belief { digest } => println!(
-            "{}",
-            super::format::belief_text(
-                &folded.beliefs[digest],
-                &folded,
-                contract.log(),
-                &contract,
-                full
-            )
-        ),
+        Resolved::Topic { id } => println!("{}", super::format::topic_text(&folded.topics[id], &folded, &contract, full)),
+        Resolved::Belief { digest } => println!("{}", super::format::belief_text(&folded.beliefs[digest], &folded, contract.log(), &contract, full)),
         Resolved::Artifact { digest } => {
-            println!(
-                "{}",
-                super::format::artifact_text(
-                    &folded.artifacts[digest],
-                    &folded,
-                    contract.log(),
-                    &contract,
-                    full
-                )
-            );
+            println!("{}", super::format::artifact_text(&folded.artifacts[digest], &folded, contract.log(), &contract, full));
             if is_tracked {
                 println!("  tracked: yes");
             }
         }
         Resolved::Fact { kind, claim_id } => {
             let fact = &folded.facts[&(*kind, claim_id.clone())];
-            println!(
-                "{}",
-                super::format::fact_text(fact, &folded, contract.log(), &contract, full)
-            );
+            println!("{}", super::format::fact_text(fact, &folded, contract.log(), &contract, full));
         }
     }
     Ok(EXIT_OK)
 }
 
-pub fn cmd_links(
-    root: Option<&str>,
-    trunk: Option<&str>,
-    reference: &str,
-    ty: Option<&str>,
-    json: bool,
-    full: bool,
-) -> Result<i32, CliError> {
+pub fn cmd_links(root: Option<&str>, trunk: Option<&str>, reference: &str, ty: Option<&str>, json: bool, full: bool) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(None);
     let resolved = super::resolve::resolve_ref(&folded, reference, ty, None, true)?;
     let anchor = match &resolved {
-        Resolved::Topic { .. } => {
-            return Err(CliError(
-                "links works for a belief, artifact, or fact; use `view` for a topic".into(),
-            ))
-        }
+        Resolved::Topic { .. } => return Err(CliError("links works for a belief, artifact, or fact; use `view` for a topic".into())),
         Resolved::Belief { digest } => digest.clone(),
         Resolved::Artifact { digest } => digest.clone(),
         Resolved::Fact { claim_id, .. } => claim_id.clone(),
     };
     let outgoing: Vec<&Link> = folded.links.iter().filter(|l| l.claim == anchor).collect();
-    let incoming: Vec<&Link> = folded
-        .links
-        .iter()
-        .filter(|l| l.target.hash == anchor)
-        .collect();
+    let incoming: Vec<&Link> = folded.links.iter().filter(|l| l.target.hash == anchor).collect();
     if json {
         let payload = serde_json::json!({
             "seq": folded.seq, "ref": anchor,
@@ -1039,49 +711,29 @@ pub fn cmd_links(
     for link in &outgoing {
         lines.push(format!(
             "    {:<12} -> {}  [{}]  seq {}  \"{}\"",
-            link.relation.as_str(),
-            short(&link.target.hash, full),
-            super::format::link_target_label(&folded, link),
-            link.seq,
-            super::format::span_text(&contract, &link.target, 120)
+            link.relation.as_str(), short(&link.target.hash, full), super::format::link_target_label(&folded, link), link.seq, super::format::span_text(&contract, &link.target, 120)
         ));
     }
     lines.push(format!("  incoming ({})", incoming.len()));
     for link in &incoming {
         lines.push(format!(
             "    {:<12} <- {}  seq {}  \"{}\"",
-            link.relation.as_str(),
-            short(&link.claim, full),
-            link.seq,
-            super::format::span_text(&contract, &link.target, 120)
+            link.relation.as_str(), short(&link.claim, full), link.seq, super::format::span_text(&contract, &link.target, 120)
         ));
     }
     println!("{}", lines.join("\n"));
     Ok(EXIT_OK)
 }
 
-pub fn cmd_show(
-    root: Option<&str>,
-    trunk: Option<&str>,
-    digest: Option<&str>,
-    uri: Option<&str>,
-    out: Option<&str>,
-) -> Result<i32, CliError> {
+pub fn cmd_show(root: Option<&str>, trunk: Option<&str>, digest: Option<&str>, uri: Option<&str>, out: Option<&str>) -> Result<i32, CliError> {
     if digest.is_some() == uri.is_some() {
-        return Err(CliError(
-            "give exactly one of a digest/span or --uri".into(),
-        ));
+        return Err(CliError("give exactly one of a digest/span or --uri".into()));
     }
     let contract = open(&store_root(root, trunk)?);
     let data = if let Some(uri) = uri {
         let folded = contract.fold(None);
         let live = live_arrivals_by_uri(contract.log());
-        let key = super::resolve::uri_key(&live, uri, true)?.ok_or_else(|| {
-            CliError(format!(
-                "no live artifact source matches {}",
-                py_repr_str(uri)
-            ))
-        })?;
+        let key = super::resolve::uri_key(&live, uri, true)?.ok_or_else(|| CliError(format!("no live artifact source matches {}", py_repr_str(uri))))?;
         let head = super::resolve::head_digest(&folded, &live, &key)?;
         super::common::resolve_blob(&contract, &head)?
     } else {
@@ -1093,10 +745,7 @@ pub fn cmd_show(
                 Some(data) => data,
                 None => match contract.resolve(&span.hash) {
                     None => {
-                        return Err(CliError(format!(
-                            "no blob {} in the CAS",
-                            short(&span.hash, false)
-                        )))
+                        return Err(CliError(format!("no blob {} in the CAS", short(&span.hash, false))))
                     }
                     Some(blob) => {
                         return Err(CliError(format!(
@@ -1121,26 +770,17 @@ pub fn cmd_show(
         println!("wrote {} bytes to {out}", data.len());
     } else {
         use std::io::Write;
-        std::io::stdout()
-            .write_all(&data)
-            .map_err(|e| CliError(e.to_string()))?;
+        std::io::stdout().write_all(&data).map_err(|e| CliError(e.to_string()))?;
     }
     Ok(EXIT_OK)
 }
 
-pub fn cmd_diff(
-    root: Option<&str>,
-    trunk: Option<&str>,
-    a: &str,
-    b: &str,
-) -> Result<i32, CliError> {
+pub fn cmd_diff(root: Option<&str>, trunk: Option<&str>, a: &str, b: &str) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let left = super::common::resolve_blob(&contract, a)?;
     let right = super::common::resolve_blob(&contract, b)?;
-    let left_text = String::from_utf8(left)
-        .map_err(|_| CliError("one or both blobs are not UTF-8 text; diff not available".into()))?;
-    let right_text = String::from_utf8(right)
-        .map_err(|_| CliError("one or both blobs are not UTF-8 text; diff not available".into()))?;
+    let left_text = String::from_utf8(left).map_err(|_| CliError("one or both blobs are not UTF-8 text; diff not available".into()))?;
+    let right_text = String::from_utf8(right).map_err(|_| CliError("one or both blobs are not UTF-8 text; diff not available".into()))?;
     let lines = unified_diff(&left_text, &right_text, &short(a, false), &short(b, false));
     if lines.is_empty() {
         println!("no differences");
@@ -1152,12 +792,7 @@ pub fn cmd_diff(
     Ok(EXIT_OK)
 }
 
-pub fn cmd_history(
-    root: Option<&str>,
-    trunk: Option<&str>,
-    uri: &str,
-    full: bool,
-) -> Result<i32, CliError> {
+pub fn cmd_history(root: Option<&str>, trunk: Option<&str>, uri: &str, full: bool) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let mut arrivals: Vec<(String, bonsai_substrate::log::Event)> = Vec::new();
     for event in contract.log().events() {
@@ -1172,62 +807,34 @@ pub fn cmd_history(
     candidates.dedup();
     let mut target = uri.to_string();
     if !candidates.contains(&target) {
-        let suffix_matches: Vec<&String> = candidates
-            .iter()
-            .filter(|u| u.ends_with(&format!("/{target}")))
-            .collect();
+        let suffix_matches: Vec<&String> = candidates.iter().filter(|u| u.ends_with(&format!("/{target}"))).collect();
         if suffix_matches.len() == 1 {
             target = suffix_matches[0].clone();
         } else if suffix_matches.len() > 1 {
-            eprintln!(
-                "{} sources match {}:",
-                suffix_matches.len(),
-                py_repr_str(&uri)
-            );
+            eprintln!("{} sources match {}:", suffix_matches.len(), py_repr_str(&uri));
             for u in &suffix_matches {
                 eprintln!("  {u}");
             }
             return Ok(EXIT_USAGE);
         } else {
-            return Err(CliError(format!(
-                "no recorded source matches {}",
-                py_repr_str(uri)
-            )));
+            return Err(CliError(format!("no recorded source matches {}", py_repr_str(uri))));
         }
     }
     let mut versions: Vec<(u64, String, String, Option<i64>)> = arrivals
         .iter()
         .filter(|(u, _)| u == &target)
-        .map(|(_, e)| {
-            (
-                e.seq,
-                e.created_at.clone(),
-                e.payload["sha256"].as_str().unwrap_or("").to_string(),
-                e.payload.get("size").and_then(Value::as_i64),
-            )
-        })
+        .map(|(_, e)| (e.seq, e.created_at.clone(), e.payload["sha256"].as_str().unwrap_or("").to_string(), e.payload.get("size").and_then(Value::as_i64)))
         .collect();
     versions.sort_by(|a, b| b.cmp(a));
     println!("{target}  ({} versions)", versions.len());
     for (seq, created_at, digest, size) in versions {
-        let size_text = size
-            .map(|s| format!("{s} B"))
-            .unwrap_or_else(|| "-".to_string());
-        println!(
-            "  seq {seq:<5} {created_at}  {size_text:>9}  {}",
-            short(&digest, full)
-        );
+        let size_text = size.map(|s| format!("{s} B")).unwrap_or_else(|| "-".to_string());
+        println!("  seq {seq:<5} {created_at}  {size_text:>9}  {}", short(&digest, full));
     }
     Ok(EXIT_OK)
 }
 
-pub fn cmd_tracked(
-    root: Option<&str>,
-    trunk: Option<&str>,
-    stale: bool,
-    deep: bool,
-    json: bool,
-) -> Result<i32, CliError> {
+pub fn cmd_tracked(root: Option<&str>, trunk: Option<&str>, stale: bool, deep: bool, json: bool) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(None);
     let tracked: Vec<(&String, &bonsai_projection::fold::Fact)> = folded
@@ -1278,9 +885,7 @@ pub fn cmd_tracked(
         let path = path.unwrap();
         row["path"] = serde_json::json!(path.display().to_string());
         if path.is_file() {
-            let digest = bonsai_substrate::identity::sha256_hex(
-                &std::fs::read(&path).map_err(|e| CliError(e.to_string()))?,
-            );
+            let digest = bonsai_substrate::identity::sha256_hex(&std::fs::read(&path).map_err(|e| CliError(e.to_string()))?);
             row["state"] = serde_json::json!(if digest == head { "current" } else { "behind" });
             rows.push(row);
             continue;
@@ -1297,10 +902,7 @@ pub fn cmd_tracked(
         }
         rows.push(row);
     }
-    let selected: Vec<&serde_json::Value> = rows
-        .iter()
-        .filter(|r| !stale || r["state"].as_str() != Some("current"))
-        .collect();
+    let selected: Vec<&serde_json::Value> = rows.iter().filter(|r| !stale || r["state"].as_str() != Some("current")).collect();
     if json {
         println!("{}", dumps(&serde_json::json!({"tracked": selected})));
         return Ok(EXIT_OK);
@@ -1315,43 +917,23 @@ pub fn cmd_tracked(
     }
     println!("tracked ({})", selected.len());
     for row in &selected {
-        let head = row["head"]
-            .as_str()
-            .map(|h| h[..h.len().min(12)].to_string())
-            .unwrap_or_else(|| "-".to_string());
+        let head = row["head"].as_str().map(|h| h[..h.len().min(12)].to_string()).unwrap_or_else(|| "-".to_string());
         let date = row["date"].as_str().unwrap_or("-");
-        println!(
-            "  {:<12} {:<40} {date}  {head}",
-            row["state"].as_str().unwrap_or(""),
-            row["uri"].as_str().unwrap_or("")
-        );
+        println!("  {:<12} {:<40} {date}  {head}", row["state"].as_str().unwrap_or(""), row["uri"].as_str().unwrap_or(""));
         let state = row["state"].as_str().unwrap_or("");
         if state == "moved" {
             println!("      moved to {}", row["path"].as_str().unwrap_or(""));
-            println!(
-                "      re-bind: track {}",
-                row["path"].as_str().unwrap_or("")
-            );
-            println!(
-                "      then:    untrack {} --reason replaced",
-                row["uri"].as_str().unwrap_or("")
-            );
+            println!("      re-bind: track {}", row["path"].as_str().unwrap_or(""));
+            println!("      then:    untrack {} --reason replaced", row["uri"].as_str().unwrap_or(""));
         } else if state == "source-gone" || state == "no-version" {
-            println!(
-                "      stop:    untrack {} --reason false",
-                row["uri"].as_str().unwrap_or("")
-            );
+            println!("      stop:    untrack {} --reason false", row["uri"].as_str().unwrap_or(""));
         }
     }
     Ok(EXIT_OK)
 }
 
 /// Find a file under ``root`` whose bytes hash to ``digest`` (the `moved` state).
-fn find_digest(
-    root: &std::path::Path,
-    digest: &str,
-    exclude: &std::path::Path,
-) -> Option<std::path::PathBuf> {
+fn find_digest(root: &std::path::Path, digest: &str, exclude: &std::path::Path) -> Option<std::path::PathBuf> {
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let entries = std::fs::read_dir(&dir).ok()?;
