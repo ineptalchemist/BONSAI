@@ -28,6 +28,5 @@ checked out) to extend the corpus.
 
 The Rust `conformance.rs` gates replay every scenario against a fresh store and
 diff against the committed golden — one in `bonsai-substrate`, one in
-`bonsai-projection`, one in `bonsai-retrieval` — and the Rust CLI's
-`conformance verify` reproduces every golden byte-for-byte. The implementation
-is correct when no golden drifts.
+`bonsai-projection`, one in `bonsai-retrieval` — run by `cargo test`. The
+implementation is correct when no golden drifts.
