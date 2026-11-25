@@ -178,12 +178,16 @@ impl Contract {
     // --------------------------------------------------- schema & conventions
 
     /// The store-level schema (the one filed at the `_root` topic), if present.
-    /// Ambiguous when two or more schema heads are filed at `_root`.
+    /// A schema tells an agent how best to conceive of and interact with its
+    /// scope — a topic, a Trunk, or a group of topics. Ambiguous when two or
+    /// more schema heads are filed at `_root`.
     pub fn store_schema(&self) -> Result<Option<SchemaFiling>, AmbiguousSchema> {
         store_schema_proj(&self.fold(None))
     }
 
-    /// The single schema filed in a topic (scope = membership), if present.
+    /// The single schema filed in a topic (scope = membership), if present:
+    /// guidance on how best to conceive of and interact with that topic (or the
+    /// group of topics it names).
     pub fn schema_for(&self, topic_id: &str) -> Result<Option<SchemaFiling>, AmbiguousSchema> {
         schema_for_proj(&self.fold(None), topic_id)
     }

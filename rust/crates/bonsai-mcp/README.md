@@ -48,9 +48,10 @@ Register it in `~/.config/opencode/opencode.jsonc`:
   compact summary carries a `schema` pointer (head digest) per topic that has one.
 - `show` — CAS bytes by digest (64 KiB cap; `max_bytes`, `offset`/`length` for a span).
 - `view` — resolve a reference (digest, URI, claim id, topic) to its fold entry.
-- `schema` — the governing reader-guidance schema for a scope: the store `_root` schema by
-  default, or a topic/job schema when `topic` is given. Returns the text, head, and
-  `missing`/`ambiguous` states.
+- `schema` — the schema that governs a scope (a topic, a Trunk, or a group of topics) and
+  tells an agent how best to conceive of and interact with it. The store `_root` schema by
+  default, or a topic (or a group's umbrella topic) when `topic` is given. Returns the text,
+  head, and `missing`/`ambiguous` states.
 - `check` — the schema-convention audit (read-only, model-free): store-wide by default, or
   `topic` to scope to one topic. Findings carry `code`/`severity`/`subject`/`message`.
 - `orient` — one-call session opener: `{ trunk: {policy, topics}, schema, check }`.

@@ -865,7 +865,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Read the governing schema (reader guidance) for a scope: the store-level `_root` schema by default, or a topic/job schema when `topic` is given. Returns the schema text, its head digest, and missing/ambiguous states."
+        description = "Read the schema that governs a scope — a topic, a Trunk, or a group of topics — which tells an agent how best to conceive of and interact with it. Defaults to the store-level `_root` schema; pass `topic` for a topic (or a group's umbrella topic). Returns the schema text, its head digest, and missing/ambiguous states."
     )]
     fn schema(&self, Parameters(p): Parameters<SchemaParams>) -> String {
         match self.with_contract(p.trunk.as_deref(), |c| {
@@ -895,7 +895,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "One-call session orientation: the authority preset, the governing schema, the schema-convention audit, and the topic map. Pass `topic` to scope schema + check to one topic."
+        description = "One-call session orientation: the authority preset, the governing schema (how to conceive of and interact with the scope), the schema-convention audit, and the topic map. Pass `topic` to scope schema + check to one topic."
     )]
     fn orient(&self, Parameters(p): Parameters<OrientParams>) -> String {
         match self.with_contract(p.trunk.as_deref(), |c| {
