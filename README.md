@@ -169,6 +169,7 @@ substrate <- projection <- retrieval <- bonsai
 | `src/pyjson.rs` | Python-compatible JSON output formatting (byte-parity) |
 | `src/main.rs` | the `bonsai` binary |
 | **`rust/crates/bonsai-watch/`** | the event-driven note-mirror watcher (`bonsai-watch`) |
+| **`opencode/`** | optional OpenCode TUI plugin: review and approve the queue in-terminal (outside the workspace, no build step) |
 
 ## CLI
 
