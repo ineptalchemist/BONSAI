@@ -400,6 +400,12 @@ impl Log {
                         format!("{} digest is not in the CAS: {digest}", event_type.as_str()),
                     ));
                 }
+                if self.cas.get(digest).map(|b| b.is_empty()).unwrap_or(false) {
+                    return Some((
+                        RejectReason::ContentEmpty,
+                        format!("{} content must be non-empty", event_type.as_str()),
+                    ));
+                }
                 if payload.get("supersedes").and_then(Value::as_str) == Some(digest) {
                     return Some((
                         RejectReason::SupersedesSelf,

@@ -98,6 +98,7 @@ str_enum!(RejectReason {
     MissingAuthor => "missing-author",
     InvalidPayload => "invalid-payload",
     ContentMissing => "content-missing",
+    ContentEmpty => "content-empty",
     SupersedesSelf => "supersedes-self",
     FactValueRequiresCites => "fact-value-requires-cites",
     FactKindRetired => "fact-kind-retired",
