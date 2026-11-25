@@ -343,3 +343,33 @@ fn error_paths() {
     let missing = c.call("show", json!({ "digest": "deadbeef" }));
     assert_eq!(missing["ok"], false);
 }
+
+#[test]
+fn registry_reloads_when_a_trunk_is_planted() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    // Plant a second Trunk while the server is running: rewrite the registry
+    // to add t2, pointing at a fresh store. Before the fix the server cached
+    // the registry at startup and answered "no Trunk named t2".
+    let base = cfg.parent().unwrap();
+    let store2 = base.join("store2");
+    fs::create_dir_all(&store2).unwrap();
+    let registry = json!({
+        "current": "t1",
+        "trunks": {
+            "t1": base.join("store").display().to_string(),
+            "t2": store2.display().to_string(),
+        },
+    });
+    fs::write(cfg.join("bonsai").join("trunks.json"), registry.to_string()).unwrap();
+
+    let folded = c.call("fold", json!({ "trunk": "t2" }));
+    assert_eq!(folded["ok"], true, "fold t2 should resolve: {folded}");
+    assert_eq!(folded["result"]["counts"]["topics"], 0);
+
+    // Cross-Trunk search now spans the planted Trunk.
+    let r = c.call("search", json!({ "query": "x", "trunk": "all" }));
+    assert_eq!(r["ok"], true);
+}

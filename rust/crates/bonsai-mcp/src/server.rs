@@ -341,28 +341,34 @@ fn append_json(c: &mut Contract, event: &Value, author: &str, extra: Option<Valu
 
 #[derive(Clone)]
 pub struct BonsaiServer {
-    registry: TrunkRegistry,
     author: String,
     contracts: Arc<Mutex<HashMap<String, Contract>>>,
 }
 
 impl BonsaiServer {
     pub fn from_env() -> Result<Self, String> {
-        let registry = TrunkRegistry::load(None)
+        // Load once to fail fast, but do not cache: Trunks are planted and
+        // chopped on disk, so every call re-reads the registry via `registry()`.
+        TrunkRegistry::load(None)
             .map_err(|e| format!("cannot load the Trunk registry: {e}"))?;
         let author = std::env::var("BONSAI_AUTHOR")
             .ok()
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "agent".to_string());
         Ok(BonsaiServer {
-            registry,
             author,
             contracts: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
+    fn registry(&self) -> Result<TrunkRegistry, String> {
+        TrunkRegistry::load(None).map_err(|e| format!("cannot load the Trunk registry: {e}"))
+    }
+
     fn all_trunk_names(&self) -> Vec<String> {
-        self.registry.trunks.keys().cloned().collect()
+        self.registry()
+            .map(|r| r.trunks.keys().cloned().collect())
+            .unwrap_or_default()
     }
 
     fn is_all(trunk: Option<&str>) -> bool {
@@ -370,13 +376,14 @@ impl BonsaiServer {
     }
 
     fn trunk_name(&self, trunk: Option<&str>) -> Result<String, String> {
+        let registry = self.registry()?;
         let name = trunk
             .map(str::to_string)
             .filter(|s| !s.is_empty())
             .or_else(|| std::env::var("BONSAI_TRUNK").ok().filter(|s| !s.is_empty()))
-            .or_else(|| self.registry.current.clone())
+            .or_else(|| registry.current.clone())
             .ok_or_else(|| "no trunk given; pass `trunk` or set BONSAI_TRUNK".to_string())?;
-        if !self.registry.trunks.contains_key(&name) {
+        if !registry.trunks.contains_key(&name) {
             return Err(format!(
                 "no Trunk named {name:?}; run `bonsai climb` to list them"
             ));
@@ -391,7 +398,7 @@ impl BonsaiServer {
     ) -> Result<T, String> {
         let name = self.trunk_name(trunk)?;
         let path: PathBuf = self
-            .registry
+            .registry()?
             .trunks
             .get(&name)
             .cloned()
