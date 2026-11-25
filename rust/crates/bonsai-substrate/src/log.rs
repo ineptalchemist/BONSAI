@@ -126,6 +126,10 @@ pub struct Log {
     preset: &'static str,
     policy: Policy,
     policy_seq: u64,
+    /// Hash of the last on-disk event the in-memory caches reflect. Compared
+    /// against the live head on each write so a second process (the CLI) that
+    /// appends to the same Trunk cannot leave the gate's caches stale.
+    synced_head: Option<String>,
 }
 
 fn utc_timestamp() -> String {
@@ -214,6 +218,7 @@ impl Log {
             preset: Preset::Suggestions.as_str(),
             policy: effective_policy(Preset::Suggestions),
             policy_seq: 0,
+            synced_head: None,
         };
         log.rebuild_state();
         log
@@ -226,6 +231,7 @@ impl Log {
     // ------------------------------------------------------------------ append
 
     pub fn append(&mut self, event: &Value, author: &str) -> AppendResult {
+        self.sync_if_stale();
         match self.gate(event, author) {
             Ok((event_type, payload)) => {
                 let chained = self.chain(event_type, &payload, author);
@@ -238,6 +244,7 @@ impl Log {
 
     /// Whether a write would be accepted, without appending or recording.
     pub fn preflight(&mut self, event: &Value, author: &str) -> Option<Reject> {
+        self.sync_if_stale();
         match self.gate(event, author) {
             Ok(_) => None,
             Err(r) => Some(r),
@@ -252,6 +259,7 @@ impl Log {
         reason: RejectReason,
         detail: Option<&str>,
     ) -> AppendResult {
+        self.sync_if_stale();
         let is_approval = event
             .get("type")
             .and_then(Value::as_str)
@@ -1102,7 +1110,7 @@ impl Log {
 
     // ------------------------------------------------------------ chain writing
 
-    fn chain(&self, event_type: EventType, payload: &Value, author: &str) -> Event {
+    fn chain(&mut self, event_type: EventType, payload: &Value, author: &str) -> Event {
         let head = self.head();
         let seq = head.as_ref().map(|h| h.seq + 1).unwrap_or(1);
         let prev_hash = head.as_ref().map(|h| h.hash.clone()).unwrap_or_default();
@@ -1116,6 +1124,7 @@ impl Log {
             )
             .expect("insert event");
         self.write_anchor(seq, &hash);
+        self.synced_head = Some(hash.clone());
         Event {
             seq,
             event_type,
@@ -1167,6 +1176,17 @@ impl Log {
 
     // ------------------------------------------------------------- derived state
 
+    /// Re-read the on-disk log if another process has appended since the last
+    /// sync, so the gate's caches (topics, artifacts, beliefs, …) can't go
+    /// stale when the CLI and the MCP write to the same Trunk. Reads
+    /// (`events`, `head`) are already fresh; only the caches lag.
+    fn sync_if_stale(&mut self) {
+        let disk_head = self.head().map(|h| h.hash);
+        if disk_head != self.synced_head {
+            self.rebuild_state();
+        }
+    }
+
     fn rebuild_state(&mut self) {
         self.artifacts.clear();
         self.beliefs.clear();
@@ -1186,9 +1206,12 @@ impl Log {
         self.preset = Preset::Suggestions.as_str();
         self.policy = effective_policy(Preset::Suggestions);
         self.policy_seq = 0;
-        for event in self.events() {
+        let events = self.events();
+        let synced_head = events.last().map(|e| e.hash.clone());
+        for event in events {
             self.apply(&event);
         }
+        self.synced_head = synced_head;
     }
 
     fn apply(&mut self, event: &Event) {
