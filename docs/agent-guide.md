@@ -13,7 +13,8 @@ below are about *honesty and order*, not safety of the bytes.
 
 - **Artifact** — a document (bytes in the CAS), with a provenance `kind`:
   `source` (primary material), `note` (commentary), `decision` (records a
-  choice and its reasoning), `schema` (reader guidance for a Trunk/topic/job).
+  choice and its reasoning), `schema` (guidance for conceiving of and
+  interacting with a topic, Trunk, or group of topics).
 - **Belief** — a falsifiable prose claim. Its standing (*substantiated* /
   *hypothesis* / *unsubstantiated*) is derived from live `supports` /
   `contradicts` links, not stored.

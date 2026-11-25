@@ -42,17 +42,19 @@ model; there is no slot layer to reconcile.)
   `rejected-claim`, never dropped.
 - **Artifacts carry a provenance kind** — `source` (primary material), `note`
   (human commentary), `decision` (records a choice and its reasoning),
-  `schema` (agent-authored reader guidance) — optional, per arrival. The kind
+  `schema` (guidance on how best to conceive of and interact with a scope) — optional, per arrival. The kind
   is what keeps "the paper"
   and "your notes about it" distinguishable without splitting tiers. A kind can
   be changed without touching identity: `rekind` appends a kind-carrying arrival
   and the fold takes the latest one (D60), leaving the bytes, digest, links, and
   memberships in place.
-- **A schema's scope is its membership.** The `schema` kind covers both a
-  navigation/instructional map (for a Trunk, a topic, or a job) and a job brief;
-  the document's location says which. The store-level schema is the one linked
-  to the conventional root topic `_root` — a name convention, not a privileged
-  id. A schema is an ordinary artifact otherwise: digest identity, versions
+- **A schema's scope is its membership.** A `schema` tells an agent how best to
+  conceive of and interact with its scope — a topic, a Trunk, or a group of
+  topics (a tree-level map filed under the group's umbrella topic); a per-job
+  brief has the same shape: what the job is for and how to approach it. The
+  document's location says which. The store-level schema is the one linked to
+  the conventional root topic `_root` — a name convention, not a privileged id.
+  A schema is an ordinary artifact otherwise: digest identity, versions
   (`supersedes`), and `rekind` all apply.
 - **Artifact versions form a declared lineage.** An arrival may name the
   version it replaces (`supersedes`); the fold derives the **current** head and
@@ -539,7 +541,7 @@ its scar in the log). It is manual by design — run it at
 checkpoints; the same command on a timer would make it automatic. `--kind`
 classifies new or unclassified documents: `source` for primary material,
 `note` for your own commentary, `decision` for choices and their reasoning, `schema` for
-agent-authored guidance. A changed version inherits its document's kind, so
+guidance on how to conceive of and interact with a scope. A changed version inherits its document's kind, so
 `--kind` no longer re-stamps an already-classified document; `--kind-all`
 forces a kind across every document in the tree, including a kind-only arrival
 for an unchanged file. `arrive` takes `--kind` per file, where it is explicit
