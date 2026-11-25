@@ -123,6 +123,11 @@ export default Plugin.define({
         context.ui.toast.show({ title: "Bonsai", message: "No pending proposals", variant: "success" })
         return
       }
+      try {
+        context.ui.dialog.set({ size: "xlarge" })
+      } catch {
+        // older builds may not expose set(); ignore and use the default size
+      }
       await context.ui.dialog.select({
         title: "Bonsai — review proposals",
         placeholder: "↑/↓ select · Ctrl+A approve · Ctrl+D decline · Esc close",
