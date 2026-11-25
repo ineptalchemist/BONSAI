@@ -404,6 +404,9 @@ mod tests {
     }
 
     #[test]
+    // The 3.141592653589793 row is a deliberate literal that pins CPython's
+    // repr of that exact f64 value, not an approximation of PI.
+    #[allow(clippy::approx_constant)]
     fn float_repr_matches_python() {
         let cases: &[(f64, &str)] = &[
             (0.0, "0.0"),

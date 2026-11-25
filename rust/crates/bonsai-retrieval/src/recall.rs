@@ -278,6 +278,9 @@ mod tests {
     use super::round6;
 
     #[test]
+    // The 3.14159265 / 3.141593 row is a rounding fixture, not an
+    // approximation of PI.
+    #[allow(clippy::approx_constant)]
     fn round6_matches_python() {
         let cases: &[(f64, f64)] = &[
             (2.0000005, 2.000001),
