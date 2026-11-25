@@ -19,6 +19,9 @@ const BIN = process.env.BONSAI_BIN ?? join(homedir(), ".local", "bin", "bonsai")
 const AUTHOR = process.env.BONSAI_REVIEW_AUTHOR ?? "human"
 const DEFAULT_TRUNKS = ["projects", "agents", "system", "research", "personal"]
 const POLL_MS = 60_000
+// Max characters of the proposal excerpt shown in the dialog title; tune down
+// for a narrow terminal (BONSAI_REVIEW_EXCERPT, default 44).
+const EXCERPT_MAX = Math.max(16, Number(process.env.BONSAI_REVIEW_EXCERPT ?? 44))
 
 type Proposal = { trunk: string; hash: string; type: string; excerpt: string }
 
@@ -30,6 +33,14 @@ async function run(args: string[]): Promise<{ ok: boolean; stdout: string; stder
     const err = e as { stdout?: string; stderr?: string }
     return { ok: false, stdout: err.stdout ?? "", stderr: err.stderr ?? String(e) }
   }
+}
+
+/** Truncate at a word boundary with an ellipsis. */
+function clip(s: string, n: number): string {
+  if (s.length <= n) return s
+  const cut = s.slice(0, n)
+  const at = cut.lastIndexOf(" ")
+  return (at > n * 0.6 ? cut.slice(0, at) : cut).trimEnd() + "…"
 }
 
 async function trunks(): Promise<string[]> {
@@ -116,13 +127,9 @@ export default Plugin.define({
         title: "Bonsai — review proposals",
         placeholder: "↑/↓ select · Ctrl+A approve · Ctrl+D decline · Esc close",
         options: items.map((it) => {
-          const text = it.excerpt
-            ? it.excerpt.length > 100
-              ? it.excerpt.slice(0, 100) + "…"
-              : it.excerpt
-            : `(${it.type})`
+          const text = it.excerpt ? clip(it.excerpt, EXCERPT_MAX) : `(${it.type})`
           return {
-            title: `${text}  [${it.trunk} ${it.hash.slice(0, 8)}]`,
+            title: `${text}  [${it.trunk} ${it.hash.slice(0, 4)}]`,
             value: it,
           }
         }),
