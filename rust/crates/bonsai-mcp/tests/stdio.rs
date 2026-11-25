@@ -175,6 +175,22 @@ fn agent_write_becomes_a_proposal() {
 }
 
 #[test]
+fn agent_topic_lands_directly() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "agent");
+    c.init();
+
+    // topic-create is a direct agent write under the default preset — not
+    // gated; it is surfaced for review via the review surface instead.
+    let t = c.call("topic", json!({ "id": "new-topic", "name": "New" }));
+    assert_eq!(t["result"]["accepted"], true);
+
+    let folded = c.call("fold", json!({}));
+    let topics = folded["result"]["topics"].as_array().unwrap();
+    assert!(topics.iter().any(|tp| tp["id"] == "new-topic"));
+}
+
+#[test]
 fn arrive_autosupersedes_same_uri() {
     let cfg = temp_trunk();
     let mut c = Client::new(&cfg, "human");

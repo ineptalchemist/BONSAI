@@ -8,7 +8,7 @@
     "fpdoc2": "Another doc."
   },
   "steps": [
-    {"label": "r0", "author": "agent", "event": {"type": "topic-create", "payload": {"id": "t-x"}}, "expect": {"reject": "forbidden"}},
+    {"label": "r0", "author": "agent", "event": {"type": "topic-create", "payload": {"id": "t-x"}}, "expect": "accept"},
     {"label": "ps1", "author": "human", "event": {"type": "policy-set", "payload": {"agent": "first-party"}}, "expect": "accept"},
     {"label": "a1", "author": "agent", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:fpdoc", "source_uri": "vault/fp.md", "kind": "note"}}, "expect": "accept"},
     {"label": "b1", "author": "agent", "event": {"type": "belief-added", "payload": {"sha256": "$blob:fpbel"}}, "expect": "accept"},
@@ -20,6 +20,7 @@
     {"label": "r3", "author": "agent", "event": {"type": "policy-set", "payload": {"agent": "forbidden"}}, "expect": {"reject": "approval-required"}},
     {"label": "ps2", "author": "root", "event": {"type": "policy-set", "payload": {"agent": "forbidden"}}, "expect": "accept"},
     {"label": "r4", "author": "agent", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:fpdoc2", "source_uri": "vault/fp2.md"}}, "expect": {"reject": "forbidden"}},
+    {"label": "r4b", "author": "agent", "event": {"type": "topic-create", "payload": {"id": "t-y"}}, "expect": {"reject": "forbidden"}},
     {"label": "r5", "author": "agent", "event": {"type": "fact-added", "payload": {"claim": "x", "kind": "choice", "value": "y", "reasonText": "z"}}, "expect": {"reject": "forbidden"}},
     {"label": "ps3", "author": "root", "event": {"type": "policy-set", "payload": {"agent": "suggestions"}}, "expect": "accept"},
     {"label": "r6", "author": "agent", "event": {"type": "artifact-arrived", "payload": {"sha256": "$blob:fpdoc2", "source_uri": "vault/fp2.md"}}, "expect": {"reject": "approval-required"}},

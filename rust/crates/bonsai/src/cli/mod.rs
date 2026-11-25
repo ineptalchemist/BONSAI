@@ -199,6 +199,10 @@ pub enum Command {
         #[arg(long)]
         full: bool,
     },
+    ReviewTopics {
+        #[arg(long)]
+        json: bool,
+    },
     Edges {
         topic: Option<String>,
         #[arg(long)]
@@ -415,6 +419,7 @@ fn dispatch(cli: Cli) -> Result<i32, CliError> {
         Log { tail, full } => read::cmd_log(root, trunk, tail, full),
         Names { name, json } => read::cmd_names(root, trunk, name.as_deref(), json),
         Topics { json, full } => read::cmd_topics(root, trunk, json, full),
+        ReviewTopics { json } => read::cmd_review_topics(root, trunk, json),
         Search {
             query,
             only,

@@ -80,6 +80,9 @@ fn build_default_policy() -> Policy {
     p.insert(key(Agent, ArtifactArrived), REQUIRE_APPROVAL);
     p.insert(key(Agent, BeliefAdded), REQUIRE_APPROVAL);
     p.insert(key(Agent, Link), REQUIRE_APPROVAL);
+    // topic-create is a direct agent write (not gated): the review surface is
+    // the notify/prompt, so automation is not blocked by the topic index.
+    p.insert(key(Agent, TopicCreate), ALLOW);
     p.insert(key_disc(Agent, Edge, EdgeRelation::SeeAlso.as_str()), REQUIRE_APPROVAL);
     p.insert(key_disc(Agent, FactAdded, FactKind::Membership.as_str()), REQUIRE_APPROVAL);
     p.insert(key_disc(Agent, FactReplaced, FactKind::Membership.as_str()), REQUIRE_APPROVAL);
@@ -94,10 +97,11 @@ fn build_default_policy() -> Policy {
 }
 
 /// The agent rows a preset may move. Everything else is pinned.
-pub const RELAXABLE_KEYS: [PolicyKey; 12] = [
+pub const RELAXABLE_KEYS: [PolicyKey; 13] = [
     key(Agent, EventType::ArtifactArrived),
     key(Agent, EventType::BeliefAdded),
     key(Agent, EventType::Link),
+    key(Agent, EventType::TopicCreate),
     key_disc(Agent, EventType::Edge, EdgeRelation::SeeAlso.as_str()),
     key_disc(Agent, EventType::Edge, EdgeRelation::Subtopic.as_str()),
     key_disc(Agent, EventType::FactAdded, FactKind::Membership.as_str()),

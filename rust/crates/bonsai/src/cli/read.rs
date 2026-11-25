@@ -348,6 +348,46 @@ pub fn cmd_topics(root: Option<&str>, trunk: Option<&str>, json: bool, full: boo
     Ok(EXIT_OK)
 }
 
+/// List topics an agent created, as a review surface: the notify/prompt for
+/// direct topic creation. Read-only; the human reviews and renames/withdraws.
+pub fn cmd_review_topics(root: Option<&str>, trunk: Option<&str>, json: bool) -> Result<i32, CliError> {
+    let contract = open(&store_root(root, trunk)?);
+    let folded = contract.fold(None);
+    let mut rows: Vec<(u64, String, Option<String>, bool)> = Vec::new();
+    for event in contract.log().events() {
+        if event.event_type == EventType::TopicCreate && event.author == "agent" {
+            let id = event.payload.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+            let name = folded.topics.get(&id).and_then(|t| t.name.clone());
+            let live = folded.topics.contains_key(&id);
+            rows.push((event.seq, id, name, live));
+        }
+    }
+    rows.sort_by_key(|(seq, _, _, _)| *seq);
+
+    if json {
+        let topics: Vec<serde_json::Value> = rows
+            .iter()
+            .map(|(seq, id, name, live)| serde_json::json!({"seq": seq, "id": id, "name": name, "live": live}))
+            .collect();
+        println!("{}", dumps(&serde_json::json!({"seq": folded.seq, "topics": topics})));
+        return Ok(EXIT_OK);
+    }
+
+    if rows.is_empty() {
+        println!("no agent-created topics");
+        return Ok(EXIT_OK);
+    }
+    println!("agent-created topics ({}):", rows.len());
+    for (seq, id, name, live) in &rows {
+        let status = if *live { "live" } else { "withdrawn" };
+        match name {
+            Some(n) => println!("  {seq:<6} {status:<9} {id}  \"{n}\""),
+            None => println!("  {seq:<6} {status:<9} {id}"),
+        }
+    }
+    Ok(EXIT_OK)
+}
+
 pub fn cmd_search(
     root: Option<&str>, trunk: Option<&str>, query: &str,
     only: Vec<String>, origin: Vec<String>, approved: bool, unapproved: bool,

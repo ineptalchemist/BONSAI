@@ -1,70 +1,437 @@
 {
-  "checkpoint": {
-    "json": "{\"fold\":{\"artifacts\":{\"11ccc416bde3d89f57a086dca686a396fe37db13fc41879a71d9b40a443e8769\":{\"author\":\"agent\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":3,\"size\":null,\"source_uri\":\"vault/fp.md\",\"supersedes\":null},\"6c16e3cc636cca932d2c7335c5ff99393894cdbca3258ed4ff180c7cb2da2f9a\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":7,\"size\":null,\"source_uri\":\"vault/h.md\",\"supersedes\":null}},\"batch_counts\":{},\"beliefs\":{},\"facts\":[],\"links\":[],\"membership\":{},\"misc\":[\"11ccc416bde3d89f57a086dca686a396fe37db13fc41879a71d9b40a443e8769\",\"6c16e3cc636cca932d2c7335c5ff99393894cdbca3258ed4ff180c7cb2da2f9a\"],\"names\":{},\"provenance\":{\"artifact:11ccc416bde3d89f57a086dca686a396fe37db13fc41879a71d9b40a443e8769\":{\"approved_by\":null,\"authority\":\"direct\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"agent\",\"proposal\":null,\"role\":null},\"artifact:6c16e3cc636cca932d2c7335c5ff99393894cdbca3258ed4ff180c7cb2da2f9a\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null}},\"scars\":[],\"sensitivity\":{},\"seq\":17,\"topics\":{}},\"head_hash\":\"ae8f6743aa62f52b4bba8a11ac6fb3442b4160a0aed44a5bd7172b9dd177c6ba\",\"seq\":17}",
-    "sha256": "548d289ad548349c7ae3c9156553542cf53fb6e8e43d2d0fb36065e21563fb22"
-  },
-  "checkpoint_verifies": true,
-  "fold": {
-    "artifacts": {
-      "11ccc416bde3d89f57a086dca686a396fe37db13fc41879a71d9b40a443e8769": {
+  "scenario": "policy",
+  "steps": [
+    {
+      "label": "r0",
+      "outcome": "accept",
+      "event": {
+        "seq": 1,
+        "type": "topic-create",
+        "payload": {
+          "id": "t-x"
+        },
         "author": "agent",
-        "current": true,
-        "kind": "note",
-        "mime": null,
-        "seq": 3,
-        "size": null,
-        "source_uri": "vault/fp.md",
-        "supersedes": null
-      },
-      "6c16e3cc636cca932d2c7335c5ff99393894cdbca3258ed4ff180c7cb2da2f9a": {
-        "author": "human",
-        "current": true,
-        "kind": "note",
-        "mime": null,
-        "seq": 7,
-        "size": null,
-        "source_uri": "vault/h.md",
-        "supersedes": null
+        "prev_hash": "",
+        "hash": "cf16fd04bc1e948d5d91fb42c83eaba54264b75abc7dd6c23f23320e7ea1bc8c"
       }
     },
-    "batch_counts": {},
-    "beliefs": {},
-    "facts": [],
-    "links": [],
+    {
+      "label": "ps1",
+      "outcome": "accept",
+      "event": {
+        "seq": 2,
+        "type": "policy-set",
+        "payload": {
+          "agent": "first-party"
+        },
+        "author": "human",
+        "prev_hash": "cf16fd04bc1e948d5d91fb42c83eaba54264b75abc7dd6c23f23320e7ea1bc8c",
+        "hash": "1e4471d317a3a79def2d5ac60b1e219c415862f3fa0bc3dc1de4cef1c074cb66"
+      }
+    },
+    {
+      "label": "a1",
+      "outcome": "accept",
+      "event": {
+        "seq": 3,
+        "type": "artifact-arrived",
+        "payload": {
+          "sha256": "11ccc416bde3d89f57a086dca686a396fe37db13fc41879a71d9b40a443e8769",
+          "source_uri": "vault/fp.md",
+          "kind": "note"
+        },
+        "author": "agent",
+        "prev_hash": "1e4471d317a3a79def2d5ac60b1e219c415862f3fa0bc3dc1de4cef1c074cb66",
+        "hash": "8d8fe34000c5dd371f79fe11dbf393a9f546828a152b7a8a76b991812be71a31"
+      }
+    },
+    {
+      "label": "b1",
+      "outcome": "accept",
+      "event": {
+        "seq": 4,
+        "type": "belief-added",
+        "payload": {
+          "sha256": "b034dcdb23cb3d80c16251f4e51d8df619a95c9af3cceca0118d88680a485eae"
+        },
+        "author": "agent",
+        "prev_hash": "8d8fe34000c5dd371f79fe11dbf393a9f546828a152b7a8a76b991812be71a31",
+        "hash": "723eb741fcb2b79f8092e4dec26c37465eb10939a7435a12829baa41804a7449"
+      }
+    },
+    {
+      "label": "w1",
+      "outcome": "accept",
+      "event": {
+        "seq": 5,
+        "type": "withdraw",
+        "payload": {
+          "target": "723eb741fcb2b79f8092e4dec26c37465eb10939a7435a12829baa41804a7449",
+          "reason": "replaced"
+        },
+        "author": "agent",
+        "prev_hash": "723eb741fcb2b79f8092e4dec26c37465eb10939a7435a12829baa41804a7449",
+        "hash": "f852451f0eb8a9735546afc217b819ed595b0ada3647acc6903f56087926bc43"
+      }
+    },
+    {
+      "label": "r1",
+      "outcome": "reject",
+      "reason": "withdraw-target-invalid",
+      "detail": "a policy-set is not revocable: withdrawal is monotonic, and the audit scar stays",
+      "rejected_claim": {
+        "seq": 6,
+        "type": "rejected-claim",
+        "payload": {
+          "author": "agent",
+          "event": {
+            "payload": {
+              "reason": "replaced",
+              "target": "1e4471d317a3a79def2d5ac60b1e219c415862f3fa0bc3dc1de4cef1c074cb66"
+            },
+            "type": "withdraw"
+          },
+          "reason": "withdraw-target-invalid"
+        },
+        "author": "root",
+        "prev_hash": "f852451f0eb8a9735546afc217b819ed595b0ada3647acc6903f56087926bc43",
+        "hash": "f4123cf612624a75213e1f5e6682b85722507ec0eb559a2b0871c6ac8655da21"
+      }
+    },
+    {
+      "label": "h1",
+      "outcome": "accept",
+      "event": {
+        "seq": 7,
+        "type": "artifact-arrived",
+        "payload": {
+          "sha256": "6c16e3cc636cca932d2c7335c5ff99393894cdbca3258ed4ff180c7cb2da2f9a",
+          "source_uri": "vault/h.md",
+          "kind": "note"
+        },
+        "author": "human",
+        "prev_hash": "f4123cf612624a75213e1f5e6682b85722507ec0eb559a2b0871c6ac8655da21",
+        "hash": "3d0482576823799ffec525c23497e3c7543e0c90b13471126e17ba60063ac104"
+      }
+    },
+    {
+      "label": "r2",
+      "outcome": "reject",
+      "reason": "target-not-owned",
+      "detail": "an agent may supersede only its own content: 6c16e3cc636c is not agent-authored",
+      "rejected_claim": {
+        "seq": 8,
+        "type": "rejected-claim",
+        "payload": {
+          "author": "agent",
+          "event": {
+            "payload": {
+              "sha256": "b983e710c759e24b9c84e6fdac1ea28d6086c0b25abfd428d86e9be7889fc392",
+              "source_uri": "vault/h.md",
+              "supersedes": "6c16e3cc636cca932d2c7335c5ff99393894cdbca3258ed4ff180c7cb2da2f9a"
+            },
+            "type": "artifact-arrived"
+          },
+          "reason": "target-not-owned"
+        },
+        "author": "root",
+        "prev_hash": "3d0482576823799ffec525c23497e3c7543e0c90b13471126e17ba60063ac104",
+        "hash": "e39e78d9dbde65857a3b0c7c27c3304d5e7a716214fb1c910a0526acb61d1d63"
+      }
+    },
+    {
+      "label": "r2b",
+      "outcome": "reject",
+      "reason": "target-not-owned",
+      "detail": "an agent may withdraw only its own writes: 3d0482576823 is 'human'",
+      "rejected_claim": {
+        "seq": 9,
+        "type": "rejected-claim",
+        "payload": {
+          "author": "agent",
+          "event": {
+            "payload": {
+              "reason": "replaced",
+              "target": "3d0482576823799ffec525c23497e3c7543e0c90b13471126e17ba60063ac104"
+            },
+            "type": "withdraw"
+          },
+          "reason": "target-not-owned"
+        },
+        "author": "root",
+        "prev_hash": "e39e78d9dbde65857a3b0c7c27c3304d5e7a716214fb1c910a0526acb61d1d63",
+        "hash": "3fbf6f1ac2d6aca1cbd3d4dcf931871ab7fd0f02c7af7aaf5dd314e88fa8e3a9"
+      }
+    },
+    {
+      "label": "r3",
+      "outcome": "reject",
+      "reason": "approval-required",
+      "detail": "policy-set by 'agent' requires approval; resubmit as human",
+      "rejected_claim": {
+        "seq": 10,
+        "type": "rejected-claim",
+        "payload": {
+          "author": "agent",
+          "event": {
+            "payload": {
+              "agent": "forbidden"
+            },
+            "type": "policy-set"
+          },
+          "reason": "approval-required"
+        },
+        "author": "root",
+        "prev_hash": "3fbf6f1ac2d6aca1cbd3d4dcf931871ab7fd0f02c7af7aaf5dd314e88fa8e3a9",
+        "hash": "c79a373dfe1838b1f307e05adb7c2494814884ddee714437b869a4da1ff52af1"
+      }
+    },
+    {
+      "label": "ps2",
+      "outcome": "accept",
+      "event": {
+        "seq": 11,
+        "type": "policy-set",
+        "payload": {
+          "agent": "forbidden"
+        },
+        "author": "root",
+        "prev_hash": "c79a373dfe1838b1f307e05adb7c2494814884ddee714437b869a4da1ff52af1",
+        "hash": "7ea032bfb6181cf076a185524356815f01116ccce57b965394873a341741fc39"
+      }
+    },
+    {
+      "label": "r4",
+      "outcome": "reject",
+      "reason": "forbidden",
+      "detail": "actor 'agent' may not write artifact-arrived",
+      "rejected_claim": {
+        "seq": 12,
+        "type": "rejected-claim",
+        "payload": {
+          "author": "agent",
+          "event": {
+            "payload": {
+              "sha256": "9fc0830c54e8a5b517e17479380ea8079eb1bb36879839eb9d78ee51e5bd6103",
+              "source_uri": "vault/fp2.md"
+            },
+            "type": "artifact-arrived"
+          },
+          "reason": "forbidden"
+        },
+        "author": "root",
+        "prev_hash": "7ea032bfb6181cf076a185524356815f01116ccce57b965394873a341741fc39",
+        "hash": "dd853547abe9c7ac78f57a7d572de87d7b6fc41709a5d31ead49be8a53398031"
+      }
+    },
+    {
+      "label": "r4b",
+      "outcome": "reject",
+      "reason": "forbidden",
+      "detail": "actor 'agent' may not write topic-create",
+      "rejected_claim": {
+        "seq": 13,
+        "type": "rejected-claim",
+        "payload": {
+          "author": "agent",
+          "event": {
+            "payload": {
+              "id": "t-y"
+            },
+            "type": "topic-create"
+          },
+          "reason": "forbidden"
+        },
+        "author": "root",
+        "prev_hash": "dd853547abe9c7ac78f57a7d572de87d7b6fc41709a5d31ead49be8a53398031",
+        "hash": "6201cae572ec40be5cae5d89a969c9ead6327f91d42776cc52fcd3c78512d7cc"
+      }
+    },
+    {
+      "label": "r5",
+      "outcome": "reject",
+      "reason": "forbidden",
+      "detail": "actor 'agent' may not write fact-added",
+      "rejected_claim": {
+        "seq": 14,
+        "type": "rejected-claim",
+        "payload": {
+          "author": "agent",
+          "event": {
+            "payload": {
+              "claim": "x",
+              "kind": "choice",
+              "reasonText": "z",
+              "value": "y"
+            },
+            "type": "fact-added"
+          },
+          "reason": "forbidden"
+        },
+        "author": "root",
+        "prev_hash": "6201cae572ec40be5cae5d89a969c9ead6327f91d42776cc52fcd3c78512d7cc",
+        "hash": "fbd0df4584d88714ef7883fc67f3008f18f7c51c5249ab8cfb05d3fddfa5f6a6"
+      }
+    },
+    {
+      "label": "ps3",
+      "outcome": "accept",
+      "event": {
+        "seq": 15,
+        "type": "policy-set",
+        "payload": {
+          "agent": "suggestions"
+        },
+        "author": "root",
+        "prev_hash": "fbd0df4584d88714ef7883fc67f3008f18f7c51c5249ab8cfb05d3fddfa5f6a6",
+        "hash": "75e954db01393e8df6d294d3d2ade3e800f76357c0954b00da2dfa37e10a9732"
+      }
+    },
+    {
+      "label": "r6",
+      "outcome": "reject",
+      "reason": "approval-required",
+      "detail": "artifact-arrived by 'agent' requires approval; resubmit as human",
+      "rejected_claim": {
+        "seq": 16,
+        "type": "rejected-claim",
+        "payload": {
+          "author": "agent",
+          "event": {
+            "payload": {
+              "sha256": "9fc0830c54e8a5b517e17479380ea8079eb1bb36879839eb9d78ee51e5bd6103",
+              "source_uri": "vault/fp2.md"
+            },
+            "type": "artifact-arrived"
+          },
+          "reason": "approval-required"
+        },
+        "author": "root",
+        "prev_hash": "75e954db01393e8df6d294d3d2ade3e800f76357c0954b00da2dfa37e10a9732",
+        "hash": "c9f8ac41028a391714e9ac9a90143ad42cb075d5d8ee1a15f5da594b73132388"
+      }
+    },
+    {
+      "label": "r7",
+      "outcome": "reject",
+      "reason": "invalid-payload",
+      "detail": "payload has unexpected key(s): extra",
+      "rejected_claim": {
+        "seq": 17,
+        "type": "rejected-claim",
+        "payload": {
+          "author": "root",
+          "event": {
+            "payload": {
+              "agent": "forbidden",
+              "extra": 1
+            },
+            "type": "policy-set"
+          },
+          "reason": "invalid-payload"
+        },
+        "author": "root",
+        "prev_hash": "c9f8ac41028a391714e9ac9a90143ad42cb075d5d8ee1a15f5da594b73132388",
+        "hash": "42e4665f60386efdb70f2d97e2a474421df64675b2eed48a28b03885f46fe64b"
+      }
+    },
+    {
+      "label": "r8",
+      "outcome": "reject",
+      "reason": "invalid-payload",
+      "detail": "agent must be one of: forbidden, suggestions, first-party",
+      "rejected_claim": {
+        "seq": 18,
+        "type": "rejected-claim",
+        "payload": {
+          "author": "root",
+          "event": {
+            "payload": {
+              "agent": "open"
+            },
+            "type": "policy-set"
+          },
+          "reason": "invalid-payload"
+        },
+        "author": "root",
+        "prev_hash": "42e4665f60386efdb70f2d97e2a474421df64675b2eed48a28b03885f46fe64b",
+        "hash": "d1e27aef08a7df08827b696ecb2eeeee34425a55d171ea2ec8df1b08d30cdb19"
+      }
+    }
+  ],
+  "head": "d1e27aef08a7df08827b696ecb2eeeee34425a55d171ea2ec8df1b08d30cdb19",
+  "verify": true,
+  "fold": {
+    "seq": 18,
+    "topics": {
+      "t-x": {
+        "name": null,
+        "subtopics": [],
+        "see_also": []
+      }
+    },
     "membership": {},
+    "artifacts": {
+      "6c16e3cc636cca932d2c7335c5ff99393894cdbca3258ed4ff180c7cb2da2f9a": {
+        "size": null,
+        "mime": null,
+        "source_uri": "vault/h.md",
+        "kind": "note",
+        "author": "human",
+        "seq": 7,
+        "supersedes": null,
+        "current": true
+      },
+      "11ccc416bde3d89f57a086dca686a396fe37db13fc41879a71d9b40a443e8769": {
+        "size": null,
+        "mime": null,
+        "source_uri": "vault/fp.md",
+        "kind": "note",
+        "author": "agent",
+        "seq": 3,
+        "supersedes": null,
+        "current": true
+      }
+    },
+    "beliefs": {},
+    "scars": [],
+    "links": [],
+    "facts": [],
+    "names": {},
+    "sensitivity": {},
     "misc": [
       "11ccc416bde3d89f57a086dca686a396fe37db13fc41879a71d9b40a443e8769",
       "6c16e3cc636cca932d2c7335c5ff99393894cdbca3258ed4ff180c7cb2da2f9a"
     ],
-    "names": {},
     "provenance": {
       "artifact:11ccc416bde3d89f57a086dca686a396fe37db13fc41879a71d9b40a443e8769": {
-        "approved_by": null,
+        "origin": "agent",
         "authority": "direct",
+        "approved_by": null,
+        "proposal": null,
         "batch": null,
         "batch_size": null,
-        "note": null,
-        "origin": "agent",
-        "proposal": null,
-        "role": null
+        "role": null,
+        "note": null
       },
       "artifact:6c16e3cc636cca932d2c7335c5ff99393894cdbca3258ed4ff180c7cb2da2f9a": {
-        "approved_by": null,
+        "origin": "human",
         "authority": "human",
+        "approved_by": null,
+        "proposal": null,
         "batch": null,
         "batch_size": null,
-        "note": null,
-        "origin": "human",
-        "proposal": null,
-        "role": null
+        "role": null,
+        "note": null
       }
     },
-    "scars": [],
-    "sensitivity": {},
-    "seq": 17,
-    "topics": {}
+    "batch_counts": {}
   },
-  "head": "ae8f6743aa62f52b4bba8a11ac6fb3442b4160a0aed44a5bd7172b9dd177c6ba",
+  "checkpoint": {
+    "sha256": "5d55359e9b25670810ab3a0f3b1409b614f1dae7aa1fcdc3f6de5dfcc892a39d",
+    "json": "{\"fold\":{\"artifacts\":{\"11ccc416bde3d89f57a086dca686a396fe37db13fc41879a71d9b40a443e8769\":{\"author\":\"agent\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":3,\"size\":null,\"source_uri\":\"vault/fp.md\",\"supersedes\":null},\"6c16e3cc636cca932d2c7335c5ff99393894cdbca3258ed4ff180c7cb2da2f9a\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":7,\"size\":null,\"source_uri\":\"vault/h.md\",\"supersedes\":null}},\"batch_counts\":{},\"beliefs\":{},\"facts\":[],\"links\":[],\"membership\":{},\"misc\":[\"11ccc416bde3d89f57a086dca686a396fe37db13fc41879a71d9b40a443e8769\",\"6c16e3cc636cca932d2c7335c5ff99393894cdbca3258ed4ff180c7cb2da2f9a\"],\"names\":{},\"provenance\":{\"artifact:11ccc416bde3d89f57a086dca686a396fe37db13fc41879a71d9b40a443e8769\":{\"approved_by\":null,\"authority\":\"direct\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"agent\",\"proposal\":null,\"role\":null},\"artifact:6c16e3cc636cca932d2c7335c5ff99393894cdbca3258ed4ff180c7cb2da2f9a\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null}},\"scars\":[],\"sensitivity\":{},\"seq\":18,\"topics\":{\"t-x\":{\"name\":null,\"see_also\":[],\"subtopics\":[]}}},\"head_hash\":\"d1e27aef08a7df08827b696ecb2eeeee34425a55d171ea2ec8df1b08d30cdb19\",\"seq\":18}"
+  },
+  "checkpoint_verifies": true,
   "prefix_folds": [],
   "queries": [
     {
@@ -126,360 +493,13 @@
       ]
     }
   ],
-  "scenario": "policy",
-  "steps": [
-    {
-      "detail": "actor 'agent' may not write topic-create",
-      "label": "r0",
-      "outcome": "reject",
-      "reason": "forbidden",
-      "rejected_claim": {
-        "author": "root",
-        "hash": "a987d6b011d2612990d41c094712ecdfdbc5eb6ea87ee0f97fdb4db039695f8f",
-        "payload": {
-          "author": "agent",
-          "event": {
-            "payload": {
-              "id": "t-x"
-            },
-            "type": "topic-create"
-          },
-          "reason": "forbidden"
-        },
-        "prev_hash": "",
-        "seq": 1,
-        "type": "rejected-claim"
-      }
-    },
-    {
-      "event": {
-        "author": "human",
-        "hash": "d7e22ea75a489ba2e8ea6822474672f4f4b3c3ef96b55069bb3951d7b883c7e9",
-        "payload": {
-          "agent": "first-party"
-        },
-        "prev_hash": "a987d6b011d2612990d41c094712ecdfdbc5eb6ea87ee0f97fdb4db039695f8f",
-        "seq": 2,
-        "type": "policy-set"
-      },
-      "label": "ps1",
-      "outcome": "accept"
-    },
-    {
-      "event": {
-        "author": "agent",
-        "hash": "076c6b606b540afdc5537b00a8f91e1ab34cf7e63e5ec96cce1870b8dbd42eaf",
-        "payload": {
-          "kind": "note",
-          "sha256": "11ccc416bde3d89f57a086dca686a396fe37db13fc41879a71d9b40a443e8769",
-          "source_uri": "vault/fp.md"
-        },
-        "prev_hash": "d7e22ea75a489ba2e8ea6822474672f4f4b3c3ef96b55069bb3951d7b883c7e9",
-        "seq": 3,
-        "type": "artifact-arrived"
-      },
-      "label": "a1",
-      "outcome": "accept"
-    },
-    {
-      "event": {
-        "author": "agent",
-        "hash": "600d0fd65e7fc26e97323c731a4403db5179acf759df07580cfed2557a8d40c0",
-        "payload": {
-          "sha256": "b034dcdb23cb3d80c16251f4e51d8df619a95c9af3cceca0118d88680a485eae"
-        },
-        "prev_hash": "076c6b606b540afdc5537b00a8f91e1ab34cf7e63e5ec96cce1870b8dbd42eaf",
-        "seq": 4,
-        "type": "belief-added"
-      },
-      "label": "b1",
-      "outcome": "accept"
-    },
-    {
-      "event": {
-        "author": "agent",
-        "hash": "e0474f75f3521b6069231d12a6d679b3daa2fda8ff00c1937c498c80beed9d8e",
-        "payload": {
-          "reason": "replaced",
-          "target": "600d0fd65e7fc26e97323c731a4403db5179acf759df07580cfed2557a8d40c0"
-        },
-        "prev_hash": "600d0fd65e7fc26e97323c731a4403db5179acf759df07580cfed2557a8d40c0",
-        "seq": 5,
-        "type": "withdraw"
-      },
-      "label": "w1",
-      "outcome": "accept"
-    },
-    {
-      "detail": "a policy-set is not revocable: withdrawal is monotonic, and the audit scar stays",
-      "label": "r1",
-      "outcome": "reject",
-      "reason": "withdraw-target-invalid",
-      "rejected_claim": {
-        "author": "root",
-        "hash": "7db6ba836d688e69e0f6682e6968cde1352642d01b158eb738b0b0337514e680",
-        "payload": {
-          "author": "agent",
-          "event": {
-            "payload": {
-              "reason": "replaced",
-              "target": "d7e22ea75a489ba2e8ea6822474672f4f4b3c3ef96b55069bb3951d7b883c7e9"
-            },
-            "type": "withdraw"
-          },
-          "reason": "withdraw-target-invalid"
-        },
-        "prev_hash": "e0474f75f3521b6069231d12a6d679b3daa2fda8ff00c1937c498c80beed9d8e",
-        "seq": 6,
-        "type": "rejected-claim"
-      }
-    },
-    {
-      "event": {
-        "author": "human",
-        "hash": "a9fb41145e6b5f7c742122b3473f9c712ae41b1cd78e0f5eaee963165c645721",
-        "payload": {
-          "kind": "note",
-          "sha256": "6c16e3cc636cca932d2c7335c5ff99393894cdbca3258ed4ff180c7cb2da2f9a",
-          "source_uri": "vault/h.md"
-        },
-        "prev_hash": "7db6ba836d688e69e0f6682e6968cde1352642d01b158eb738b0b0337514e680",
-        "seq": 7,
-        "type": "artifact-arrived"
-      },
-      "label": "h1",
-      "outcome": "accept"
-    },
-    {
-      "detail": "an agent may supersede only its own content: 6c16e3cc636c is not agent-authored",
-      "label": "r2",
-      "outcome": "reject",
-      "reason": "target-not-owned",
-      "rejected_claim": {
-        "author": "root",
-        "hash": "ff08891a9a7b4a1db4f3dccd9b3a271588cb2ac56d6d71e505bb7e2b703037f2",
-        "payload": {
-          "author": "agent",
-          "event": {
-            "payload": {
-              "sha256": "b983e710c759e24b9c84e6fdac1ea28d6086c0b25abfd428d86e9be7889fc392",
-              "source_uri": "vault/h.md",
-              "supersedes": "6c16e3cc636cca932d2c7335c5ff99393894cdbca3258ed4ff180c7cb2da2f9a"
-            },
-            "type": "artifact-arrived"
-          },
-          "reason": "target-not-owned"
-        },
-        "prev_hash": "a9fb41145e6b5f7c742122b3473f9c712ae41b1cd78e0f5eaee963165c645721",
-        "seq": 8,
-        "type": "rejected-claim"
-      }
-    },
-    {
-      "detail": "an agent may withdraw only its own writes: a9fb41145e6b is 'human'",
-      "label": "r2b",
-      "outcome": "reject",
-      "reason": "target-not-owned",
-      "rejected_claim": {
-        "author": "root",
-        "hash": "06924dfd8a38c648b08fb1aa093df87df25aca2db7d0be375b5c3386fd893fac",
-        "payload": {
-          "author": "agent",
-          "event": {
-            "payload": {
-              "reason": "replaced",
-              "target": "a9fb41145e6b5f7c742122b3473f9c712ae41b1cd78e0f5eaee963165c645721"
-            },
-            "type": "withdraw"
-          },
-          "reason": "target-not-owned"
-        },
-        "prev_hash": "ff08891a9a7b4a1db4f3dccd9b3a271588cb2ac56d6d71e505bb7e2b703037f2",
-        "seq": 9,
-        "type": "rejected-claim"
-      }
-    },
-    {
-      "detail": "policy-set by 'agent' requires approval; resubmit as human",
-      "label": "r3",
-      "outcome": "reject",
-      "reason": "approval-required",
-      "rejected_claim": {
-        "author": "root",
-        "hash": "49b79528ef28a91a53c88478e6e4a9555d085b2b4064cf179df242242141468b",
-        "payload": {
-          "author": "agent",
-          "event": {
-            "payload": {
-              "agent": "forbidden"
-            },
-            "type": "policy-set"
-          },
-          "reason": "approval-required"
-        },
-        "prev_hash": "06924dfd8a38c648b08fb1aa093df87df25aca2db7d0be375b5c3386fd893fac",
-        "seq": 10,
-        "type": "rejected-claim"
-      }
-    },
-    {
-      "event": {
-        "author": "root",
-        "hash": "982e55f4046d598261a49eed43f814c15fcc03552b0e8cdcb8548f5a612e810c",
-        "payload": {
-          "agent": "forbidden"
-        },
-        "prev_hash": "49b79528ef28a91a53c88478e6e4a9555d085b2b4064cf179df242242141468b",
-        "seq": 11,
-        "type": "policy-set"
-      },
-      "label": "ps2",
-      "outcome": "accept"
-    },
-    {
-      "detail": "actor 'agent' may not write artifact-arrived",
-      "label": "r4",
-      "outcome": "reject",
-      "reason": "forbidden",
-      "rejected_claim": {
-        "author": "root",
-        "hash": "fe05347a1e7e52570e6b33a666ef5c88a31a85215ae2ebc0438174d09ed32cc7",
-        "payload": {
-          "author": "agent",
-          "event": {
-            "payload": {
-              "sha256": "9fc0830c54e8a5b517e17479380ea8079eb1bb36879839eb9d78ee51e5bd6103",
-              "source_uri": "vault/fp2.md"
-            },
-            "type": "artifact-arrived"
-          },
-          "reason": "forbidden"
-        },
-        "prev_hash": "982e55f4046d598261a49eed43f814c15fcc03552b0e8cdcb8548f5a612e810c",
-        "seq": 12,
-        "type": "rejected-claim"
-      }
-    },
-    {
-      "detail": "actor 'agent' may not write fact-added",
-      "label": "r5",
-      "outcome": "reject",
-      "reason": "forbidden",
-      "rejected_claim": {
-        "author": "root",
-        "hash": "96e6d8ebfd03f67a259e73c5d9b22c0f7fa386a807cb1a7cadc990bd79516319",
-        "payload": {
-          "author": "agent",
-          "event": {
-            "payload": {
-              "claim": "x",
-              "kind": "choice",
-              "reasonText": "z",
-              "value": "y"
-            },
-            "type": "fact-added"
-          },
-          "reason": "forbidden"
-        },
-        "prev_hash": "fe05347a1e7e52570e6b33a666ef5c88a31a85215ae2ebc0438174d09ed32cc7",
-        "seq": 13,
-        "type": "rejected-claim"
-      }
-    },
-    {
-      "event": {
-        "author": "root",
-        "hash": "4e9ebb1b794c3144d96ad59ed75489e65b84e48a7e60bb69e136d5afb781d8f7",
-        "payload": {
-          "agent": "suggestions"
-        },
-        "prev_hash": "96e6d8ebfd03f67a259e73c5d9b22c0f7fa386a807cb1a7cadc990bd79516319",
-        "seq": 14,
-        "type": "policy-set"
-      },
-      "label": "ps3",
-      "outcome": "accept"
-    },
-    {
-      "detail": "artifact-arrived by 'agent' requires approval; resubmit as human",
-      "label": "r6",
-      "outcome": "reject",
-      "reason": "approval-required",
-      "rejected_claim": {
-        "author": "root",
-        "hash": "1e2f7cd3f41c7f42473967075a30ea145227ea81669f5e17b2ad84da2dca05ab",
-        "payload": {
-          "author": "agent",
-          "event": {
-            "payload": {
-              "sha256": "9fc0830c54e8a5b517e17479380ea8079eb1bb36879839eb9d78ee51e5bd6103",
-              "source_uri": "vault/fp2.md"
-            },
-            "type": "artifact-arrived"
-          },
-          "reason": "approval-required"
-        },
-        "prev_hash": "4e9ebb1b794c3144d96ad59ed75489e65b84e48a7e60bb69e136d5afb781d8f7",
-        "seq": 15,
-        "type": "rejected-claim"
-      }
-    },
-    {
-      "detail": "payload has unexpected key(s): extra",
-      "label": "r7",
-      "outcome": "reject",
-      "reason": "invalid-payload",
-      "rejected_claim": {
-        "author": "root",
-        "hash": "c8df483efd0e3cfd28b9df92ab7fe683b2612dbb67b727b6eadcff7ecb00ee59",
-        "payload": {
-          "author": "root",
-          "event": {
-            "payload": {
-              "agent": "forbidden",
-              "extra": 1
-            },
-            "type": "policy-set"
-          },
-          "reason": "invalid-payload"
-        },
-        "prev_hash": "1e2f7cd3f41c7f42473967075a30ea145227ea81669f5e17b2ad84da2dca05ab",
-        "seq": 16,
-        "type": "rejected-claim"
-      }
-    },
-    {
-      "detail": "agent must be one of: forbidden, suggestions, first-party",
-      "label": "r8",
-      "outcome": "reject",
-      "reason": "invalid-payload",
-      "rejected_claim": {
-        "author": "root",
-        "hash": "ae8f6743aa62f52b4bba8a11ac6fb3442b4160a0aed44a5bd7172b9dd177c6ba",
-        "payload": {
-          "author": "root",
-          "event": {
-            "payload": {
-              "agent": "open"
-            },
-            "type": "policy-set"
-          },
-          "reason": "invalid-payload"
-        },
-        "prev_hash": "c8df483efd0e3cfd28b9df92ab7fe683b2612dbb67b727b6eadcff7ecb00ee59",
-        "seq": 17,
-        "type": "rejected-claim"
-      }
-    }
-  ],
-  "verify": true,
   "views": {
     "check": [
       {
         "code": "store-schema-missing",
+        "subject": "_root",
         "message": "the store root topic '_root' does not exist",
-        "severity": "warning",
-        "subject": "_root"
+        "severity": "warning"
       }
     ]
   }
