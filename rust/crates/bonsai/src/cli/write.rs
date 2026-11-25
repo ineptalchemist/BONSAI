@@ -587,6 +587,9 @@ pub fn cmd_arrive(
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
         let data = read_bytes(file)?;
+        if data.is_empty() {
+            return Err(CliError("content must be non-empty".to_string()));
+        }
         let digest = contract.put(&data);
         let mut payload = serde_json::json!({"sha256": digest, "size": data.len()});
         let mime = mime
@@ -694,6 +697,9 @@ pub fn cmd_believe(
         let author = author(author_)?.to_string();
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
+        if text.is_empty() {
+            return Err(CliError("content must be non-empty".to_string()));
+        }
         let digest = contract.put(text.as_bytes());
         let mut payload = serde_json::json!({"sha256": digest});
         if let Some(s) = supersedes {

@@ -373,3 +373,18 @@ fn registry_reloads_when_a_trunk_is_planted() {
     let r = c.call("search", json!({ "query": "x", "trunk": "all" }));
     assert_eq!(r["ok"], true);
 }
+
+#[test]
+fn empty_content_is_an_error_before_put() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    let a = c.call("arrive", json!({ "content": "", "kind": "note" }));
+    assert_eq!(a["ok"], false);
+    assert!(a["error"].as_str().unwrap().contains("non-empty"));
+
+    let b = c.call("believe", json!({ "text": "" }));
+    assert_eq!(b["ok"], false);
+    assert!(b["error"].as_str().unwrap().contains("non-empty"));
+}

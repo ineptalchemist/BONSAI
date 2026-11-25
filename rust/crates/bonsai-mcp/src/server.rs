@@ -786,6 +786,9 @@ impl BonsaiServer {
         description = "Ingest a document as an artifact (kind: source/note/decision/schema). Returns the digest."
     )]
     fn arrive(&self, Parameters(p): Parameters<ArriveParams>) -> String {
+        if p.content.is_empty() {
+            return err("content must be non-empty".to_string());
+        }
         match self.with_contract(p.trunk.as_deref(), |c| {
             let data = p.content.as_bytes();
             let digest = c.put(data);
@@ -835,6 +838,9 @@ impl BonsaiServer {
 
     #[tool(description = "Add a belief (a falsifiable prose claim). Returns the digest.")]
     fn believe(&self, Parameters(p): Parameters<BelieveParams>) -> String {
+        if p.text.is_empty() {
+            return err("content must be non-empty".to_string());
+        }
         match self.with_contract(p.trunk.as_deref(), |c| {
             let digest = c.put(p.text.as_bytes());
             let mut payload = json!({ "sha256": digest });
