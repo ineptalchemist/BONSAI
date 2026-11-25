@@ -580,8 +580,10 @@ pub fn cmd_scars(root: Option<&str>, trunk: Option<&str>, json: bool, full: bool
 }
 
 /// A one-line excerpt of a proposal's embedded content: the belief/artifact
-/// text (whitespace-collapsed, capped), or a summary for facts/edges/etc.
+/// text (whitespace-collapsed, capped at 160 characters, with a trailing `…`
+/// when it was cut), or a summary for facts/edges/etc.
 fn proposal_excerpt(contract: &crate::Contract, event: &bonsai_substrate::log::Event) -> String {
+    const CAP: usize = 160;
     let embedded = event.payload.get("event").cloned().unwrap_or(Value::Null);
     let ty = embedded.get("type").and_then(Value::as_str).unwrap_or("");
     let payload = embedded.get("payload").cloned().unwrap_or(Value::Null);
@@ -590,7 +592,13 @@ fn proposal_excerpt(contract: &crate::Contract, event: &bonsai_substrate::log::E
             if let Some(bytes) = contract.resolve(digest) {
                 let text = String::from_utf8_lossy(&bytes);
                 let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                return flat.chars().take(160).collect();
+                if flat.chars().count() > CAP {
+                    // One character of the cap buys the reader a "this is a
+                    // prefix" signal; the excerpt is otherwise presented as the
+                    // whole proposal in a review dialog.
+                    return format!("{}…", flat.chars().take(CAP - 1).collect::<String>());
+                }
+                return flat;
             }
         }
     }

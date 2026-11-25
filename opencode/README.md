@@ -35,8 +35,10 @@ Add this directory to the `plugins` array in `~/.config/opencode/cli.json`:
 To remove it, delete that entry. OpenCode loads local TUI plugins from a
 `tui.tsx` at the directory root; no build or `npm install` is needed.
 
-Requires an OpenCode v2 build whose `@opencode/plugin` declares `dialog.confirm`
-(present in 2.0.24 and 2.4.1; the type surface has not changed between them).
+Requires an OpenCode v2 build whose `DialogSelectOptions` accepts `actions` —
+`@opencode/plugin` **2.0.24 or later**. On an older host (2.0.22 declares
+`dialog.confirm` but not `actions`) the footer actions are silently dropped: the
+picker still opens, but `Ctrl+A`/`Ctrl+D` do nothing and only `Enter`/`Esc` work.
 
 ## Configuration (env)
 
@@ -51,9 +53,9 @@ Requires an OpenCode v2 build whose `@opencode/plugin` declares `dialog.confirm`
   `bonsai --trunk <t> --author human approve/decline <hash>`. The plugin only
   surfaces and drives existing verbs — it is not a second write surface.
 - The text shown is `queue --json`'s `excerpt`: one whitespace-collapsed line,
-  capped at 160 characters (a summary for facts and edges). A long note is
-  therefore read as its opening, not in full — and a full-length excerpt is
-  labelled as cut, so a prefix cannot pass for the whole document.
+  capped at 160 characters, ending in `…` when it was cut (a summary for facts
+  and edges). A long note is therefore read as its opening, not in full, and the
+  mark says so — the dialog never presents a prefix as the whole document.
 - Approve/decline remain CLI/human only; the MCP server still exposes `queue`
   read-only.
 

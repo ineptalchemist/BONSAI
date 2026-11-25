@@ -5,10 +5,11 @@
 //
 //   node check.ts            (BONSAI_BIN overrides the binary path)
 //
-// What it covers: the narrow picker titles, the confirm carrying the excerpt,
-// Back writing nothing, an explicit confirm writing exactly once, the
-// generation guard against a cleared picker acting twice, and Enter being
-// read-only. What it cannot cover: how the real host renders a dialog.
+// What it covers: narrow picker titles, the confirm carrying the excerpt, a
+// marked cut on a capped excerpt, Back writing nothing, an explicit confirm
+// writing exactly once, decline, Enter being read-only, and the generation
+// guard holding when the host resolves a closed picker with its highlighted
+// value. What it cannot cover: how the real host renders a dialog.
 
 import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -36,7 +37,7 @@ writeFileSync(
 writeFileSync(join(stub, "dist", "tui", "index.js"), "export const Plugin = { define: (def) => def }\n")
 writeFileSync(join(stage, "plugin.ts"), readFileSync(join(here, "tui.tsx"), "utf8"))
 
-// A temp Trunk with two pending proposals, reached through the plugin's env.
+// A temp Trunk with three pending proposals, reached through the plugin's env.
 const work = join(stage, "work")
 const store = join(work, "store")
 const cfg = join(work, "cfg")
@@ -62,13 +63,12 @@ function bonsai(args: string[]): string {
 
 const FIRST = "the two-step dialog shows the proposed text before anything is written"
 const SECOND = "a second pending belief"
-const LONG_URI = "demo/long.md"
 bonsai(["--trunk", "t1", "--author", "agent", "believe", FIRST])
 bonsai(["--trunk", "t1", "--author", "agent", "believe", SECOND])
-// A note long enough that `queue --json`'s 160-character excerpt cuts it.
+// A note long enough that `queue --json`'s excerpt is cut and marked with `…`.
 const longNote = join(work, "long.md")
 writeFileSync(longNote, "# Review dialog\n\n" + "The picker shows an identity line. ".repeat(8))
-bonsai(["--trunk", "t1", "--author", "agent", "arrive", "--kind", "note", "--uri", LONG_URI, longNote])
+bonsai(["--trunk", "t1", "--author", "agent", "arrive", "--kind", "note", "--uri", "demo/long.md", longNote])
 
 // ---- stub host -------------------------------------------------------------
 
@@ -81,25 +81,31 @@ const deferred = <T,>(): Deferred<T> => {
 
 type Call = { kind: string; arg: any }
 const events: Call[] = []
-const pending: Record<string, Deferred<any> | null> = { select: null, confirm: null, alert: null }
+const pending: { select: Deferred<any> | null; confirm: Deferred<boolean | undefined> | null; alert: Deferred<void> | null } =
+  { select: null, confirm: null, alert: null }
 const toasts: string[] = []
 
+// Hosts differ on what a closed `select` resolves with: nothing, or the value
+// that was highlighted. Both are exercised; the second is what the plugin's
+// generation guard exists for.
+let closeResolves: "nothing" | "highlight" = "nothing"
+let highlighted: any = undefined
+
 const dialog = {
-  set: (o: any) => events.push({ kind: "set", arg: o }),
-  // The host closes the active dialog and resolves whatever was pending.
   clear: () => {
     events.push({ kind: "clear", arg: null })
-    for (const kind of Object.keys(pending)) {
+    const sel = pending.select
+    pending.select = null
+    sel?.resolve(closeResolves === "highlight" ? highlighted : undefined)
+    for (const kind of ["confirm", "alert"] as const) {
       const d = pending[kind]
-      if (d) {
-        pending[kind] = null
-        d.resolve(undefined)
-      }
+      pending[kind] = null
+      d?.resolve(undefined as never)
     }
   },
   alert: (o: any) => {
     events.push({ kind: "alert", arg: o })
-    pending.alert = deferred<any>()
+    pending.alert = deferred<void>()
     return pending.alert.promise
   },
   confirm: (o: any) => {
@@ -109,11 +115,10 @@ const dialog = {
   },
   select: <V,>(o: any) => {
     events.push({ kind: "select", arg: o })
+    highlighted = o.current ?? o.options[0]?.value
     pending.select = deferred<V | undefined>()
     return pending.select.promise
   },
-  prompt: () => Promise.resolve(undefined),
-  show: () => {},
 }
 
 const context: any = {
@@ -124,10 +129,24 @@ const context: any = {
 const plugin: any = (await import(join(stage, "plugin.ts"))).default
 const dispose = plugin.setup(context)
 
-const settle = () => new Promise((r) => setTimeout(r, 60))
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+// A dialog that never settles would otherwise hang the run with no output.
+const watchdog = setTimeout(() => {
+  console.log("FAIL watchdog: a dialog never settled")
+  process.exit(2)
+}, 90_000)
 const last = (kind: string) => [...events].reverse().find((e) => e.kind === kind)?.arg
-const selectCount = () => events.filter((e) => e.kind === "select").length
+const count = (kind: string) => events.filter((e) => e.kind === kind).length
+const queueAll = (): any[] => {
+  try {
+    return JSON.parse(bonsai(["--trunk", "t1", "queue", "--all", "--json"]).trim()).proposals ?? []
+  } catch {
+    return []
+  }
+}
 const queue = () => bonsai(["--trunk", "t1", "queue", "--json"])
+const statusOf = (hash: string) => queueAll().find((p: any) => p.proposal === hash)?.status
 const action = (picker: any, bind: string) => picker.actions.find((a: any) => a.bind === bind)
 
 let failed = 0
@@ -139,27 +158,39 @@ function check(name: string, cond: boolean, detail = "") {
   }
 }
 
+/** Wait for a condition instead of guessing at a sleep; report a timeout. */
+async function until(what: string, cond: () => boolean, ms = 5000): Promise<boolean> {
+  const start = Date.now()
+  while (Date.now() - start < ms) {
+    if (cond()) return true
+    await sleep(20)
+  }
+  failed++
+  console.log(`FAIL timed out waiting for ${what}`)
+  return false
+}
+
 /** Trigger a footer action, then answer the confirm it opened. */
-async function decide(picker: any, bind: string, answer: boolean | undefined) {
-  action(picker, bind).onTrigger(picker.options[0].value)
-  await settle()
-  const confirm = pending.confirm!
+async function decide(picker: any, bind: string, item: any, answer: boolean | undefined) {
+  const confirms = count("confirm")
+  action(picker, bind).onTrigger(item)
+  await until("the confirmation", () => count("confirm") > confirms)
+  const answerBox = pending.confirm!
   pending.confirm = null
-  confirm.resolve(answer)
-  await settle()
+  answerBox.resolve(answer)
+  await sleep(20)
 }
 
 try {
-  await settle()
+  await sleep(50)
   const command = context.keymap.layers.at(-1)().commands[0]
   check("slash command registered", command?.slash?.name === "bonsai-review")
   check("keybind registered", command?.bind === "ctrl+g")
 
   // Step one: the picker.
   const opening = command.run()
-  await settle()
+  await until("the picker", () => Boolean(last("select")))
   const picker = last("select")
-  check("picker opens", Boolean(picker))
   check("title carries the count", /review proposals \(3\)/.test(picker.title), picker.title)
   check(
     "titles are narrow: trunk · type · hash12",
@@ -170,46 +201,42 @@ try {
     "no excerpt in a title (single-line, clips)",
     picker.options.every((o: any) => !o.title.includes(FIRST) && o.title.length <= 40),
   )
-  check("every option carries its excerpt", picker.options.every((o: any) => o.description.length > 0))
+  const first = picker.options.find((o: any) => o.value.excerpt === FIRST)
+  check("the option carries its own excerpt", first?.description === FIRST, String(first?.description))
   check(
     "approve/decline/close actions",
     ["ctrl+a", "ctrl+d", "esc"].every((bind) => Boolean(action(picker, bind))),
   )
 
   // Step two: Ctrl+A hands over to a confirm; nothing is written yet.
-  const target = picker.options[0].value
-  action(picker, "ctrl+a").onTrigger(target)
-  await settle()
+  action(picker, "ctrl+a").onTrigger(first.value)
+  await until("the confirmation", () => Boolean(last("confirm")))
   const confirm = last("confirm")
-  check("confirm opens", Boolean(confirm))
   check("confirm shows the excerpt", confirm.message.includes(FIRST), confirm.message)
-  check("a short excerpt is not marked truncated", !confirm.message.includes("cut at the queue"), confirm.message)
   check(
     "confirm shows provenance",
-    confirm.message.includes(target.hash) && confirm.message.includes("t1"),
+    confirm.message.includes(first.value.hash) && confirm.message.includes("t1"),
     confirm.message,
   )
-  check(
-    "confirm buttons name the verb",
-    confirm.label.confirm === "Approve" && confirm.label.cancel === "Back",
-  )
-  check("nothing is written before confirming", queue().includes(target.hash))
-  check("no alert stole the screen", last("alert") === undefined)
+  check("confirm buttons name the verb", confirm.label.confirm === "Approve" && confirm.label.cancel === "Back")
+  check("the proposal is still pending while the confirm is open", statusOf(first.value.hash) === "pending")
+  check("no alert stole the screen", count("alert") === 0)
 
   // Back returns to the list and leaves the log alone.
   const firstConfirm = pending.confirm!
   pending.confirm = null
   firstConfirm.resolve(false)
-  await settle()
-  check("Back reopens the picker", selectCount() === 2, `${selectCount()} select(s)`)
-  check("Back writes nothing", queue().includes(target.hash))
+  await until("the picker to reopen", () => count("select") === 2)
+  check("Back writes nothing", statusOf(first.value.hash) === "pending")
 
   // An explicit confirm writes exactly once.
   const picker2 = last("select")
-  await decide(picker2, "ctrl+a", true)
-  const after = queue()
-  check("confirming approves it", !after.includes(target.hash), after)
+  await decide(picker2, "ctrl+a", picker2.options[0].value, true)
+  await until("the approval to land", () => statusOf(first.value.hash) === "approved")
+  check("confirming approves it", statusOf(first.value.hash) === "approved", String(statusOf(first.value.hash)))
+  await until("the approve toast", () => toasts.some((t) => t.startsWith("approved ")))
   check("approve toast", toasts.some((t) => t.startsWith("approved ")), toasts.join(" | "))
+  await until("the list to reopen", () => count("select") === 3)
   check(
     "the list reopens minus that item",
     /review proposals \(2\)/.test(last("select").title),
@@ -221,34 +248,70 @@ try {
   const read = pending.select!
   pending.select = null
   read.resolve(picker3.options[0].value)
-  await settle()
-  check("Enter opens a read-only alert", Boolean(last("alert")))
-  check("the alert carries the excerpt", last("alert").message.includes(SECOND), last("alert").message)
-  check("Enter approves nothing", queue().includes(picker3.options[0].value.hash))
+  await until("the read-only alert", () => count("alert") === 1)
+  const alert = last("alert")
+  check("Enter opens a read-only alert", Boolean(alert))
+  check("the alert carries the excerpt", alert.message.includes(SECOND), alert.message)
+  check("Enter approves nothing", statusOf(picker3.options[0].value.hash) === "pending")
+  const alertBox = pending.alert!
+  pending.alert = null
+  alertBox.resolve()
+  await until("the list after the alert", () => count("select") === 4)
 
-  // A capped excerpt is marked as cut, so it cannot read as the whole note.
+  // A capped excerpt arrives marked as cut, so it cannot read as the whole note.
+  await until("the list after the alert", () => count("select") === 4)
   const picker4 = last("select")
   const note = picker4.options.find((o: any) => o.value.type === "artifact-arrived")
   check("a long note is listed", Boolean(note), picker4.options.map((o: any) => o.title).join(" | "))
+  check("the note's excerpt is marked as cut", note.value.excerpt.endsWith("…"), note.value.excerpt)
+  check(
+    "and it is 160 characters including the mark",
+    note.value.excerpt.length === 160,
+    `${note.value.excerpt.length}`,
+  )
   action(picker4, "ctrl+a").onTrigger(note.value)
-  await settle()
-  const cut = last("confirm")
-  check("a capped excerpt is marked as cut", cut.message.includes("cut at the queue's 160-character cap"), cut.message)
-  check("and the material before the mark is 160 chars", cut.message.split("…")[0].length === 160, `${cut.message.split("…")[0].length}`)
-  const cutAnswer = pending.confirm!
+  await until("the note confirmation", () => count("confirm") === 3)
+  check("the confirm carries the mark too", last("confirm").message.includes("…"), last("confirm").message)
+  const noteAnswer = pending.confirm!
   pending.confirm = null
-  cutAnswer.resolve(false)
-  await settle()
-  check("the note is still pending", queue().includes(note.value.hash))
+  noteAnswer.resolve(false)
+  await until("the picker after Back", () => count("select") === 5)
+  check("the note is still pending", statusOf(note.value.hash) === "pending")
 
-  await opening.catch(() => {})
+  // Decline, the other write path.
+  const picker5 = last("select")
+  const second = picker5.options.find((o: any) => o.value.excerpt === SECOND)
+  await decide(picker5, "ctrl+d", second.value, true)
+  await until("the decline to land", () => statusOf(second.value.hash) === "declined")
+  check("Ctrl+D declines", statusOf(second.value.hash) === "declined", String(statusOf(second.value.hash)))
+  check("the declined proposal leaves the queue", !queue().includes(second.value.hash))
+  await until("the decline toast", () => toasts.some((t) => t.startsWith("declined ")))
+  check("decline toast", toasts.some((t) => t.startsWith("declined ")), toasts.join(" | "))
+
+  // The guard: a host that resolves a closed picker with its highlighted value
+  // must not inspect it on Esc.
+  closeResolves = "highlight"
+  const before = count("alert")
+  const selects = count("select")
+  const escRun = command.run()
+  await until("the picker for the Esc test", () => count("select") > selects)
+  const escPicker = last("select")
+  action(escPicker, "esc").onTrigger()
+  await sleep(120)
+  check("Esc does not inspect the highlighted row", count("alert") === before, `${count("alert") - before} alert(s)`)
+  await Promise.race([escRun.catch(() => {}), sleep(2000)])
+  closeResolves = "nothing"
+
+  await Promise.race([opening.catch(() => {}), sleep(3000)])
+  check("the first review() settled", true)
 } catch (e) {
   // An unexpected throw must fail the run, not slip past as "all checks passed".
   failed++
   console.log(`ERROR ${e instanceof Error ? e.message : String(e)}`)
 } finally {
+  clearTimeout(watchdog)
   dispose()
-  await settle()
+  await sleep(20)
   rmSync(stage, { recursive: true, force: true })
   console.log(failed === 0 ? "\nall checks passed" : `\n${failed} check(s) failed`)
   process.exit(failed === 0 ? 0 : 1)

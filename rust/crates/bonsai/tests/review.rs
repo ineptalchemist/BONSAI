@@ -146,7 +146,9 @@ fn queue_json_excerpts_the_proposed_text() {
         .iter()
         .find(|r| r["proposed"] == "belief-added")
         .expect("belief proposal");
-    assert_eq!(belief["excerpt"].as_str().unwrap(), claim);
+    let claim_excerpt = belief["excerpt"].as_str().unwrap();
+    assert_eq!(claim_excerpt, claim);
+    assert!(!claim_excerpt.ends_with('…'), "a short excerpt is not marked cut");
 
     let note = proposals
         .iter()
@@ -154,6 +156,7 @@ fn queue_json_excerpts_the_proposed_text() {
         .expect("artifact proposal");
     let excerpt = note["excerpt"].as_str().unwrap();
     assert_eq!(excerpt.chars().count(), 160, "excerpt cap: {excerpt:?}");
+    assert!(excerpt.ends_with('…'), "a cut excerpt is marked: {excerpt:?}");
     assert!(!excerpt.contains('\n'), "excerpt is one line: {excerpt:?}");
     assert!(excerpt.starts_with("word word"), "{excerpt:?}");
 }

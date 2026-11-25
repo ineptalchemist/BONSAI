@@ -39,15 +39,10 @@ function label(it: Proposal): string {
   return `${it.trunk} · ${it.type} · ${it.hash.slice(0, 12)}`
 }
 
-// `queue --json` collapses the proposal to one line and caps it at 160
-// characters, so a full-length excerpt is a prefix that may stop mid-word.
-const EXCERPT_CAP = 160
-
 function body(it: Proposal): string {
-  if (!it.excerpt) return "(the queue entry carried no excerpt)"
-  return it.excerpt.length >= EXCERPT_CAP
-    ? `${it.excerpt}… (cut at the queue's ${EXCERPT_CAP}-character cap)`
-    : it.excerpt
+  // `queue --json` collapses the proposal to one line, caps it, and marks a cut
+  // one with a trailing ellipsis — so this text can be shown as it arrives.
+  return it.excerpt || "(the queue entry carried no excerpt)"
 }
 
 function meta(it: Proposal): string {
@@ -89,8 +84,9 @@ export default Plugin.define({
   id: "bonsai-review",
   setup(context) {
     let lastCount = 0
-    // Bumped whenever a newer dialog takes the screen, so a picker that was
-    // closed programmatically does not also act on its (resolved) value.
+    // Bumped whenever a newer dialog takes the screen. A host may resolve a
+    // programmatically closed select with its highlighted value, and that must
+    // not also open the read-only alert; review() captures the value it saw.
     let generation = 0
 
     async function refresh(silent: boolean): Promise<Proposal[]> {
@@ -140,9 +136,8 @@ export default Plugin.define({
           duration: 5000,
         })
       }
-      // Close and re-open with the remaining items, so the list stays fresh.
-      generation++
-      context.ui.dialog.clear()
+      // Re-open with the remaining items, so the list stays fresh. The confirm
+      // has already closed itself, and review() replaces anything still up.
       const remaining = await refresh(true)
       if (remaining.length > 0) await review()
     }
@@ -171,12 +166,14 @@ export default Plugin.define({
     }
 
     async function review() {
+      // Bump before the await: a second invocation (Ctrl+G again, a palette
+      // re-run) must invalidate this one even while the queue is being read.
+      const gen = ++generation
       const items = await refresh(true)
       if (items.length === 0) {
         context.ui.toast.show({ title: "Bonsai", message: "No pending proposals", variant: "success" })
         return
       }
-      const gen = ++generation
       const picked = await context.ui.dialog.select<Proposal>({
         title: `Bonsai — review proposals (${items.length})`,
         placeholder: "Enter read · Ctrl+A approve · Ctrl+D decline · Esc close",
@@ -206,7 +203,12 @@ export default Plugin.define({
             title: "Close",
             side: "right",
             selection: "none",
-            onTrigger: () => context.ui.dialog.clear(),
+            onTrigger: () => {
+              // Invalidate this picker first: a host that resolves a closed
+              // select with its highlighted value would otherwise inspect it.
+              generation++
+              context.ui.dialog.clear()
+            },
           },
         ],
       })
