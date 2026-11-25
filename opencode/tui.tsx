@@ -39,8 +39,15 @@ function label(it: Proposal): string {
   return `${it.trunk} · ${it.type} · ${it.hash.slice(0, 12)}`
 }
 
+// `queue --json` collapses the proposal to one line and caps it at 160
+// characters, so a full-length excerpt is a prefix that may stop mid-word.
+const EXCERPT_CAP = 160
+
 function body(it: Proposal): string {
-  return it.excerpt || "(the queue entry carried no excerpt)"
+  if (!it.excerpt) return "(the queue entry carried no excerpt)"
+  return it.excerpt.length >= EXCERPT_CAP
+    ? `${it.excerpt}… (cut at the queue's ${EXCERPT_CAP}-character cap)`
+    : it.excerpt
 }
 
 function meta(it: Proposal): string {
@@ -98,6 +105,21 @@ export default Plugin.define({
       }
       lastCount = items.length
       return items
+    }
+
+    // A dialog call or a toast can reject (a destroyed renderer, say). Without
+    // this the picker would be closed and the failure invisible, so surface it.
+    function failed(e: unknown) {
+      try {
+        context.ui.toast.show({
+          title: "Bonsai",
+          message: `review failed: ${String(e).slice(0, 120)}`,
+          variant: "error",
+          duration: 6000,
+        })
+      } catch {
+        // Nothing left to report with: never let a handler rejection escape.
+      }
     }
 
     async function act(verb: "approve" | "decline", item: Proposal) {
@@ -169,14 +191,14 @@ export default Plugin.define({
             bind: "ctrl+a",
             title: "Approve",
             onTrigger: (it: Proposal) => {
-              void ask("approve", it)
+              void ask("approve", it).catch(failed)
             },
           },
           {
             bind: "ctrl+d",
             title: "Decline",
             onTrigger: (it: Proposal) => {
-              void ask("decline", it)
+              void ask("decline", it).catch(failed)
             },
           },
           {
@@ -203,15 +225,15 @@ export default Plugin.define({
           palette: true,
           slash: { name: "bonsai-review" },
           run: async () => {
-            await review()
+            await review().catch(failed)
           },
         },
       ],
     }))
 
-    void refresh(false)
+    void refresh(false).catch(failed)
     const timer = setInterval(() => {
-      void refresh(false)
+      void refresh(false).catch(failed)
     }, POLL_MS)
     return () => clearInterval(timer)
   },

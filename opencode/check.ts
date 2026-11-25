@@ -62,8 +62,13 @@ function bonsai(args: string[]): string {
 
 const FIRST = "the two-step dialog shows the proposed text before anything is written"
 const SECOND = "a second pending belief"
+const LONG_URI = "demo/long.md"
 bonsai(["--trunk", "t1", "--author", "agent", "believe", FIRST])
 bonsai(["--trunk", "t1", "--author", "agent", "believe", SECOND])
+// A note long enough that `queue --json`'s 160-character excerpt cuts it.
+const longNote = join(work, "long.md")
+writeFileSync(longNote, "# Review dialog\n\n" + "The picker shows an identity line. ".repeat(8))
+bonsai(["--trunk", "t1", "--author", "agent", "arrive", "--kind", "note", "--uri", LONG_URI, longNote])
 
 // ---- stub host -------------------------------------------------------------
 
@@ -155,10 +160,10 @@ try {
   await settle()
   const picker = last("select")
   check("picker opens", Boolean(picker))
-  check("title carries the count", /review proposals \(2\)/.test(picker.title), picker.title)
+  check("title carries the count", /review proposals \(3\)/.test(picker.title), picker.title)
   check(
     "titles are narrow: trunk · type · hash12",
-    picker.options.every((o: any) => /^t1 · belief-added · [0-9a-f]{12}$/.test(o.title)),
+    picker.options.every((o: any) => /^t1 · (belief|artifact)-(added|arrived) · [0-9a-f]{12}$/.test(o.title)),
     picker.options.map((o: any) => o.title).join(" | "),
   )
   check(
@@ -178,6 +183,7 @@ try {
   const confirm = last("confirm")
   check("confirm opens", Boolean(confirm))
   check("confirm shows the excerpt", confirm.message.includes(FIRST), confirm.message)
+  check("a short excerpt is not marked truncated", !confirm.message.includes("cut at the queue"), confirm.message)
   check(
     "confirm shows provenance",
     confirm.message.includes(target.hash) && confirm.message.includes("t1"),
@@ -206,7 +212,7 @@ try {
   check("approve toast", toasts.some((t) => t.startsWith("approved ")), toasts.join(" | "))
   check(
     "the list reopens minus that item",
-    /review proposals \(1\)/.test(last("select").title),
+    /review proposals \(2\)/.test(last("select").title),
     last("select").title,
   )
 
@@ -220,7 +226,26 @@ try {
   check("the alert carries the excerpt", last("alert").message.includes(SECOND), last("alert").message)
   check("Enter approves nothing", queue().includes(picker3.options[0].value.hash))
 
+  // A capped excerpt is marked as cut, so it cannot read as the whole note.
+  const picker4 = last("select")
+  const note = picker4.options.find((o: any) => o.value.type === "artifact-arrived")
+  check("a long note is listed", Boolean(note), picker4.options.map((o: any) => o.title).join(" | "))
+  action(picker4, "ctrl+a").onTrigger(note.value)
+  await settle()
+  const cut = last("confirm")
+  check("a capped excerpt is marked as cut", cut.message.includes("cut at the queue's 160-character cap"), cut.message)
+  check("and the material before the mark is 160 chars", cut.message.split("…")[0].length === 160, `${cut.message.split("…")[0].length}`)
+  const cutAnswer = pending.confirm!
+  pending.confirm = null
+  cutAnswer.resolve(false)
+  await settle()
+  check("the note is still pending", queue().includes(note.value.hash))
+
   await opening.catch(() => {})
+} catch (e) {
+  // An unexpected throw must fail the run, not slip past as "all checks passed".
+  failed++
+  console.log(`ERROR ${e instanceof Error ? e.message : String(e)}`)
 } finally {
   dispose()
   await settle()

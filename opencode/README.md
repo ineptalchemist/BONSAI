@@ -15,9 +15,9 @@ human-authored.
   narrow line each, `trunk · type · hash12`.
 - `Enter` **reads** a proposal (the full excerpt, no action); `Esc` closes.
 - `Ctrl+A` **approve** / `Ctrl+D` **decline** open a confirmation that shows the
-  proposal's excerpt in full, with `Approve`/`Decline` and `Back` buttons. Only
-  confirming runs the CLI; `Back` returns to the list. The list refreshes after
-  each action.
+  proposal's excerpt in full — the whole excerpt, up to the queue's 160-character
+  limit — with `Approve`/`Decline` and `Back` buttons. Only confirming runs the
+  CLI; `Back` returns to the list. The list refreshes after each action.
 
 The two steps are deliberate: the select dialog's `title` is a single line (and
 `dialog.set({ size })` does not widen it), so prose cannot fit there. The
@@ -52,7 +52,8 @@ Requires an OpenCode v2 build whose `@opencode/plugin` declares `dialog.confirm`
   surfaces and drives existing verbs — it is not a second write surface.
 - The text shown is `queue --json`'s `excerpt`: one whitespace-collapsed line,
   capped at 160 characters (a summary for facts and edges). A long note is
-  therefore read as its opening, not in full.
+  therefore read as its opening, not in full — and a full-length excerpt is
+  labelled as cut, so a prefix cannot pass for the whole document.
 - Approve/decline remain CLI/human only; the MCP server still exposes `queue`
   read-only.
 
