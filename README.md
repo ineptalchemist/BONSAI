@@ -496,9 +496,14 @@ that names a digest which is not live (never arrived or withdrawn), a source URI
 with more than one current head (`document-fork`), a live `choice` fact whose
 reasoning no link grounds (`choice-uncited`), and — when the log is
 available — batch grouping claims that no longer recompute or mix event types.
-Findings are sorted (errors, then warnings, then code, then subject); an error
-(or any finding under `--strict`) exits `1`. It never reads blob content, so
-whether a schema is *accurate* stays a reader's judgment. `--topic REF` scopes
+If the store's `_root` schema declares a fact registry (a fenced `facts` block
+of `claim kind required|optional` lines), `check` also compares it against the
+live facts: a declared required fact that is absent (`fact-expected-missing`) or
+a fact whose kind disagrees with its declaration (`fact-kind-drift`). Findings
+are sorted (errors, then warnings, then code, then subject); an error (or any
+finding under `--strict`) exits `1`. Aside from that one schema blob, `check`
+never reads content, so whether a schema is *accurate* stays a reader's
+judgment. `--topic REF` scopes
 the report to one topic's schema state — a single schema, an ambiguity, or
 `topic-schema-missing` — and excludes the store-wide findings.
 

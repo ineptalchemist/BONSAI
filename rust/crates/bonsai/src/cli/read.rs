@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use bonsai_substrate::identity::py_repr_str;
 
 use bonsai_projection::checkpoint::fold_to_json;
-use bonsai_projection::conventions::{check, check_topic};
+use bonsai_projection::conventions::{check_topic, check_with_facts};
 use bonsai_projection::fold::{resolved_items, Link};
 use bonsai_projection::forks::{fork_roots, forks, FORK_ROOT_NAME};
 use bonsai_projection::graph::{to_dot, to_mermaid, to_tree, topic_graph};
@@ -442,7 +442,7 @@ pub fn cmd_check(root: Option<&str>, trunk: Option<&str>, topic: Option<&str>, s
             (Some(id), v, scope)
         }
         None => {
-            let v = check(&folded, Some(contract.log()));
+            let v = check_with_facts(&folded, Some(contract.log()), |d| contract.resolve(d));
             let scope = format!("{} topics", folded.topics.len());
             (None, v, scope)
         }

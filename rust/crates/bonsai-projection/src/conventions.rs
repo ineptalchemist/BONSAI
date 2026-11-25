@@ -7,11 +7,12 @@
 use std::collections::HashMap;
 
 use bonsai_substrate::events::{ArtifactKind, EventType, FactKind};
+use bonsai_substrate::identity::claim_id;
 use bonsai_substrate::log::Log;
 
 use crate::batch::batch_token;
 use crate::fold::{lineage_component, Fold};
-use crate::schema::{schema_filings, SchemaFiling};
+use crate::schema::{schema_filings, store_schema, SchemaFiling};
 
 const ERROR: &str = "error";
 const WARNING: &str = "warning";
@@ -329,6 +330,125 @@ pub fn check(folded: &Fold, log: Option<&Log>) -> Vec<Violation> {
     violations
 }
 
+/// Parse one `facts` declaration line: `claim kind required|optional`.
+/// The claim is every token before the last two (so it may contain spaces);
+/// `kind` is `value` or `choice` (the live business kinds, not the internal
+/// membership/name/track kinds); the last token is `required` or `optional`.
+fn parse_facts_line(line: &str) -> Option<(String, FactKind, bool)> {
+    let mut parts: Vec<&str> = line.split_whitespace().collect();
+    if parts.len() < 3 {
+        return None;
+    }
+    let required = match parts.pop() {
+        Some("required") => true,
+        Some("optional") => false,
+        _ => return None,
+    };
+    let kind = match parts.pop() {
+        Some("value") => FactKind::Value,
+        Some("choice") => FactKind::Choice,
+        _ => return None,
+    };
+    Some((parts.join(" "), kind, required))
+}
+
+/// The declared fact registry inside a schema artifact: a fenced ```facts
+/// block of `claim kind required|optional` lines. Blank lines and `#` comments
+/// are ignored. No block means the schema declares nothing (pure guidance).
+fn parse_facts_block(text: &str) -> Vec<(String, FactKind, bool)> {
+    let mut out = Vec::new();
+    let mut in_block = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if !in_block {
+            if trimmed == "```facts" {
+                in_block = true;
+            }
+            continue;
+        }
+        if trimmed == "```" {
+            break;
+        }
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some(parsed) = parse_facts_line(trimmed) {
+            out.push(parsed);
+        }
+    }
+    out
+}
+
+/// The fact-registry drift check: compare the store schema's declared facts
+/// against the live fact registry. Unlike `check`, this reads the schema blob
+/// through `resolve`, so it is a separate pass — a declaration is optional
+/// guidance, and its absence produces nothing.
+pub fn check_facts<F>(folded: &Fold, resolve: F) -> Vec<Violation>
+where
+    F: Fn(&str) -> Option<Vec<u8>>,
+{
+    let schema = match store_schema(folded) {
+        Ok(Some(s)) => s,
+        _ => return Vec::new(), // no store schema, or ambiguous (already reported)
+    };
+    let Some(blob) = resolve(&schema.head) else {
+        return Vec::new();
+    };
+    let declared = parse_facts_block(&String::from_utf8_lossy(&blob));
+    if declared.is_empty() {
+        return Vec::new();
+    }
+
+    // The registry only speaks to business state, so drift is checked against
+    // `value`/`choice` (and the retired `decision` read-alias) in a fixed order
+    // — internal kinds (membership/name/track) are never compared, and the
+    // reported kind is deterministic.
+    const BUSINESS_KINDS: [FactKind; 3] = [FactKind::Value, FactKind::Choice, FactKind::Decision];
+
+    let mut violations = Vec::new();
+    for (claim, kind, required) in declared {
+        let cid = claim_id(&claim);
+        if folded.facts.contains_key(&(kind, cid.clone())) {
+            continue; // present under the declared kind
+        }
+        let drifted = BUSINESS_KINDS
+            .iter()
+            .find(|k| **k != kind && folded.facts.contains_key(&(**k, cid.clone())));
+        match drifted {
+            Some(actual_kind) => violations.push(Violation::warning(
+                "fact-kind-drift",
+                &cid,
+                &format!(
+                    "fact {:?} is {} but the schema declares {}",
+                    claim,
+                    actual_kind.as_str(),
+                    kind.as_str()
+                ),
+            )),
+            None if required => violations.push(Violation::warning(
+                "fact-expected-missing",
+                &cid,
+                &format!("required fact {:?} ({}) is missing", claim, kind.as_str()),
+            )),
+            None => {}
+        }
+    }
+    violations.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+    violations
+}
+
+/// `check` plus the fact-registry drift pass — the full store audit the CLI
+/// runs when it has a resolver for blob content.
+pub fn check_with_facts<F>(folded: &Fold, log: Option<&Log>, resolve: F) -> Vec<Violation>
+where
+    F: Fn(&str) -> Option<Vec<u8>>,
+{
+    let mut violations = check(folded, log);
+    violations.extend(check_facts(folded, resolve));
+    violations.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+    violations
+}
+
 /// The per-topic schema check: exactly one schema document, or a report.
 pub fn check_topic(folded: &Fold, topic_id: &str) -> Vec<Violation> {
     let filings = schema_filings(folded)
@@ -350,9 +470,10 @@ pub fn check_topic(folded: &Fold, topic_id: &str) -> Vec<Violation> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fold::{Fact, Fold, Link};
+    use crate::fold::{Artifact, Fact, Fold, Link, Topic};
     use bonsai_substrate::events::LinkRelation;
     use bonsai_substrate::identity::Span;
+    use std::collections::HashSet;
 
     fn choice(claim_id: &str, claim: &str) -> Fact {
         Fact {
@@ -428,5 +549,142 @@ mod tests {
             target_kind: None,
         });
         assert_eq!(choice_hits(&folded).len(), 1);
+    }
+
+    // ---- fact-registry drift (check_facts) ----
+
+    type Resolver = Box<dyn Fn(&str) -> Option<Vec<u8>>>;
+
+    fn fact_value(claim: &str) -> Fact {
+        Fact {
+            claim_id: claim_id(claim),
+            claim: claim.to_string(),
+            kind: FactKind::Value,
+            value: serde_json::json!("x"),
+            cites: None,
+            author: "human".to_string(),
+            seq: 1,
+            reason_text: None,
+        }
+    }
+
+    /// A fold with a `_root` topic carrying one `schema` artifact whose blob is
+    /// `block`, plus a resolver that serves that blob by digest.
+    fn facts_fixture(block: &str) -> (Fold, Resolver) {
+        let mut folded = Fold::default();
+        let schema_digest = "de".repeat(32);
+        folded.topics.insert(
+            "_root".into(),
+            Topic {
+                id: "_root".into(),
+                name: None,
+                subtopics: HashSet::new(),
+                see_also: HashSet::new(),
+            },
+        );
+        folded.artifacts.insert(
+            schema_digest.clone(),
+            Artifact {
+                digest: schema_digest.clone(),
+                size: None,
+                mime: None,
+                source_uri: Some("schema/test.md".into()),
+                kind: Some(ArtifactKind::Schema),
+                author: "human".into(),
+                seq: 1,
+                supersedes: None,
+                current: true,
+            },
+        );
+        folded
+            .membership
+            .insert("_root".into(), HashSet::from([schema_digest.clone()]));
+        let blob = block.as_bytes().to_vec();
+        let resolve = move |d: &str| if d == schema_digest { Some(blob.clone()) } else { None };
+        (folded, Box::new(resolve))
+    }
+
+    fn fact_hits(folded: &Fold, resolve: &dyn Fn(&str) -> Option<Vec<u8>>) -> Vec<Violation> {
+        check_facts(folded, resolve)
+            .into_iter()
+            .filter(|v| v.code == "fact-expected-missing" || v.code == "fact-kind-drift")
+            .collect()
+    }
+
+    #[test]
+    fn parses_multiword_claim_line() {
+        let (claim, kind, required) = parse_facts_line("deploy target choice required").unwrap();
+        assert_eq!(claim, "deploy target");
+        assert_eq!(kind, FactKind::Choice);
+        assert!(required);
+        assert!(parse_facts_line("short").is_none());
+        assert!(parse_facts_line("x value maybe").is_none());
+    }
+
+    #[test]
+    fn parses_facts_block_skipping_comments_and_junk() {
+        let block = "```facts\n# a comment\ndeploy target choice required\n\nhostname value optional\nbogus\n```\ntrailing";
+        let decls = parse_facts_block(block);
+        assert_eq!(decls.len(), 2);
+        assert_eq!(decls[0].0, "deploy target");
+        assert_eq!(decls[1].0, "hostname");
+    }
+
+    #[test]
+    fn check_facts_is_silent_when_declared_present() {
+        let (mut folded, resolve) = facts_fixture("```facts\nhostname value required\n```");
+        folded
+            .facts
+            .insert((FactKind::Value, claim_id("hostname")), fact_value("hostname"));
+        assert!(fact_hits(&folded, resolve.as_ref()).is_empty());
+    }
+
+    #[test]
+    fn check_facts_flags_missing_required() {
+        let (folded, resolve) = facts_fixture("```facts\nhostname value required\n```");
+        let hits = fact_hits(&folded, resolve.as_ref());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].code, "fact-expected-missing");
+        assert_eq!(hits[0].subject, claim_id("hostname"));
+    }
+
+    #[test]
+    fn check_facts_flags_kind_drift() {
+        let (mut folded, resolve) = facts_fixture("```facts\nhostname value required\n```");
+        folded
+            .facts
+            .insert((FactKind::Choice, claim_id("hostname")), choice(&claim_id("hostname"), "hostname"));
+        let hits = fact_hits(&folded, resolve.as_ref());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].code, "fact-kind-drift");
+    }
+
+    #[test]
+    fn check_facts_ignores_internal_kind_collision() {
+        // A `name` fact sharing the claim string must not read as kind drift:
+        // the declared value fact is simply missing.
+        let (mut folded, resolve) = facts_fixture("```facts\nhostname value required\n```");
+        let mut name = fact_value("hostname");
+        name.kind = FactKind::Name;
+        folded
+            .facts
+            .insert((FactKind::Name, claim_id("hostname")), name);
+        let hits = fact_hits(&folded, resolve.as_ref());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].code, "fact-expected-missing");
+    }
+
+    #[test]
+    fn check_facts_ignores_optional_missing() {
+        let (folded, resolve) = facts_fixture("```facts\nhostname value optional\n```");
+        assert!(fact_hits(&folded, resolve.as_ref()).is_empty());
+    }
+
+    #[test]
+    fn check_facts_is_silent_without_block_or_schema() {
+        let (folded, resolve) = facts_fixture("no facts block here");
+        assert!(fact_hits(&folded, resolve.as_ref()).is_empty());
+        let empty = Fold::default();
+        assert!(fact_hits(&empty, resolve.as_ref()).is_empty());
     }
 }
