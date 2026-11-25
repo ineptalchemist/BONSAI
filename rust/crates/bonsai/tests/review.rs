@@ -117,9 +117,10 @@ fn queue_json_excerpts_the_proposed_text() {
     );
     assert_eq!(code, 1, "an agent belief should be proposed, not written");
 
-    // A 300-character one-line body: collapsed and capped at 160 characters.
+    // A multi-line body with tabs and runs of spaces: collapsed to one line,
+    // then capped at 160 characters.
     let body = cfg.parent().unwrap().join("long-note.md");
-    fs::write(&body, "word ".repeat(60)).unwrap();
+    fs::write(&body, format!("first\n\n\tsecond   third {}\n", "word ".repeat(50))).unwrap();
     let (code, _, err) = run(
         &cfg,
         &[
@@ -157,8 +158,38 @@ fn queue_json_excerpts_the_proposed_text() {
     let excerpt = note["excerpt"].as_str().unwrap();
     assert_eq!(excerpt.chars().count(), 160, "excerpt cap: {excerpt:?}");
     assert!(excerpt.ends_with('…'), "a cut excerpt is marked: {excerpt:?}");
-    assert!(!excerpt.contains('\n'), "excerpt is one line: {excerpt:?}");
-    assert!(excerpt.starts_with("word word"), "{excerpt:?}");
+    assert!(excerpt.starts_with("first second third word"), "collapsed: {excerpt:?}");
+    assert!(!excerpt.contains('\n') && !excerpt.contains('\t'), "one line: {excerpt:?}");
+    assert!(!excerpt.contains("  "), "runs of spaces collapsed: {excerpt:?}");
+}
+
+/// A source that is not UTF-8 has no text to preview; the dialog must not be
+/// handed a line of replacement characters.
+#[test]
+fn queue_json_excerpts_a_binary_artifact_as_its_size() {
+    let cfg = temp_trunk();
+
+    let body = cfg.parent().unwrap().join("scan.pdf");
+    let bytes: Vec<u8> = vec![0xff, 0xfe, 0x00, 0x01, b'b', b'i', b'n'];
+    fs::write(&body, &bytes).unwrap();
+    let (code, _, err) = run(
+        &cfg,
+        &[
+            "--trunk", "t1", "--author", "agent", "arrive",
+            "--kind", "source", "--uri", "test/scan.pdf",
+            "--mime", "application/pdf", body.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert_eq!(code, 1, "an agent artifact should be proposed: {err}");
+
+    let rows = queue_json(&cfg, false);
+    let row = &rows["proposals"][0];
+    assert_eq!(row["proposed"], "artifact-arrived");
+    assert_eq!(
+        row["excerpt"].as_str().unwrap(),
+        format!("(binary artifact, {} bytes)", bytes.len())
+    );
 }
 
 #[test]

@@ -17,7 +17,6 @@ const exec = promisify(execFile)
 // Configurable via env, with sane defaults.
 const BIN = process.env.BONSAI_BIN ?? join(homedir(), ".local", "bin", "bonsai")
 const AUTHOR = process.env.BONSAI_REVIEW_AUTHOR ?? "human"
-const DEFAULT_TRUNKS = ["projects", "agents", "system", "research", "personal"]
 const POLL_MS = 60_000
 
 type Proposal = { trunk: string; hash: string; type: string; excerpt: string }
@@ -49,18 +48,17 @@ function meta(it: Proposal): string {
   return `type ${it.type} · trunk ${it.trunk} · ${it.hash}`
 }
 
+// Every registered Trunk that is actually on disk. A failure is thrown, not
+// guessed around: a broken binary must not read as "no pending proposals".
 async function trunks(): Promise<string[]> {
   const r = await run(["climb", "--json"])
-  if (!r.ok) return DEFAULT_TRUNKS
-  try {
-    const d = JSON.parse(r.stdout)
-    const names = (d?.trunks ?? [])
-      .map((t: unknown) => (typeof t === "string" ? t : (t as { name?: string })?.name))
-      .filter(Boolean) as string[]
-    return names.length ? names : DEFAULT_TRUNKS
-  } catch {
-    return DEFAULT_TRUNKS
+  if (!r.ok) {
+    const why = (r.stderr || "").trim().split("\n").slice(-1)[0] || "climb failed"
+    throw new Error(`cannot list Trunks: ${why}`)
   }
+  const d = JSON.parse(r.stdout)
+  const entries: Array<{ name?: string; exists?: boolean }> = d?.trunks ?? []
+  return entries.filter((t) => t?.exists !== false && t?.name).map((t) => t.name as string)
 }
 
 async function pending(): Promise<Proposal[]> {
@@ -84,10 +82,16 @@ export default Plugin.define({
   id: "bonsai-review",
   setup(context) {
     let lastCount = 0
-    // Bumped whenever a newer dialog takes the screen. A host may resolve a
-    // programmatically closed select with its highlighted value, and that must
-    // not also open the read-only alert; review() captures the value it saw.
+    // Bumped whenever this plugin closes the picker, because a host may resolve
+    // a closed select with its highlighted value and that must not also open the
+    // read-only alert; review() captures the value it saw. Not covered: a host
+    // that closes the picker itself on Esc and resolves with the highlight —
+    // that is indistinguishable from Enter, and costs one extra (read-only,
+    // never writing) alert.
     let generation = 0
+    // True while this plugin owns the screen (a confirm or the read alert), so a
+    // second Ctrl+A/Ctrl+G cannot silently discard the dialog already open.
+    let busy = false
 
     async function refresh(silent: boolean): Promise<Proposal[]> {
       const items = await pending()
@@ -100,19 +104,20 @@ export default Plugin.define({
         })
       }
       lastCount = items.length
+      lastError = ""
       return items
     }
 
     // A dialog call or a toast can reject (a destroyed renderer, say). Without
     // this the picker would be closed and the failure invisible, so surface it.
+    let lastError = ""
+
     function failed(e: unknown) {
+      const message = `review failed: ${String(e).slice(0, 120)}`
+      if (message === lastError) return
+      lastError = message
       try {
-        context.ui.toast.show({
-          title: "Bonsai",
-          message: `review failed: ${String(e).slice(0, 120)}`,
-          variant: "error",
-          duration: 6000,
-        })
+        context.ui.toast.show({ title: "Bonsai", message, variant: "error", duration: 6000 })
       } catch {
         // Nothing left to report with: never let a handler rejection escape.
       }
@@ -145,27 +150,41 @@ export default Plugin.define({
     // Step two: show the proposal in full (a confirm message wraps) and only
     // touch the log after an explicit confirm. Back/Esc returns to the list.
     async function ask(verb: "approve" | "decline", item: Proposal) {
-      generation++
-      context.ui.dialog.clear()
-      const ok = await context.ui.dialog.confirm({
-        title: `${verb === "approve" ? "Approve" : "Decline"} ${item.trunk} ${item.hash.slice(0, 12)}?`,
-        message: `${body(item)}\n\n${meta(item)}`,
-        label: { confirm: verb === "approve" ? "Approve" : "Decline", cancel: "Back" },
-      })
-      if (ok === true) {
-        await act(verb, item)
-        return
+      if (busy) return
+      busy = true
+      try {
+        generation++
+        context.ui.dialog.clear()
+        const ok = await context.ui.dialog.confirm({
+          title: `${verb === "approve" ? "Approve" : "Decline"} ${item.trunk} ${item.hash.slice(0, 12)}?`,
+          message: `${body(item)}\n\n${meta(item)}`,
+          label: { confirm: verb === "approve" ? "Approve" : "Decline", cancel: "Back" },
+        })
+        busy = false
+        if (ok === true) {
+          await act(verb, item)
+          return
+        }
+        await review()
+      } finally {
+        busy = false
       }
-      await review()
     }
 
     // Enter: read-only, so a long proposal can be read without deciding.
     async function inspect(item: Proposal) {
-      await context.ui.dialog.alert({ title: label(item), message: `${body(item)}\n\n${meta(item)}` })
+      if (busy) return
+      busy = true
+      try {
+        await context.ui.dialog.alert({ title: label(item), message: `${body(item)}\n\n${meta(item)}` })
+      } finally {
+        busy = false
+      }
       await review()
     }
 
     async function review() {
+      if (busy) return
       // Bump before the await: a second invocation (Ctrl+G again, a palette
       // re-run) must invalidate this one even while the queue is being read.
       const gen = ++generation
@@ -204,10 +223,14 @@ export default Plugin.define({
             side: "right",
             selection: "none",
             onTrigger: () => {
-              // Invalidate this picker first: a host that resolves a closed
-              // select with its highlighted value would otherwise inspect it.
-              generation++
-              context.ui.dialog.clear()
+              try {
+                // Invalidate this picker first: a host that resolves a closed
+                // select with its highlighted value would otherwise inspect it.
+                generation++
+                context.ui.dialog.clear()
+              } catch (e) {
+                failed(e)
+              }
             },
           },
         ],

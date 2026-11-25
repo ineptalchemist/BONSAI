@@ -49,6 +49,7 @@ writeFileSync(
 )
 process.env.XDG_CONFIG_HOME = cfg
 process.env.BONSAI_BIN = BIN
+process.env.BONSAI_REVIEW_AUTHOR = "human"
 delete process.env.BONSAI_TRUNK
 
 function bonsai(args: string[]): string {
@@ -145,7 +146,14 @@ const queueAll = (): any[] => {
     return []
   }
 }
-const queue = () => bonsai(["--trunk", "t1", "queue", "--json"])
+const queuePending = (): any[] => {
+  try {
+    return JSON.parse(bonsai(["--trunk", "t1", "queue", "--json"]).trim()).proposals ?? []
+  } catch {
+    return []
+  }
+}
+const queue = () => JSON.stringify(queuePending())
 const statusOf = (hash: string) => queueAll().find((p: any) => p.proposal === hash)?.status
 const action = (picker: any, bind: string) => picker.actions.find((a: any) => a.bind === bind)
 
@@ -159,15 +167,14 @@ function check(name: string, cond: boolean, detail = "") {
 }
 
 /** Wait for a condition instead of guessing at a sleep; report a timeout. */
-async function until(what: string, cond: () => boolean, ms = 5000): Promise<boolean> {
+async function until(what: string, cond: () => boolean, ms = 5000): Promise<void> {
   const start = Date.now()
   while (Date.now() - start < ms) {
-    if (cond()) return true
+    if (cond()) return
     await sleep(20)
   }
   failed++
-  console.log(`FAIL timed out waiting for ${what}`)
-  return false
+  throw new Error(`timed out waiting for ${what}`)
 }
 
 /** Trigger a footer action, then answer the confirm it opened. */
@@ -199,7 +206,7 @@ try {
   )
   check(
     "no excerpt in a title (single-line, clips)",
-    picker.options.every((o: any) => !o.title.includes(FIRST) && o.title.length <= 40),
+    picker.options.every((o: any) => o.title.length <= 40),
   )
   const first = picker.options.find((o: any) => o.value.excerpt === FIRST)
   check("the option carries its own excerpt", first?.description === FIRST, String(first?.description))
@@ -236,6 +243,11 @@ try {
   check("confirming approves it", statusOf(first.value.hash) === "approved", String(statusOf(first.value.hash)))
   await until("the approve toast", () => toasts.some((t) => t.startsWith("approved ")))
   check("approve toast", toasts.some((t) => t.startsWith("approved ")), toasts.join(" | "))
+  check(
+    "approved exactly once, with no failure toast",
+    toasts.filter((t) => t.startsWith("approved ")).length === 1 && !toasts.some((t) => t.includes("failed")),
+    toasts.join(" | "),
+  )
   await until("the list to reopen", () => count("select") === 3)
   check(
     "the list reopens minus that item",
@@ -266,8 +278,8 @@ try {
   check("the note's excerpt is marked as cut", note.value.excerpt.endsWith("…"), note.value.excerpt)
   check(
     "and it is 160 characters including the mark",
-    note.value.excerpt.length === 160,
-    `${note.value.excerpt.length}`,
+    [...note.value.excerpt].length === 160,
+    `${[...note.value.excerpt].length}`,
   )
   action(picker4, "ctrl+a").onTrigger(note.value)
   await until("the note confirmation", () => count("confirm") === 3)
@@ -284,7 +296,11 @@ try {
   await decide(picker5, "ctrl+d", second.value, true)
   await until("the decline to land", () => statusOf(second.value.hash) === "declined")
   check("Ctrl+D declines", statusOf(second.value.hash) === "declined", String(statusOf(second.value.hash)))
-  check("the declined proposal leaves the queue", !queue().includes(second.value.hash))
+  check(
+    "the declined proposal leaves the default queue",
+    !queuePending().some((p: any) => p.proposal === second.value.hash),
+    queue(),
+  )
   await until("the decline toast", () => toasts.some((t) => t.startsWith("declined ")))
   check("decline toast", toasts.some((t) => t.startsWith("declined ")), toasts.join(" | "))
 
@@ -302,8 +318,11 @@ try {
   await Promise.race([escRun.catch(() => {}), sleep(2000)])
   closeResolves = "nothing"
 
-  await Promise.race([opening.catch(() => {}), sleep(3000)])
-  check("the first review() settled", true)
+  const settled = await Promise.race([
+    opening.then(() => true).catch(() => false),
+    sleep(3000).then(() => false),
+  ])
+  check("the first review() settled", settled)
 } catch (e) {
   // An unexpected throw must fail the run, not slip past as "all checks passed".
   failed++

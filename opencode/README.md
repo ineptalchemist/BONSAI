@@ -10,9 +10,11 @@ human-authored.
 
 ## What it does
 
-- Watches the queue (all Trunks) and toasts when new proposals are pending.
+- Watches the queue (all Trunks) and toasts when the pending count changes.
 - `/bonsai-review` (or `Ctrl+G`) opens the list of pending proposals — one
-  narrow line each, `trunk · type · hash12`.
+  narrow line each, `trunk · type · hash12`. Each row also carries the excerpt as
+  its `description`, which a host may render on a second line; the title stays
+  narrow either way.
 - `Enter` **reads** a proposal (the full excerpt, no action); `Esc` closes.
 - `Ctrl+A` **approve** / `Ctrl+D` **decline** open a confirmation that shows the
   proposal's excerpt in full — the whole excerpt, up to the queue's 160-character
@@ -50,20 +52,24 @@ picker still opens, but `Ctrl+A`/`Ctrl+D` do nothing and only `Enter`/`Esc` work
 ## Notes
 
 - The queue is read via `bonsai queue --json`; approve/decline use
-  `bonsai --trunk <t> --author human approve/decline <hash>`. The plugin only
-  surfaces and drives existing verbs — it is not a second write surface.
+  `bonsai --trunk <t> --author <BONSAI_REVIEW_AUTHOR> approve/decline <hash>`.
+  The plugin only surfaces and drives existing verbs — it is not a second write
+  surface.
 - The text shown is `queue --json`'s `excerpt`: one whitespace-collapsed line,
-  capped at 160 characters, ending in `…` when it was cut (a summary for facts
-  and edges). A long note is therefore read as its opening, not in full, and the
+  control characters dropped, capped at 160 characters, ending in `…` when it
+  was cut (a summary for facts and edges; a binary blob shows its size instead). A long note is therefore read as its opening, not in full, and the
   mark says so — the dialog never presents a prefix as the whole document.
 - Approve/decline remain CLI/human only; the MCP server still exposes `queue`
   read-only.
 
 ## Checking
 
-`node check.ts` stubs the dialog host and drives the whole flow against a
-throwaway Trunk: the narrow titles, the confirmation carrying the excerpt,
-`Back` writing nothing, an explicit confirm writing exactly once, and `Enter`
-staying read-only. It needs the `bonsai` binary and Node's built-in type
-stripping — no install step, no OpenCode.
+`node check.ts` stubs the dialog host and drives the flow against a throwaway
+Trunk: narrow titles that carry their own excerpt, the confirmation carrying it
+in the message, `Back` writing nothing, an explicit confirm writing exactly
+once, `Ctrl+D` declining, `Enter` staying read-only, and the generation guard
+holding when a host resolves a closed picker with its highlighted value. It
+waits on conditions rather than sleeping and fails on a timeout. It needs the
+`bonsai` binary and Node's built-in type stripping — no install step, no
+OpenCode — and cannot check how a real host renders a dialog.
 

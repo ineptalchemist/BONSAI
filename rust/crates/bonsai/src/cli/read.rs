@@ -590,8 +590,21 @@ fn proposal_excerpt(contract: &crate::Contract, event: &bonsai_substrate::log::E
     if matches!(ty, "belief-added" | "artifact-arrived") {
         if let Some(digest) = payload.get("sha256").and_then(Value::as_str) {
             if let Some(bytes) = contract.resolve(digest) {
-                let text = String::from_utf8_lossy(&bytes);
-                let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let Ok(text) = std::str::from_utf8(&bytes) else {
+                    // A PDF or image has no text to show; say so rather than
+                    // handing a dialog a line of replacement characters.
+                    return format!("(binary artifact, {} bytes)", bytes.len());
+                };
+                // Whitespace collapses to single spaces, and control characters
+                // (an ESC in a note, say) are dropped: this text is rendered
+                // verbatim in a review dialog's message.
+                let flat: String = text
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .collect();
                 if flat.chars().count() > CAP {
                     // One character of the cap buys the reader a "this is a
                     // prefix" signal; the excerpt is otherwise presented as the
