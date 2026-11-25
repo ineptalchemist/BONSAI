@@ -439,6 +439,33 @@ fn check_value(c: &mut Contract, topic: Option<&str>) -> Result<Value, String> {
     Ok(json!({ "findings": rows }))
 }
 
+/// The first paragraph under a schema's `## Purpose` heading, on one line.
+fn purpose_excerpt(text: &str) -> Option<String> {
+    let mut in_purpose = false;
+    let mut buf: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if t == "## Purpose" {
+            in_purpose = true;
+            continue;
+        }
+        if !in_purpose {
+            continue;
+        }
+        if t.starts_with("## ") {
+            break;
+        }
+        if !t.is_empty() {
+            buf.push(t);
+        }
+    }
+    if buf.is_empty() {
+        None
+    } else {
+        Some(buf.join(" "))
+    }
+}
+
 // ---------------------------------------------------------------- server
 
 #[derive(Clone)]
@@ -511,6 +538,36 @@ impl BonsaiServer {
             .map_err(|_| "contract cache poisoned".to_string())?;
         let c = map.entry(name).or_insert_with(|| Contract::open(&path));
         Ok(f(c))
+    }
+
+    /// Cross-Trunk orientation row: one Trunk's `_root` schema head + Purpose
+    /// line, plus its agent policy.
+    fn trunk_summary(&self, name: &str) -> Value {
+        match self.with_contract(Some(name), |c| {
+            let policy = c.policy().to_string();
+            match c.effective_schema("_root") {
+                Err(amb) => json!({
+                    "trunk": name, "policy": policy, "status": "ambiguous", "heads": amb.heads,
+                }),
+                Ok(None) => json!({ "trunk": name, "policy": policy, "status": "missing" }),
+                Ok(Some(effective)) => {
+                    let purpose = c
+                        .resolve(&effective.filing.head)
+                        .map(|b| String::from_utf8_lossy(&b).into_owned())
+                        .and_then(|t| purpose_excerpt(&t));
+                    json!({
+                        "trunk": name,
+                        "policy": policy,
+                        "status": "ok",
+                        "head": effective.filing.head,
+                        "purpose": purpose,
+                    })
+                }
+            }
+        }) {
+            Ok(v) => v,
+            Err(e) => json!({ "trunk": name, "status": "error", "error": e }),
+        }
     }
 }
 
@@ -877,9 +934,15 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Read the schema that governs a scope — a topic, a Trunk, or a group of topics — which tells an agent how best to conceive of and interact with it. Defaults to the store-level `_root` schema; pass `topic` for a topic (or a group's umbrella topic). Falls back to the nearest ancestor's schema (flagged `own:false`, with its `scope`) when the topic has none of its own. Returns the schema text, its head digest, and missing/ambiguous states."
+        description = "Read the schema that governs a scope — a topic, a Trunk, or a group of topics — which tells an agent how best to conceive of and interact with it. Defaults to the store-level `_root` schema; pass `topic` for a topic (or a group's umbrella topic). Falls back to the nearest ancestor's schema (flagged `own:false`, with its `scope`) when the topic has none of its own. Returns the schema text, its head digest, and missing/ambiguous states. With `trunk:\"all\"`, lists every Trunk's `_root` schema head and Purpose line instead."
     )]
     fn schema(&self, Parameters(p): Parameters<SchemaParams>) -> String {
+        if Self::is_all(p.trunk.as_deref()) {
+            let mut names = self.all_trunk_names();
+            names.sort();
+            let trunks: Vec<Value> = names.iter().map(|n| self.trunk_summary(n)).collect();
+            return ok(json!({ "trunks": trunks }));
+        }
         match self.with_contract(p.trunk.as_deref(), |c| {
             match schema_value(c, p.topic.as_deref()) {
                 Ok(v) => ok(v),
@@ -907,9 +970,15 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "One-call session orientation: the authority preset, the governing schema (how to conceive of and interact with the scope, own or inherited from an ancestor), the schema-convention audit, and the topic map. Pass `topic` to scope schema + check to one topic."
+        description = "One-call session orientation: the authority preset, the governing schema (how to conceive of and interact with the scope, own or inherited from an ancestor), the schema-convention audit, and the topic map. Pass `topic` to scope schema + check to one topic. With `trunk:\"all\"`, returns a per-Trunk `{policy, purpose}` orientation list instead."
     )]
     fn orient(&self, Parameters(p): Parameters<OrientParams>) -> String {
+        if Self::is_all(p.trunk.as_deref()) {
+            let mut names = self.all_trunk_names();
+            names.sort();
+            let trunks: Vec<Value> = names.iter().map(|n| self.trunk_summary(n)).collect();
+            return ok(json!({ "trunks": trunks }));
+        }
         match self.with_contract(p.trunk.as_deref(), |c| {
             let policy = c.policy().to_string();
             let schema = match schema_value(c, p.topic.as_deref()) {

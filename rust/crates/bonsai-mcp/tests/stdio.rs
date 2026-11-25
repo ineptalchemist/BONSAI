@@ -514,3 +514,39 @@ fn schema_ancestor_fallback() {
     assert_eq!(s2["result"]["head"], grp_digest.as_str());
     assert!(s2["result"]["text"].as_str().unwrap().contains("Group guidance"));
 }
+
+#[test]
+fn schema_all_lists_trunks() {
+    let cfg = temp_two_trunks();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    // Both trunks bare: two "missing" rows.
+    let s = c.call("schema", json!({ "trunk": "all" }));
+    let trunks = s["result"]["trunks"].as_array().unwrap();
+    assert_eq!(trunks.len(), 2);
+
+    // Give trunk "a" a _root schema with a Purpose; "b" stays bare.
+    assert_eq!(
+        c.call("topic", json!({ "id": "_root", "name": "Root", "trunk": "a" }))["result"]["accepted"],
+        true
+    );
+    let a = c.call(
+        "arrive",
+        json!({ "content": "# A\n\n## Purpose\nTrunk A purpose line.\n", "kind": "schema", "source_uri": "schema/a.md", "trunk": "a" }),
+    );
+    let d = a["result"]["digest"].as_str().unwrap().to_string();
+    assert_eq!(
+        c.call("file", json!({ "topic": "_root", "item": d, "trunk": "a" }))["result"]["accepted"],
+        true
+    );
+
+    let s2 = c.call("schema", json!({ "trunk": "all" }));
+    let trunks2 = s2["result"]["trunks"].as_array().unwrap();
+    let a_entry = trunks2.iter().find(|t| t["trunk"] == "a").unwrap();
+    assert_eq!(a_entry["status"], "ok");
+    assert_eq!(a_entry["head"], d.as_str());
+    assert_eq!(a_entry["purpose"], "Trunk A purpose line.");
+    let b_entry = trunks2.iter().find(|t| t["trunk"] == "b").unwrap();
+    assert_eq!(b_entry["status"], "missing");
+}
