@@ -115,11 +115,17 @@ export default Plugin.define({
       await context.ui.dialog.select({
         title: "Bonsai — review proposals",
         placeholder: "↑/↓ select · Ctrl+A approve · Ctrl+D decline · Esc close",
-        options: items.map((it) => ({
-          title: `${it.trunk} · ${it.type} · ${it.hash.slice(0, 12)}`,
-          description: it.excerpt || undefined,
-          value: it,
-        })),
+        options: items.map((it) => {
+          const text = it.excerpt
+            ? it.excerpt.length > 100
+              ? it.excerpt.slice(0, 100) + "…"
+              : it.excerpt
+            : `(${it.type})`
+          return {
+            title: `${text}  [${it.trunk} ${it.hash.slice(0, 8)}]`,
+            value: it,
+          }
+        }),
         actions: [
           {
             bind: "ctrl+a",
@@ -155,7 +161,7 @@ export default Plugin.define({
           group: "Bonsai",
           bind: "ctrl+g",
           palette: true,
-          slash: { name: "bonsai-review", aliases: ["review-bonsai"] },
+          slash: { name: "bonsai-review" },
           run: async () => {
             await review()
           },
