@@ -103,6 +103,61 @@ fn review_approves_and_declines() {
     assert_eq!(statuses, vec!["approved", "declined"]);
 }
 
+/// The TUI review dialog shows `excerpt` from `queue --json` as the text a
+/// human reads before approving, so it has to carry the proposed content.
+#[test]
+fn queue_json_excerpts_the_proposed_text() {
+    let cfg = temp_trunk();
+
+    let claim = "excerpts let a reviewer judge a pending belief without opening the log";
+    let (code, _, _) = run(
+        &cfg,
+        &["--trunk", "t1", "--author", "agent", "believe", claim],
+        None,
+    );
+    assert_eq!(code, 1, "an agent belief should be proposed, not written");
+
+    // A 300-character one-line body: collapsed and capped at 160 characters.
+    let body = cfg.parent().unwrap().join("long-note.md");
+    fs::write(&body, "word ".repeat(60)).unwrap();
+    let (code, _, err) = run(
+        &cfg,
+        &[
+            "--trunk",
+            "t1",
+            "--author",
+            "agent",
+            "arrive",
+            "--kind",
+            "note",
+            "--uri",
+            "test/long.md",
+            body.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert_eq!(code, 1, "an agent artifact should be proposed: {err}");
+
+    let rows = queue_json(&cfg, false);
+    let proposals = rows["proposals"].as_array().unwrap();
+    assert_eq!(proposals.len(), 2, "{rows}");
+
+    let belief = proposals
+        .iter()
+        .find(|r| r["proposed"] == "belief-added")
+        .expect("belief proposal");
+    assert_eq!(belief["excerpt"].as_str().unwrap(), claim);
+
+    let note = proposals
+        .iter()
+        .find(|r| r["proposed"] == "artifact-arrived")
+        .expect("artifact proposal");
+    let excerpt = note["excerpt"].as_str().unwrap();
+    assert_eq!(excerpt.chars().count(), 160, "excerpt cap: {excerpt:?}");
+    assert!(!excerpt.contains('\n'), "excerpt is one line: {excerpt:?}");
+    assert!(excerpt.starts_with("word word"), "{excerpt:?}");
+}
+
 #[test]
 fn decline_requires_human_and_rejects_bad_targets() {
     let cfg = temp_trunk();

@@ -19,9 +19,6 @@ const BIN = process.env.BONSAI_BIN ?? join(homedir(), ".local", "bin", "bonsai")
 const AUTHOR = process.env.BONSAI_REVIEW_AUTHOR ?? "human"
 const DEFAULT_TRUNKS = ["projects", "agents", "system", "research", "personal"]
 const POLL_MS = 60_000
-// Max characters of the proposal excerpt shown in the dialog title; tune down
-// for a narrow terminal (BONSAI_REVIEW_EXCERPT, default 44).
-const EXCERPT_MAX = Math.max(16, Number(process.env.BONSAI_REVIEW_EXCERPT ?? 44))
 
 type Proposal = { trunk: string; hash: string; type: string; excerpt: string }
 
@@ -35,12 +32,19 @@ async function run(args: string[]): Promise<{ ok: boolean; stdout: string; stder
   }
 }
 
-/** Truncate at a word boundary with an ellipsis. */
-function clip(s: string, n: number): string {
-  if (s.length <= n) return s
-  const cut = s.slice(0, n)
-  const at = cut.lastIndexOf(" ")
-  return (at > n * 0.6 ? cut.slice(0, at) : cut).trimEnd() + "…"
+// The select dialog's `title` is a single line and is not widened by
+// `dialog.set({ size })`, so the picker shows only a narrow identity line. The
+// proposal's own text is read in the confirmation dialog, whose message wraps.
+function label(it: Proposal): string {
+  return `${it.trunk} · ${it.type} · ${it.hash.slice(0, 12)}`
+}
+
+function body(it: Proposal): string {
+  return it.excerpt || "(the queue entry carried no excerpt)"
+}
+
+function meta(it: Proposal): string {
+  return `type ${it.type} · trunk ${it.trunk} · ${it.hash}`
 }
 
 async function trunks(): Promise<string[]> {
@@ -78,6 +82,9 @@ export default Plugin.define({
   id: "bonsai-review",
   setup(context) {
     let lastCount = 0
+    // Bumped whenever a newer dialog takes the screen, so a picker that was
+    // closed programmatically does not also act on its (resolved) value.
+    let generation = 0
 
     async function refresh(silent: boolean): Promise<Proposal[]> {
       const items = await pending()
@@ -112,9 +119,33 @@ export default Plugin.define({
         })
       }
       // Close and re-open with the remaining items, so the list stays fresh.
+      generation++
       context.ui.dialog.clear()
       const remaining = await refresh(true)
       if (remaining.length > 0) await review()
+    }
+
+    // Step two: show the proposal in full (a confirm message wraps) and only
+    // touch the log after an explicit confirm. Back/Esc returns to the list.
+    async function ask(verb: "approve" | "decline", item: Proposal) {
+      generation++
+      context.ui.dialog.clear()
+      const ok = await context.ui.dialog.confirm({
+        title: `${verb === "approve" ? "Approve" : "Decline"} ${item.trunk} ${item.hash.slice(0, 12)}?`,
+        message: `${body(item)}\n\n${meta(item)}`,
+        label: { confirm: verb === "approve" ? "Approve" : "Decline", cancel: "Back" },
+      })
+      if (ok === true) {
+        await act(verb, item)
+        return
+      }
+      await review()
+    }
+
+    // Enter: read-only, so a long proposal can be read without deciding.
+    async function inspect(item: Proposal) {
+      await context.ui.dialog.alert({ title: label(item), message: `${body(item)}\n\n${meta(item)}` })
+      await review()
     }
 
     async function review() {
@@ -123,34 +154,29 @@ export default Plugin.define({
         context.ui.toast.show({ title: "Bonsai", message: "No pending proposals", variant: "success" })
         return
       }
-      try {
-        context.ui.dialog.set({ size: "xlarge" })
-      } catch {
-        // older builds may not expose set(); ignore and use the default size
-      }
-      await context.ui.dialog.select({
-        title: "Bonsai — review proposals",
-        placeholder: "↑/↓ select · Ctrl+A approve · Ctrl+D decline · Esc close",
-        options: items.map((it) => {
-          const text = it.excerpt ? clip(it.excerpt, EXCERPT_MAX) : `(${it.type})`
-          return {
-            title: `${text}  [${it.trunk} ${it.hash.slice(0, 4)}]`,
-            value: it,
-          }
-        }),
+      const gen = ++generation
+      const picked = await context.ui.dialog.select<Proposal>({
+        title: `Bonsai — review proposals (${items.length})`,
+        placeholder: "Enter read · Ctrl+A approve · Ctrl+D decline · Esc close",
+        options: items.map((it) => ({
+          title: label(it),
+          // Rendered by some hosts; harmless when not, and the label stays narrow either way.
+          description: body(it),
+          value: it,
+        })),
         actions: [
           {
             bind: "ctrl+a",
             title: "Approve",
-            onTrigger: async (it: Proposal) => {
-              await act("approve", it)
+            onTrigger: (it: Proposal) => {
+              void ask("approve", it)
             },
           },
           {
             bind: "ctrl+d",
             title: "Decline",
-            onTrigger: async (it: Proposal) => {
-              await act("decline", it)
+            onTrigger: (it: Proposal) => {
+              void ask("decline", it)
             },
           },
           {
@@ -162,6 +188,8 @@ export default Plugin.define({
           },
         ],
       })
+      if (gen !== generation) return
+      if (picked) await inspect(picked)
     }
 
     context.keymap.layer(() => ({
