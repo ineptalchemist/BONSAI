@@ -9,7 +9,7 @@ use std::path::Path;
 
 use bonsai_projection::checkpoint::fold_to_json;
 use bonsai_projection::checkpoint::{save_checkpoint, verify_checkpoint};
-use bonsai_projection::conventions::{check_topic as check_topic_proj, check_with_facts};
+use bonsai_projection::conventions::{check as check_proj, check_topic as check_topic_proj};
 use bonsai_projection::fold::{fold, Fold};
 use bonsai_projection::schema::{
     effective_schema as effective_schema_proj, schema_filings as schema_filings_proj,
@@ -206,11 +206,10 @@ impl Contract {
         schema_filings_proj(&self.fold(None))
     }
 
-    /// The store-wide schema-convention and fact-registry audit. Read-only and
-    /// model-free: findings carry `code`, `severity`, `subject`, and `message`.
+    /// The store-wide schema-convention audit. Read-only and model-free:
+    /// findings carry `code`, `severity`, `subject`, and `message`.
     pub fn check(&self) -> Vec<Violation> {
-        let folded = self.fold(None);
-        check_with_facts(&folded, Some(&self.log), |d| self.resolve(d))
+        check_proj(&self.fold(None), Some(&self.log))
     }
 
     /// The per-topic schema audit: exactly one schema document, or a report.

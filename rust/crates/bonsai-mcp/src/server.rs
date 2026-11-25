@@ -118,9 +118,8 @@ struct ArriveParams {
     content: String,
     /// Kind: source, note, decision, schema. `schema` = guidance on how best to
     /// conceive of and interact with a topic, Trunk, or group of topics: keep to
-    /// Purpose / Boundary / Shape / Traps / How-to-act, describe shape not census,
-    /// and optionally declare an expected fact registry in a fenced `facts` block
-    /// of `claim kind required|optional` lines.
+    /// Purpose / Boundary / Shape / Traps / How-to-act, and describe shape, not
+    /// census.
     kind: Option<String>,
     /// Stable source URI (e.g. "vault/bonsai/foo.md").
     source_uri: Option<String>,
