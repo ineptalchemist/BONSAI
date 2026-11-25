@@ -454,3 +454,63 @@ fn schema_check_and_orient() {
     let root = topics.iter().find(|t| t["id"] == "_root").unwrap();
     assert_eq!(root["schema"], digest.as_str());
 }
+
+#[test]
+fn schema_ancestor_fallback() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    // A `_root` schema governs everything by default.
+    assert_eq!(
+        c.call("topic", json!({ "id": "_root", "name": "Root" }))["result"]["accepted"],
+        true
+    );
+    let a = c.call(
+        "arrive",
+        json!({ "content": "# Root\n\n## Purpose\nRoot guidance.\n", "kind": "schema", "source_uri": "schema/root.md" }),
+    );
+    let root_digest = a["result"]["digest"].as_str().unwrap().to_string();
+    assert_eq!(
+        c.call("file", json!({ "topic": "_root", "item": root_digest }))["result"]["accepted"],
+        true
+    );
+
+    // A group umbrella `grp` and a subtopic `leaf`.
+    assert_eq!(c.call("topic", json!({ "id": "grp", "name": "Group" }))["result"]["accepted"], true);
+    assert_eq!(c.call("topic", json!({ "id": "leaf", "name": "Leaf" }))["result"]["accepted"], true);
+    assert_eq!(
+        c.call("edge", json!({ "from": "_root", "to": "grp", "relation": "subtopic" }))["result"]["accepted"],
+        true
+    );
+    assert_eq!(
+        c.call("edge", json!({ "from": "grp", "to": "leaf", "relation": "subtopic" }))["result"]["accepted"],
+        true
+    );
+
+    // leaf has no schema of its own; it inherits the nearest ancestor's (`_root`).
+    let s = c.call("schema", json!({ "topic": "leaf" }));
+    assert_eq!(s["result"]["status"], "ok");
+    assert_eq!(s["result"]["own"], false);
+    assert_eq!(s["result"]["scope"], "_root");
+    assert_eq!(s["result"]["head"], root_digest.as_str());
+    assert!(s["result"]["text"].as_str().unwrap().contains("Root guidance"));
+
+    // A group schema shadows the root one for its members.
+    let g = c.call(
+        "arrive",
+        json!({ "content": "# Group\n\n## Purpose\nGroup guidance.\n", "kind": "schema", "source_uri": "schema/grp.md" }),
+    );
+    let grp_digest = g["result"]["digest"].as_str().unwrap().to_string();
+    assert_eq!(
+        c.call("file", json!({ "topic": "grp", "item": grp_digest }))["result"]["accepted"],
+        true
+    );
+
+    let s2 = c.call("schema", json!({ "topic": "leaf" }));
+    assert_eq!(s2["result"]["status"], "ok");
+    assert_eq!(s2["result"]["own"], false);
+    assert_eq!(s2["result"]["scope"], "grp");
+    assert_eq!(s2["result"]["head"], grp_digest.as_str());
+    assert!(s2["result"]["text"].as_str().unwrap().contains("Group guidance"));
+}

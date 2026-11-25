@@ -50,8 +50,9 @@ Register it in `~/.config/opencode/opencode.jsonc`:
 - `view` — resolve a reference (digest, URI, claim id, topic) to its fold entry.
 - `schema` — the schema that governs a scope (a topic, a Trunk, or a group of topics) and
   tells an agent how best to conceive of and interact with it. The store `_root` schema by
-  default, or a topic (or a group's umbrella topic) when `topic` is given. Returns the text,
-  head, and `missing`/`ambiguous` states.
+  default, or a topic (or a group's umbrella topic) when `topic` is given; falls back to the
+  nearest ancestor's schema (flagged `own:false` with its `scope`) when the topic has none of
+  its own. Returns the text, head, and `missing`/`ambiguous` states.
 - `check` — the schema-convention audit (read-only, model-free): store-wide by default, or
   `topic` to scope to one topic. Findings carry `code`/`severity`/`subject`/`message`.
 - `orient` — one-call session opener: `{ trunk: {policy, topics}, schema, check }`.

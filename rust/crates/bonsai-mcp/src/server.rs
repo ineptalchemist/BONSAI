@@ -116,7 +116,11 @@ struct TopicParams {
 struct ArriveParams {
     /// UTF-8 document content (a note, decision, source excerpt, or schema).
     content: String,
-    /// Kind: source, note, decision, schema.
+    /// Kind: source, note, decision, schema. `schema` = guidance on how best to
+    /// conceive of and interact with a topic, Trunk, or group of topics: keep to
+    /// Purpose / Boundary / Shape / Traps / How-to-act, describe shape not census,
+    /// and optionally declare an expected fact registry in a fenced `facts` block
+    /// of `claim kind required|optional` lines.
     kind: Option<String>,
     /// Stable source URI (e.g. "vault/bonsai/foo.md").
     source_uri: Option<String>,
@@ -368,7 +372,7 @@ fn schema_value(c: &mut Contract, topic: Option<&str>) -> Result<Value, String> 
     };
     let name = folded.topics.get(&topic_id).and_then(|t| t.name.clone());
     let topic_exists = folded.topics.contains_key(&topic_id);
-    match c.schema_for(&topic_id) {
+    match c.effective_schema(&topic_id) {
         Err(amb) => Ok(json!({
             "status": "ambiguous",
             "topic_id": amb.topic_id,
@@ -380,7 +384,16 @@ fn schema_value(c: &mut Contract, topic: Option<&str>) -> Result<Value, String> 
             "name": name,
             "topic_exists": topic_exists,
         })),
-        Ok(Some(filing)) => {
+        Ok(Some(effective)) => {
+            let filing = effective.filing;
+            let scope = effective.scope;
+            let own = scope == topic_id;
+            let scope_name = folded.topics.get(&scope).and_then(|t| t.name.clone());
+            let head = filing.head.clone();
+            let source_uri = folded
+                .artifacts
+                .get(&filing.head)
+                .and_then(|a| a.source_uri.clone());
             let Some(bytes) = c.resolve(&filing.head) else {
                 return Err(format!("schema head {} is missing from the CAS", filing.head));
             };
@@ -390,11 +403,11 @@ fn schema_value(c: &mut Contract, topic: Option<&str>) -> Result<Value, String> 
                 "status": "ok",
                 "topic_id": topic_id,
                 "name": name,
-                "head": filing.head,
-                "source_uri": folded
-                    .artifacts
-                    .get(&filing.head)
-                    .and_then(|a| a.source_uri.clone()),
+                "scope": scope,
+                "scope_name": scope_name,
+                "own": own,
+                "head": head,
+                "source_uri": source_uri,
                 "size": text.len(),
                 "truncated": shown.len() < text.len(),
                 "text": shown,
@@ -865,7 +878,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Read the schema that governs a scope — a topic, a Trunk, or a group of topics — which tells an agent how best to conceive of and interact with it. Defaults to the store-level `_root` schema; pass `topic` for a topic (or a group's umbrella topic). Returns the schema text, its head digest, and missing/ambiguous states."
+        description = "Read the schema that governs a scope — a topic, a Trunk, or a group of topics — which tells an agent how best to conceive of and interact with it. Defaults to the store-level `_root` schema; pass `topic` for a topic (or a group's umbrella topic). Falls back to the nearest ancestor's schema (flagged `own:false`, with its `scope`) when the topic has none of its own. Returns the schema text, its head digest, and missing/ambiguous states."
     )]
     fn schema(&self, Parameters(p): Parameters<SchemaParams>) -> String {
         match self.with_contract(p.trunk.as_deref(), |c| {
@@ -895,7 +908,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "One-call session orientation: the authority preset, the governing schema (how to conceive of and interact with the scope), the schema-convention audit, and the topic map. Pass `topic` to scope schema + check to one topic."
+        description = "One-call session orientation: the authority preset, the governing schema (how to conceive of and interact with the scope, own or inherited from an ancestor), the schema-convention audit, and the topic map. Pass `topic` to scope schema + check to one topic."
     )]
     fn orient(&self, Parameters(p): Parameters<OrientParams>) -> String {
         match self.with_contract(p.trunk.as_deref(), |c| {
@@ -959,7 +972,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Ingest a document as an artifact (kind: source/note/decision/schema). Returns the digest."
+        description = "Ingest a document as an artifact (kind: source/note/decision/schema). Returns the digest. For kind `schema`, write guidance on how best to conceive of and interact with a scope — a topic, a Trunk, or a group of topics."
     )]
     fn arrive(&self, Parameters(p): Parameters<ArriveParams>) -> String {
         if p.content.is_empty() {
@@ -1076,7 +1089,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "File an item into a topic (membership). Resolves topic names and item references."
+        description = "File an item into a topic (membership). Resolves topic names and item references. Filing a `schema` sets its scope: `_root` governs the whole Trunk, an umbrella topic governs that group of topics."
     )]
     fn file(&self, Parameters(p): Parameters<FileParams>) -> String {
         match self.with_contract(p.trunk.as_deref(), |c| {

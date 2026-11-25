@@ -12,8 +12,8 @@ use bonsai_projection::checkpoint::{save_checkpoint, verify_checkpoint};
 use bonsai_projection::conventions::{check_topic as check_topic_proj, check_with_facts};
 use bonsai_projection::fold::{fold, Fold};
 use bonsai_projection::schema::{
-    schema_filings as schema_filings_proj, schema_for as schema_for_proj,
-    store_schema as store_schema_proj,
+    effective_schema as effective_schema_proj, schema_filings as schema_filings_proj,
+    schema_for as schema_for_proj, store_schema as store_schema_proj,
 };
 use bonsai_retrieval::recall::{recall as recall_records, Rated};
 use bonsai_retrieval::search::{search as search_records, Hit};
@@ -192,6 +192,15 @@ impl Contract {
         schema_for_proj(&self.fold(None), topic_id)
     }
 
+    /// The schema governing a topic: its own, else the nearest ancestor's (the
+    /// group's umbrella, then `_root`), with the topic it is filed at.
+    pub fn effective_schema(
+        &self,
+        topic_id: &str,
+    ) -> Result<Option<EffectiveSchema>, AmbiguousSchema> {
+        effective_schema_proj(&self.fold(None), topic_id)
+    }
+
     /// Every topic's schema filings, each resolved to its current head.
     pub fn schema_filings(&self) -> HashMap<String, Vec<SchemaFiling>> {
         schema_filings_proj(&self.fold(None))
@@ -244,7 +253,7 @@ impl Contract {
 
 pub use bonsai_projection::conventions::Violation;
 pub use bonsai_projection::fold::{membership_key, Fold as ContractFold};
-pub use bonsai_projection::schema::{AmbiguousSchema, SchemaFiling};
+pub use bonsai_projection::schema::{AmbiguousSchema, EffectiveSchema, SchemaFiling};
 pub use bonsai_retrieval::recall::Rated as RecallRated;
 pub use bonsai_retrieval::search::Hit as SearchHit;
 pub use bonsai_substrate::log::AppendResult;
