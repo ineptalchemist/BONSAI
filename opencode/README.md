@@ -35,6 +35,9 @@ Add this directory to the `plugins` array in `~/.config/opencode/cli.json`:
 To remove it, delete that entry. OpenCode loads local TUI plugins from a
 `tui.tsx` at the directory root; no build or `npm install` is needed.
 
+Requires an OpenCode v2 build whose `@opencode/plugin` declares `dialog.confirm`
+(present in 2.0.24 and 2.4.1; the type surface has not changed between them).
+
 ## Configuration (env)
 
 | Var | Default | Purpose |
