@@ -144,10 +144,17 @@ fn forks_json(folded: &bonsai_projection::fold::Fold) -> Value {
     )
 }
 
+/// The frozen goldens were emitted before `choice-uncited` existed (the Python
+/// reference is archived), so a post-reference code cannot appear in them.
+/// This keeps the parity diff honest; `choice-uncited` has its own unit tests in
+/// `conventions.rs`.
+const POST_REFERENCE_CODES: &[&str] = &["choice-uncited"];
+
 fn check_json(folded: &bonsai_projection::fold::Fold, log: &Log) -> Value {
     Value::Array(
         check(folded, Some(log))
             .iter()
+            .filter(|v| !POST_REFERENCE_CODES.contains(&v.code.as_str()))
             .map(|v| {
                 json!({
                     "code": v.code,

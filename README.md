@@ -493,7 +493,8 @@ read-only and model-free, like `search`. It reports a schema filed in no live
 topic, a topic carrying two schema documents, a head whose kind drifted away
 from `schema`, a store with no root-topic (`_root`) schema, a `supersedes`
 that names a digest which is not live (never arrived or withdrawn), a source URI
-with more than one current head (`document-fork`), and — when the log is
+with more than one current head (`document-fork`), a live `choice` fact whose
+reasoning no link grounds (`choice-uncited`), and — when the log is
 available — batch grouping claims that no longer recompute or mix event types.
 Findings are sorted (errors, then warnings, then code, then subject); an error
 (or any finding under `--strict`) exits `1`. It never reads blob content, so
