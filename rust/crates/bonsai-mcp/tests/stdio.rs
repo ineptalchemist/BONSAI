@@ -131,10 +131,10 @@ fn tools_list_and_write_read_roundtrip() {
         .unwrap()
         .clone();
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
-    assert_eq!(tools.len(), 14, "tools: {names:?}");
+    assert_eq!(tools.len(), 17, "tools: {names:?}");
     for want in [
         "arrive", "believe", "fact", "file", "cite", "edge", "withdraw", "search", "recall",
-        "fold", "show", "view", "queue", "topic",
+        "fold", "show", "view", "queue", "topic", "schema", "check", "orient",
     ] {
         assert!(names.contains(&want), "missing tool {want}");
     }
@@ -387,4 +387,70 @@ fn empty_content_is_an_error_before_put() {
     let b = c.call("believe", json!({ "text": "" }));
     assert_eq!(b["ok"], false);
     assert!(b["error"].as_str().unwrap().contains("non-empty"));
+}
+
+#[test]
+fn schema_check_and_orient() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    // A bare Trunk: no _root topic, no schema.
+    let s0 = c.call("schema", json!({}));
+    assert_eq!(s0["result"]["status"], "missing");
+    assert_eq!(s0["result"]["topic_exists"], false);
+
+    let k0 = c.call("check", json!({}));
+    assert!(k0["result"]["findings"].as_array().unwrap().iter().any(|v| {
+        v["code"] == "store-schema-missing"
+    }));
+
+    // Create the root topic and file a schema under it.
+    assert_eq!(
+        c.call("topic", json!({ "id": "_root", "name": "Root" }))["result"]["accepted"],
+        true
+    );
+    let a = c.call(
+        "arrive",
+        json!({ "content": "# Trunk\n\n## Purpose\nTesting.\n", "kind": "schema", "source_uri": "schema/root.md" }),
+    );
+    let digest = a["result"]["digest"].as_str().unwrap().to_string();
+    assert_eq!(
+        c.call("file", json!({ "topic": "_root", "item": digest }))["result"]["accepted"],
+        true
+    );
+
+    // The schema is now readable and the store-schema finding clears.
+    let s1 = c.call("schema", json!({}));
+    assert_eq!(s1["result"]["status"], "ok");
+    assert_eq!(s1["result"]["head"], digest.as_str());
+    assert!(s1["result"]["text"].as_str().unwrap().contains("Purpose"));
+
+    let k1 = c.call("check", json!({}));
+    assert!(!k1["result"]["findings"].as_array().unwrap().iter().any(|v| {
+        v["code"] == "store-schema-missing"
+    }));
+
+    // Topic-scoped check: a topic with no schema reports topic-schema-missing.
+    assert_eq!(
+        c.call("topic", json!({ "id": "jobs", "name": "Jobs" }))["result"]["accepted"],
+        true
+    );
+    let k2 = c.call("check", json!({ "topic": "jobs" }));
+    assert!(k2["result"]["findings"].as_array().unwrap().iter().any(|v| {
+        v["code"] == "topic-schema-missing"
+    }));
+
+    // orient composes policy + schema + check + topics.
+    let o = c.call("orient", json!({}));
+    assert_eq!(o["result"]["schema"]["status"], "ok");
+    assert!(o["result"]["check"]["findings"].as_array().is_some());
+    assert!(o["result"]["trunk"]["topics"].as_array().is_some());
+    assert!(o["result"]["trunk"]["policy"].as_str().is_some());
+
+    // The compact fold carries the schema pointer.
+    let f = c.call("fold", json!({}));
+    let topics = f["result"]["topics"].as_array().unwrap();
+    let root = topics.iter().find(|t| t["id"] == "_root").unwrap();
+    assert_eq!(root["schema"], digest.as_str());
 }

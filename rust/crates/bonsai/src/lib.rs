@@ -4,12 +4,17 @@
 //! ``put``, ``append`` — the gate decides, a consumer forwards. The CLI is a
 //! thin shell over this library so it and ``bonsai-watch`` share operations.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use bonsai_projection::checkpoint::fold_to_json;
 use bonsai_projection::checkpoint::{save_checkpoint, verify_checkpoint};
+use bonsai_projection::conventions::{check_topic as check_topic_proj, check_with_facts};
 use bonsai_projection::fold::{fold, Fold};
+use bonsai_projection::schema::{
+    schema_filings as schema_filings_proj, schema_for as schema_for_proj,
+    store_schema as store_schema_proj,
+};
 use bonsai_retrieval::recall::{recall as recall_records, Rated};
 use bonsai_retrieval::search::{search as search_records, Hit};
 use bonsai_substrate::cas::Cas;
@@ -170,6 +175,36 @@ impl Contract {
         recall_records(&folded, &resolve, query, only, kinds, require_all)
     }
 
+    // --------------------------------------------------- schema & conventions
+
+    /// The store-level schema (the one filed at the `_root` topic), if present.
+    /// Ambiguous when two or more schema heads are filed at `_root`.
+    pub fn store_schema(&self) -> Result<Option<SchemaFiling>, AmbiguousSchema> {
+        store_schema_proj(&self.fold(None))
+    }
+
+    /// The single schema filed in a topic (scope = membership), if present.
+    pub fn schema_for(&self, topic_id: &str) -> Result<Option<SchemaFiling>, AmbiguousSchema> {
+        schema_for_proj(&self.fold(None), topic_id)
+    }
+
+    /// Every topic's schema filings, each resolved to its current head.
+    pub fn schema_filings(&self) -> HashMap<String, Vec<SchemaFiling>> {
+        schema_filings_proj(&self.fold(None))
+    }
+
+    /// The store-wide schema-convention and fact-registry audit. Read-only and
+    /// model-free: findings carry `code`, `severity`, `subject`, and `message`.
+    pub fn check(&self) -> Vec<Violation> {
+        let folded = self.fold(None);
+        check_with_facts(&folded, Some(&self.log), |d| self.resolve(d))
+    }
+
+    /// The per-topic schema audit: exactly one schema document, or a report.
+    pub fn check_topic(&self, topic_id: &str) -> Vec<Violation> {
+        check_topic_proj(&self.fold(None), topic_id)
+    }
+
     // ----------------------------------------------------------- write side
 
     /// Store bytes in the CAS; returns the digest.
@@ -203,7 +238,9 @@ impl Contract {
     }
 }
 
+pub use bonsai_projection::conventions::Violation;
 pub use bonsai_projection::fold::{membership_key, Fold as ContractFold};
+pub use bonsai_projection::schema::{AmbiguousSchema, SchemaFiling};
 pub use bonsai_retrieval::recall::Rated as RecallRated;
 pub use bonsai_retrieval::search::Hit as SearchHit;
 pub use bonsai_substrate::log::AppendResult;

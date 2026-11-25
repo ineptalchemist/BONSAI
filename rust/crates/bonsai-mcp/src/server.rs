@@ -197,6 +197,27 @@ struct WithdrawParams {
     trunk: Option<String>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct SchemaParams {
+    /// Topic id or name to read the schema for; defaults to the store root `_root`.
+    topic: Option<String>,
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct CheckParams {
+    /// Optional topic id or name to scope the audit to one topic's schema state.
+    topic: Option<String>,
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct OrientParams {
+    /// Optional topic id or name to scope schema + check to one topic.
+    topic: Option<String>,
+    trunk: Option<String>,
+}
+
 // ---------------------------------------------------------------- helpers
 
 fn ok(v: Value) -> String {
@@ -335,6 +356,75 @@ fn append_json(c: &mut Contract, event: &Value, author: &str, extra: Option<Valu
         }
     }
     ok(v)
+}
+
+/// Resolve the governing schema for a scope to a JSON value. `topic` of None
+/// means the store root `_root`; a topic name/id resolves via `resolve_topic`.
+fn schema_value(c: &mut Contract, topic: Option<&str>) -> Result<Value, String> {
+    let folded = c.fold(None);
+    let topic_id = match topic {
+        Some(t) => resolve_topic(&folded, t).map_err(|e| e.to_string())?,
+        None => "_root".to_string(),
+    };
+    let name = folded.topics.get(&topic_id).and_then(|t| t.name.clone());
+    let topic_exists = folded.topics.contains_key(&topic_id);
+    match c.schema_for(&topic_id) {
+        Err(amb) => Ok(json!({
+            "status": "ambiguous",
+            "topic_id": amb.topic_id,
+            "heads": amb.heads,
+        })),
+        Ok(None) => Ok(json!({
+            "status": "missing",
+            "topic_id": topic_id,
+            "name": name,
+            "topic_exists": topic_exists,
+        })),
+        Ok(Some(filing)) => {
+            let Some(bytes) = c.resolve(&filing.head) else {
+                return Err(format!("schema head {} is missing from the CAS", filing.head));
+            };
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            let shown = truncate_utf8(&text, 65536);
+            Ok(json!({
+                "status": "ok",
+                "topic_id": topic_id,
+                "name": name,
+                "head": filing.head,
+                "source_uri": folded
+                    .artifacts
+                    .get(&filing.head)
+                    .and_then(|a| a.source_uri.clone()),
+                "size": text.len(),
+                "truncated": shown.len() < text.len(),
+                "text": shown,
+            }))
+        }
+    }
+}
+
+/// The schema-convention audit as a JSON value; `topic` of None is store-wide.
+fn check_value(c: &mut Contract, topic: Option<&str>) -> Result<Value, String> {
+    let findings = match topic {
+        Some(t) => {
+            let folded = c.fold(None);
+            let id = resolve_topic(&folded, t).map_err(|e| e.to_string())?;
+            c.check_topic(&id)
+        }
+        None => c.check(),
+    };
+    let rows: Vec<Value> = findings
+        .iter()
+        .map(|v| {
+            json!({
+                "code": v.code,
+                "severity": v.severity,
+                "subject": v.subject,
+                "message": v.message,
+            })
+        })
+        .collect();
+    Ok(json!({ "findings": rows }))
 }
 
 // ---------------------------------------------------------------- server
@@ -566,17 +656,30 @@ impl BonsaiServer {
                 return ok(c.fold_json(p.seq));
             }
             let f = c.fold(p.seq);
+            let schemas = if p.seq.is_none() {
+                c.schema_filings()
+            } else {
+                HashMap::new()
+            };
             let mut topics: Vec<_> = f.topics.values().collect();
             topics.sort_by(|a, b| a.id.cmp(&b.id));
             let rows: Vec<Value> = topics
                 .iter()
                 .map(|t| {
+                    let schema = schemas.get(&t.id).and_then(|fs| {
+                        if fs.len() == 1 {
+                            fs.first().map(|s| s.head.as_str())
+                        } else {
+                            None
+                        }
+                    });
                     json!({
                         "id": &t.id,
                         "name": t.name.as_deref(),
                         "members": f.membership.get(&t.id).map(|s| s.len()).unwrap_or(0),
                         "subtopics": t.subtopics.len(),
                         "see_also": t.see_also.len(),
+                        "schema": schema,
                     })
                 })
                 .collect();
@@ -755,6 +858,79 @@ impl BonsaiServer {
                 }
             }
             ok(json!({ "proposals": out }))
+        }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+
+    #[tool(
+        description = "Read the governing schema (reader guidance) for a scope: the store-level `_root` schema by default, or a topic/job schema when `topic` is given. Returns the schema text, its head digest, and missing/ambiguous states."
+    )]
+    fn schema(&self, Parameters(p): Parameters<SchemaParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| {
+            match schema_value(c, p.topic.as_deref()) {
+                Ok(v) => ok(v),
+                Err(e) => err(e),
+            }
+        }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+
+    #[tool(
+        description = "The schema-convention audit (read-only, model-free). Store-wide by default; pass `topic` to scope it to one topic's schema state. Findings carry code/severity/subject/message."
+    )]
+    fn check(&self, Parameters(p): Parameters<CheckParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| {
+            match check_value(c, p.topic.as_deref()) {
+                Ok(v) => ok(v),
+                Err(e) => err(e),
+            }
+        }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+
+    #[tool(
+        description = "One-call session orientation: the authority preset, the governing schema, the schema-convention audit, and the topic map. Pass `topic` to scope schema + check to one topic."
+    )]
+    fn orient(&self, Parameters(p): Parameters<OrientParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| {
+            let policy = c.policy().to_string();
+            let schema = match schema_value(c, p.topic.as_deref()) {
+                Ok(v) => v,
+                Err(e) => return err(e),
+            };
+            let check = match check_value(c, p.topic.as_deref()) {
+                Ok(v) => v,
+                Err(e) => return err(e),
+            };
+            let folded = c.fold(None);
+            let mut topics: Vec<_> = folded.topics.values().collect();
+            topics.sort_by(|a, b| a.id.cmp(&b.id));
+            let rows: Vec<Value> = topics
+                .iter()
+                .map(|t| {
+                    json!({
+                        "id": &t.id,
+                        "name": t.name.as_deref(),
+                        "members": folded.membership.get(&t.id).map(|s| s.len()).unwrap_or(0),
+                        "subtopics": t.subtopics.len(),
+                        "see_also": t.see_also.len(),
+                    })
+                })
+                .collect();
+            ok(json!({
+                "trunk": {
+                    "policy": policy,
+                    "topics": rows,
+                },
+                "schema": schema,
+                "check": check,
+            }))
         }) {
             Ok(s) => s,
             Err(e) => err(e),

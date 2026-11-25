@@ -44,9 +44,16 @@ Register it in `~/.config/opencode/opencode.jsonc`:
 **Read**
 - `search` — deterministic tokenized filter; `trunk:"all"` searches every Trunk (hits tagged).
 - `recall` — BM25F candidates (never authoritative); cross-Trunk scores are per-corpus.
-- `fold` — current projection; compact summary by default, `full` for the whole fold.
+- `fold` — current projection; compact summary by default, `full` for the whole fold. The
+  compact summary carries a `schema` pointer (head digest) per topic that has one.
 - `show` — CAS bytes by digest (64 KiB cap; `max_bytes`, `offset`/`length` for a span).
 - `view` — resolve a reference (digest, URI, claim id, topic) to its fold entry.
+- `schema` — the governing reader-guidance schema for a scope: the store `_root` schema by
+  default, or a topic/job schema when `topic` is given. Returns the text, head, and
+  `missing`/`ambiguous` states.
+- `check` — the schema-convention audit (read-only, model-free): store-wide by default, or
+  `topic` to scope to one topic. Findings carry `code`/`severity`/`subject`/`message`.
+- `orient` — one-call session opener: `{ trunk: {policy, topics}, schema, check }`.
 - `queue` — pending agent proposals (read-only).
 
 **Write** (server-stamped author, gate-mediated)
