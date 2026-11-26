@@ -210,7 +210,7 @@ bonsai --author human policy --set suggestions   # the default (agent proposals)
 bonsai --author human policy --set forbidden     # refuse agent writes outright
 
 bonsai topics                              # topic list: names, counts, parents
-bonsai review-topics                       # topics an agent created, for review
+bonsai review-topics                       # live agent-created topics (--all adds withdrawn)
 bonsai view Retrieval                      # one topic: parents, subtopics, linked items
 bonsai view 1caf14331fd8                   # one belief/artifact by digest prefix
 bonsai view paper.count --fact-kind value  # one fact: value, cites, replacement history
@@ -276,7 +276,8 @@ directly). Even under `first-party`, an agent may withdraw or supersede only its
 own writes; `approval`, `sensitivity-mark`, and `policy-set` stay human/root.
 Topic creation is the one exception to the proposal rule: an agent may create a
 topic directly (the index is not a gate), and `review-topics` surfaces the
-agent-created topics for a human to review and tidy.
+agent-created topics for a human to review and tidy (live topics by default;
+`--all` also shows withdrawn history).
 
 A write the gate refuses prints `rejected: <reason>` to stderr and exits `1` — a
 normal, recorded outcome, not an error. Exit codes: `0` ok; `1` a refused write

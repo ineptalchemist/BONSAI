@@ -350,7 +350,13 @@ pub fn cmd_topics(root: Option<&str>, trunk: Option<&str>, json: bool, full: boo
 
 /// List topics an agent created, as a review surface: the notify/prompt for
 /// direct topic creation. Read-only; the human reviews and renames/withdraws.
-pub fn cmd_review_topics(root: Option<&str>, trunk: Option<&str>, json: bool) -> Result<i32, CliError> {
+/// Live topics by default; `all` also includes withdrawn ones (history).
+pub fn cmd_review_topics(
+    root: Option<&str>,
+    trunk: Option<&str>,
+    json: bool,
+    all: bool,
+) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(None);
     let mut rows: Vec<(u64, String, Option<String>, bool)> = Vec::new();
@@ -359,7 +365,9 @@ pub fn cmd_review_topics(root: Option<&str>, trunk: Option<&str>, json: bool) ->
             let id = event.payload.get("id").and_then(Value::as_str).unwrap_or("").to_string();
             let name = folded.topics.get(&id).and_then(|t| t.name.clone());
             let live = folded.topics.contains_key(&id);
-            rows.push((event.seq, id, name, live));
+            if live || all {
+                rows.push((event.seq, id, name, live));
+            }
         }
     }
     rows.sort_by_key(|(seq, _, _, _)| *seq);
@@ -374,10 +382,15 @@ pub fn cmd_review_topics(root: Option<&str>, trunk: Option<&str>, json: bool) ->
     }
 
     if rows.is_empty() {
-        println!("no agent-created topics");
+        if all {
+            println!("no agent-created topics");
+        } else {
+            println!("no live agent-created topics (use --all to include withdrawn)");
+        }
         return Ok(EXIT_OK);
     }
-    println!("agent-created topics ({}):", rows.len());
+    let label = if all { "agent-created topics" } else { "live agent-created topics" };
+    println!("{label} ({}):", rows.len());
     for (seq, id, name, live) in &rows {
         let status = if *live { "live" } else { "withdrawn" };
         match name {

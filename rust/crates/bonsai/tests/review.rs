@@ -253,3 +253,56 @@ fn decline_requires_human_and_rejects_bad_targets() {
     assert_eq!(code, 1, "withdrawing a decline should be refused");
     assert!(err.contains("withdraw-target-invalid"), "{err}");
 }
+
+/// `review-topics` is the notify surface for direct agent topic creation; it
+/// shows live topics by default and hides withdrawn ones unless `--all`.
+#[test]
+fn review_topics_defaults_to_live_and_all_includes_withdrawn() {
+    let cfg = temp_trunk();
+
+    // Two agent topics land directly (topic-create is not gated).
+    for id in ["live-topic", "dead-topic"] {
+        let (code, _, err) = run(&cfg, &["--trunk", "t1", "--author", "agent", "topic", id], None);
+        assert_eq!(code, 0, "agent topic-create should land directly: {err}");
+    }
+
+    // Withdraw dead-topic via its topic-create event hash.
+    let (_, log_out, _) = run(&cfg, &["--trunk", "t1", "log", "--full"], None);
+    let dead_hash = log_out
+        .lines()
+        .find(|l| l.contains("topic-create") && l.contains("dead-topic"))
+        .and_then(|l| l.split_whitespace().nth(3))
+        .expect("dead-topic's topic-create event")
+        .to_string();
+    let (code, _, err) = run(
+        &cfg,
+        &["--trunk", "t1", "--author", "human", "withdraw", &dead_hash, "--reason", "replaced"],
+        None,
+    );
+    assert_eq!(code, 0, "withdraw failed: {err}");
+
+    // Default: live only.
+    let (code, out, err) = run(&cfg, &["--trunk", "t1", "review-topics"], None);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("live-topic"), "default should show the live topic: {out}");
+    assert!(!out.contains("dead-topic"), "default should hide the withdrawn topic: {out}");
+
+    // --all: both.
+    let (code, out, err) = run(&cfg, &["--trunk", "t1", "review-topics", "--all"], None);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("live-topic"), "{out}");
+    assert!(out.contains("dead-topic"), "--all should include withdrawn: {out}");
+
+    // --json honours the same default.
+    let (code, out, _) = run(&cfg, &["--trunk", "t1", "review-topics", "--json"], None);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    let ids: Vec<&str> = v["topics"].as_array().unwrap().iter().filter_map(|t| t["id"].as_str()).collect();
+    assert_eq!(ids, vec!["live-topic"]);
+
+    let (code, out, _) = run(&cfg, &["--trunk", "t1", "review-topics", "--all", "--json"], None);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    let ids: Vec<&str> = v["topics"].as_array().unwrap().iter().filter_map(|t| t["id"].as_str()).collect();
+    assert_eq!(ids, vec!["live-topic", "dead-topic"]);
+}
