@@ -121,6 +121,31 @@ impl Drop for Client {
 }
 
 #[test]
+fn initialize_advertises_instructions_and_identity() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    let r = c.rpc(
+        "initialize",
+        Some(json!({
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": { "name": "test", "version": "0" }
+        })),
+    );
+    let result = &r["result"];
+    let instructions = result["instructions"]
+        .as_str()
+        .expect("initialize carries instructions");
+    assert!(instructions.contains("orient"), "instructions should point at orient: {instructions}");
+    assert!(instructions.contains("trunk"), "instructions should mention trunk: {instructions}");
+    assert_eq!(
+        result["serverInfo"]["name"].as_str().expect("serverInfo.name"),
+        "bonsai-mcp"
+    );
+    c.notify("notifications/initialized");
+}
+
+#[test]
 fn tools_list_and_write_read_roundtrip() {
     let cfg = temp_trunk();
     let mut c = Client::new(&cfg, "human");

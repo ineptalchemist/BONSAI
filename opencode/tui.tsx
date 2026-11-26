@@ -78,7 +78,7 @@ async function pending(): Promise<Proposal[]> {
   return out
 }
 
-type Topic = { trunk: string; hash: string; id: string; name: string | null }
+type Topic = { trunk: string; hash: string; id: string; name: string | null; members: number }
 
 // Live agent-created topics across Trunks. `review-topics --json` carries the
 // topic-create event `hash`, which is the withdraw target.
@@ -91,7 +91,7 @@ async function liveTopics(): Promise<Topic[]> {
       const d = JSON.parse(r.stdout)
       for (const t of d?.topics ?? []) {
         if (t?.id && t?.hash && t?.live !== false) {
-          out.push({ trunk, hash: t.hash, id: t.id, name: typeof t.name === "string" ? t.name : null })
+          out.push({ trunk, hash: t.hash, id: t.id, name: typeof t.name === "string" ? t.name : null, members: typeof t.members === "number" ? t.members : 0 })
         }
       }
     } catch {
@@ -324,7 +324,7 @@ export default Plugin.define({
         context.ui.dialog.clear()
         const ok = await context.ui.dialog.confirm({
           title: `Withdraw topic ${t.id}?`,
-          message: `${topicLabel(t)}\n\nThe topic leaves the live tree; the topic-create event stays in the immutable log.`,
+          message: `${topicLabel(t)}\n\nThe topic leaves the live tree; the topic-create event stays in the immutable log.${t.members > 0 ? `\n\nWarning: ${t.members} item(s) are filed under this topic and will become unfiled (misc).` : ""}`,
           label: { confirm: "Withdraw", cancel: "Back" },
         })
         busy = false
@@ -413,7 +413,7 @@ export default Plugin.define({
           id: "bonsai-review.topics",
           title: "Review agent-created topics",
           group: "Bonsai",
-          bind: "ctrl+t",
+          bind: "alt+t",
           palette: true,
           slash: { name: "bonsai-topics" },
           run: async () => {

@@ -339,7 +339,7 @@ try {
   // ---- agent-created topic review (parallel surface) -----------------------
   const topicsCmd = context.keymap.layers.at(-1)().commands.find((c: any) => c.slash?.name === "bonsai-topics")
   check("topics slash command registered", Boolean(topicsCmd))
-  check("topics keybind registered", topicsCmd?.bind === "ctrl+t")
+  check("topics keybind registered", topicsCmd?.bind === "alt+t")
 
   const beforeTopicSelects = count("select")
   const topicsRun = topicsCmd.run()
@@ -357,6 +357,7 @@ try {
   )
   const victim = tp.options[0].value
   check("the topic carries its withdraw hash", typeof victim.hash === "string" && victim.hash.length === 64)
+  check("the topic carries a member count", victim.members === 0)
 
   // Ctrl+D withdraws one after a confirm; nothing is withdrawn before confirming.
   await decide(tp, "ctrl+d", victim, true)

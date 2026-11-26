@@ -359,30 +359,37 @@ pub fn cmd_review_topics(
 ) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(None);
-    let mut rows: Vec<(u64, String, String, Option<String>, bool)> = Vec::new();
+    let mut rows: Vec<(u64, String, String, Option<String>, bool, usize)> = Vec::new();
+    let mut has_withdrawn = false;
     for event in contract.log().events() {
         if event.event_type == EventType::TopicCreate && event.author == "agent" {
             let id = event.payload.get("id").and_then(Value::as_str).unwrap_or("").to_string();
             let name = folded.topics.get(&id).and_then(|t| t.name.clone());
             let live = folded.topics.contains_key(&id);
-            if live || all {
-                rows.push((event.seq, event.hash.clone(), id, name, live));
+            if live {
+                let members = folded.membership.get(&id).map(|s| s.len()).unwrap_or(0);
+                rows.push((event.seq, event.hash.clone(), id, name, live, members));
+            } else {
+                has_withdrawn = true;
+                if all {
+                    rows.push((event.seq, event.hash.clone(), id, name, live, 0));
+                }
             }
         }
     }
-    rows.sort_by_key(|(seq, _, _, _, _)| *seq);
+    rows.sort_by_key(|(seq, _, _, _, _, _)| *seq);
 
     if json {
         let topics: Vec<serde_json::Value> = rows
             .iter()
-            .map(|(seq, hash, id, name, live)| serde_json::json!({"seq": seq, "hash": hash, "id": id, "name": name, "live": live}))
+            .map(|(seq, hash, id, name, live, members)| serde_json::json!({"seq": seq, "hash": hash, "id": id, "name": name, "live": live, "members": members}))
             .collect();
         println!("{}", dumps(&serde_json::json!({"seq": folded.seq, "topics": topics})));
         return Ok(EXIT_OK);
     }
 
     if rows.is_empty() {
-        if all {
+        if all || !has_withdrawn {
             println!("no agent-created topics");
         } else {
             println!("no live agent-created topics (use --all to include withdrawn)");
@@ -391,7 +398,7 @@ pub fn cmd_review_topics(
     }
     let label = if all { "agent-created topics" } else { "live agent-created topics" };
     println!("{label} ({}):", rows.len());
-    for (seq, _hash, id, name, live) in &rows {
+    for (seq, _hash, id, name, live, _members) in &rows {
         let status = if *live { "live" } else { "withdrawn" };
         match name {
             Some(n) => println!("  {seq:<6} {status:<9} {id}  \"{n}\""),

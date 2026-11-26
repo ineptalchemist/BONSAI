@@ -22,12 +22,13 @@ human-authored.
   limit — with `Approve`/`Decline` and `Back` buttons. Only confirming runs the
   CLI; `Back` returns to the list. The list refreshes after each action.
 
-- `/bonsai-topics` (or `Ctrl+T`) is the parallel surface for **direct agent topic
+- `/bonsai-topics` (or `Alt+T`) is the parallel surface for **direct agent topic
   creation**, which never enters the queue: it lists live agent-created topics —
   one narrow line each, `trunk · id · name`. `Enter` reads the topic (its `view`
   output); `Ctrl+D` **withdraws** it after a confirmation. Withdraw leaves the
   topic-create event in the immutable log but removes the topic from the live
-  tree; the list is live-only, so withdrawn topics drop out.
+  tree, and warns when it has members (they become unfiled); the list is
+  live-only, so withdrawn topics drop out.
 
 The two steps are deliberate: the select dialog's `title` is a single line (and
 `dialog.set({ size })` does not widen it), so prose cannot fit there. The
@@ -72,8 +73,9 @@ picker still opens, but `Ctrl+A`/`Ctrl+D` do nothing and only `Enter`/`Esc` work
 - Topic review reads `bonsai review-topics --json` (live-only) and withdraws with
   `bonsai --trunk <t> --author <BONSAI_REVIEW_AUTHOR> withdraw <topic-create-hash>
   --reason replaced` — again just the verbs a human types.
-- `Ctrl+T` shadows the core `variant.cycle` binding (as `Ctrl+G` already shadows
-  `session.first`); `/bonsai-topics` and the command palette are always available.
+- `Alt+T` was chosen over `Ctrl+T` so it does not shadow the core `variant.cycle`
+  binding (`Ctrl+G` still shadows `session.first`); `/bonsai-topics` and the
+  command palette are always available.
 
 ## Checking
 

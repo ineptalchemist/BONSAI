@@ -301,10 +301,40 @@ fn review_topics_defaults_to_live_and_all_includes_withdrawn() {
     assert_eq!(ids, vec!["live-topic"]);
     // The TUI withdraws by the topic-create event hash, so the JSON must carry it.
     assert_eq!(v["topics"][0]["hash"].as_str().unwrap().len(), 64);
+    assert_eq!(v["topics"][0]["members"].as_u64().unwrap(), 0);
 
     let (code, out, _) = run(&cfg, &["--trunk", "t1", "review-topics", "--all", "--json"], None);
     assert_eq!(code, 0);
     let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
     let ids: Vec<&str> = v["topics"].as_array().unwrap().iter().filter_map(|t| t["id"].as_str()).collect();
     assert_eq!(ids, vec!["live-topic", "dead-topic"]);
+
+    // Withdraw the last live topic: the default view is now empty but there is
+    // withdrawn history, so the message points at --all.
+    let (_, log_out, _) = run(&cfg, &["--trunk", "t1", "log", "--full"], None);
+    let live_hash = log_out
+        .lines()
+        .find(|l| l.contains("topic-create") && l.contains("live-topic"))
+        .and_then(|l| l.split_whitespace().nth(3))
+        .expect("live-topic's topic-create event")
+        .to_string();
+    let (code, _, err) = run(&cfg, &["--trunk", "t1", "--author", "human", "withdraw", &live_hash, "--reason", "replaced"], None);
+    assert_eq!(code, 0, "{err}");
+
+    let (code, out, _) = run(&cfg, &["--trunk", "t1", "review-topics"], None);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("use --all to include withdrawn"),
+        "empty with withdrawn history should point at --all: {out}"
+    );
+}
+
+/// A Trunk with no agent-created topics at all has nothing to surface: the
+/// empty message must not point at `--all` (there is no withdrawn history).
+#[test]
+fn review_topics_empty_trunk_has_no_all_hint() {
+    let cfg = temp_trunk();
+    let (code, out, err) = run(&cfg, &["--trunk", "t1", "review-topics"], None);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.trim(), "no agent-created topics", "{out}");
 }
