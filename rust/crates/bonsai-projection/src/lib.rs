@@ -5,6 +5,7 @@
 //! log. Everything here is a pure function of the fold (plus the log for the
 //! batch audit), gated on the conformance corpus.
 
+pub mod activity;
 pub mod batch;
 pub mod checkpoint;
 pub mod conventions;

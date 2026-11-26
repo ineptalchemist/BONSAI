@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use bonsai_projection::activity::recent_activity as recent_activity_proj;
 use bonsai_projection::checkpoint::fold_to_json;
 use bonsai_projection::checkpoint::{save_checkpoint, verify_checkpoint};
 use bonsai_projection::conventions::{check as check_proj, check_topic as check_topic_proj};
@@ -217,6 +218,12 @@ impl Contract {
         check_topic_proj(&self.fold(None), topic_id)
     }
 
+    /// Recent activity over the log tail: a derived projection (nothing stored).
+    /// Collapses in-window events to one row per entity, resolved to its head.
+    pub fn recent_activity(&self, opts: &ActivityOpts) -> Result<Value, String> {
+        recent_activity_proj(&self.log, &self.fold(None), opts)
+    }
+
     // ----------------------------------------------------------- write side
 
     /// Store bytes in the CAS; returns the digest.
@@ -250,6 +257,7 @@ impl Contract {
     }
 }
 
+pub use bonsai_projection::activity::ActivityOpts;
 pub use bonsai_projection::conventions::Violation;
 pub use bonsai_projection::fold::{membership_key, Fold as ContractFold};
 pub use bonsai_projection::schema::{AmbiguousSchema, EffectiveSchema, SchemaFiling};

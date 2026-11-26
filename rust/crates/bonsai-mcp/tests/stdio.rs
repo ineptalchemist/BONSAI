@@ -156,10 +156,10 @@ fn tools_list_and_write_read_roundtrip() {
         .unwrap()
         .clone();
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
-    assert_eq!(tools.len(), 17, "tools: {names:?}");
+    assert_eq!(tools.len(), 18, "tools: {names:?}");
     for want in [
         "arrive", "believe", "fact", "file", "cite", "edge", "withdraw", "search", "recall",
-        "fold", "show", "view", "queue", "topic", "schema", "check", "orient",
+        "fold", "show", "view", "queue", "topic", "schema", "check", "orient", "recent_activity",
     ] {
         assert!(names.contains(&want), "missing tool {want}");
     }
@@ -694,6 +694,168 @@ fn show_reads_unapproved_proposal_blob() {
     let shown = c.call("show", json!({ "digest": digest }));
     assert_eq!(shown["ok"], true, "show proposal blob: {shown}");
     assert_eq!(shown["result"]["text"], "queued body");
+}
+
+#[test]
+fn recent_activity_collapses_and_defaults() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    // Two versions of one document collapse to the head.
+    assert_eq!(
+        c.call("arrive", json!({ "content": "v1", "kind": "note", "source_uri": "doc/a.md" }))["result"]["accepted"],
+        true
+    );
+    let a2 = c.call("arrive", json!({ "content": "v2", "kind": "note", "source_uri": "doc/a.md" }));
+    let d2 = a2["result"]["digest"].as_str().unwrap().to_string();
+
+    // A fresh document is `new`.
+    let b = c.call("arrive", json!({ "content": "fresh", "kind": "note", "source_uri": "doc/b.md" }));
+    let db = b["result"]["digest"].as_str().unwrap().to_string();
+
+    assert_eq!(c.call("topic", json!({ "id": "area", "name": "Area" }))["result"]["accepted"], true);
+    assert_eq!(c.call("believe", json!({ "text": "a claim" }))["result"]["accepted"], true);
+    assert_eq!(
+        c.call("fact", json!({ "kind": "choice", "claim": "test.choice", "value": "x", "reason": "because" }))["result"]["accepted"],
+        true
+    );
+    // A membership is a relation: hidden by default.
+    assert_eq!(
+        c.call("file", json!({ "topic": "area", "item": d2 }))["result"]["accepted"],
+        true
+    );
+
+    let r = c.call("recent_activity", json!({ "since": "2000-01-01" }));
+    let items = r["result"]["items"].as_array().unwrap();
+
+    // Collapsed to the head: 2 events, an edit (not new), current, topic listed.
+    let art_a = items
+        .iter()
+        .find(|i| i["type"] == "artifact" && i["source_uri"] == "doc/a.md")
+        .expect("artifact a");
+    assert_eq!(art_a["group"], d2.as_str());
+    assert_eq!(art_a["events"], 2);
+    assert_eq!(art_a["new"], false);
+    assert_eq!(art_a["current"], true);
+    assert_eq!(art_a["topics"], json!(["area"]));
+
+    let art_b = items
+        .iter()
+        .find(|i| i["type"] == "artifact" && i["source_uri"] == "doc/b.md")
+        .expect("artifact b");
+    assert_eq!(art_b["group"], db.as_str());
+    assert_eq!(art_b["new"], true);
+
+    assert!(items.iter().any(|i| i["type"] == "topic" && i["topic_id"] == "area"));
+    assert!(items.iter().any(|i| i["type"] == "belief" && i["new"] == true));
+    assert!(items.iter().any(|i| i["type"] == "fact" && i["fact_kind"] == "choice"));
+
+    // Relation facts (membership) are opt-in.
+    assert!(items
+        .iter()
+        .all(|i| !(i["type"] == "fact" && i["fact_kind"] == "membership")));
+    let rel = c.call(
+        "recent_activity",
+        json!({ "since": "2000-01-01", "types": ["relation"] }),
+    );
+    assert!(rel["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["type"] == "fact" && i["fact_kind"] == "membership"));
+    assert!(rel["result"]["counts"]["relations"].as_u64().unwrap() >= 1);
+
+    // A future window is empty but keeps the shape; bounds are ISO-8601 UTC.
+    let empty = c.call("recent_activity", json!({ "since": "2999-01-01" }));
+    assert_eq!(empty["result"]["items"].as_array().unwrap().len(), 0);
+    assert!(empty["result"]["window"]["since"]
+        .as_str()
+        .unwrap()
+        .ends_with('Z'));
+
+    // Withdrawals always surface.
+    assert_eq!(
+        c.call("withdraw", json!({ "target": db, "reason": "false", "reason_text": "wrong" }))["result"]["accepted"],
+        true
+    );
+    let after = c.call("recent_activity", json!({ "since": "2000-01-01" }));
+    let w = after["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["type"] == "withdraw")
+        .expect("withdraw item");
+    // The event target is the arrival's event hash; `target_id` resolves it.
+    assert_eq!(w["target_kind"], "artifact");
+    assert_eq!(w["target_id"], db.as_str());
+    assert_eq!(w["reason"], "false");
+    assert_eq!(w["reason_text"], "wrong");
+
+    // The fold drops the withdrawn artifact; the row keeps its identity from
+    // the arrival payload and reports it as not current.
+    let gone = after["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["type"] == "artifact" && i["group"] == db.as_str())
+        .expect("withdrawn artifact row");
+    assert_eq!(gone["source_uri"], "doc/b.md");
+    assert_eq!(gone["current"], false);
+}
+
+#[test]
+fn recent_activity_spans_trunks_by_default() {
+    let cfg = temp_two_trunks();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    assert_eq!(
+        c.call("arrive", json!({ "content": "in a", "kind": "note", "trunk": "a" }))["result"]["accepted"],
+        true
+    );
+    assert_eq!(
+        c.call("arrive", json!({ "content": "in b", "kind": "note", "trunk": "b" }))["result"]["accepted"],
+        true
+    );
+
+    let r = c.call("recent_activity", json!({ "since": "2000-01-01" }));
+    let mut trunks: Vec<&str> = r["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["trunk"].as_str())
+        .collect();
+    trunks.sort();
+    trunks.dedup();
+    assert!(
+        trunks.contains(&"a") && trunks.contains(&"b"),
+        "trunks: {trunks:?}"
+    );
+    assert_eq!(r["result"]["window"]["trunks"].as_array().unwrap().len(), 2);
+
+    // An explicit single Trunk scopes it.
+    let only = c.call("recent_activity", json!({ "since": "2000-01-01", "trunk": "a" }));
+    assert_eq!(only["result"]["window"]["trunks"], json!(["a"]));
+}
+
+#[test]
+fn recent_activity_author_filter() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    assert_eq!(
+        c.call("arrive", json!({ "content": "human doc", "kind": "note", "source_uri": "doc/h.md" }))["result"]["accepted"],
+        true
+    );
+
+    let human = c.call("recent_activity", json!({ "since": "2000-01-01", "author": "human" }));
+    assert!(!human["result"]["items"].as_array().unwrap().is_empty());
+
+    let agent = c.call("recent_activity", json!({ "since": "2000-01-01", "author": "agent" }));
+    assert_eq!(agent["result"]["items"].as_array().unwrap().len(), 0);
+    assert_eq!(agent["result"]["counts"]["events"], 0);
 }
 
 #[test]

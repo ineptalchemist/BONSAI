@@ -13,7 +13,9 @@ use bonsai::query::{
     approved_proposals, declined_proposals, embedded_event, embedded_payload, live_arrivals_by_uri,
     proposals, resolve_item, resolve_ref, resolve_topic, Resolved,
 };
-use bonsai::{membership_key, AppendResult, Contract, ContractFold, SearchHit, TrunkRegistry};
+use bonsai::{
+    membership_key, ActivityOpts, AppendResult, Contract, ContractFold, SearchHit, TrunkRegistry,
+};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::schemars;
 use rmcp::{tool, tool_router};
@@ -223,6 +225,21 @@ struct OrientParams {
     /// Optional topic id or name to scope schema + check to one topic.
     topic: Option<String>,
     trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RecentActivityParams {
+    /// A Trunk name, or "all" (default) to span every Trunk.
+    trunk: Option<String>,
+    /// Window start: "7d"/"24h"/"30m", "today", "yesterday", or an ISO date/datetime.
+    since: Option<String>,
+    /// Buckets: entity, observation, relation (default: entity + observation).
+    /// `relation` covers edges, evidence links, and membership/track/name facts.
+    types: Option<Vec<String>>,
+    /// Filter events by author (e.g. human, agent).
+    author: Option<String>,
+    /// Max items after collapse (default 50, max 200).
+    limit: Option<i64>,
 }
 
 // ---------------------------------------------------------------- helpers
@@ -1183,8 +1200,92 @@ impl BonsaiServer {
         }
     }
 
-    // ----------------------------------------------------------- write tools
+    #[tool(
+        description = "Recent activity over the log tail — a derived projection, nothing stored. Collapses events in a window to one row per entity, newest first: artifacts and topics (`entity`), beliefs and value/choice facts (`observation`), edges/evidence links/membership (`relation`, opt-in). Withdrawals and authority changes (policy, sensitivity) are always included. `trunk:\"all\"` (the default) spans every Trunk; `since` takes 7d/24h/today/yesterday or an ISO date. `created_at` is arrival time and is not part of the hash chain, so the window is advisory; `seq` remains the authoritative order."
+    )]
+    fn recent_activity(&self, Parameters(p): Parameters<RecentActivityParams>) -> String {
+        let trunks = if p.trunk.is_none() || Self::is_all(p.trunk.as_deref()) {
+            self.all_trunk_names()
+        } else {
+            match self.trunk_name(p.trunk.as_deref()) {
+                Ok(n) => vec![n],
+                Err(e) => return err(e),
+            }
+        };
+        let opts = ActivityOpts {
+            since: p.since.clone().unwrap_or_else(|| "7d".into()),
+            until: None,
+            types: p
+                .types
+                .clone()
+                .unwrap_or_else(|| vec!["entity".into(), "observation".into()]),
+            author: p.author.clone(),
+            limit: p.limit.map(|l| l.clamp(1, 200) as usize).unwrap_or(50),
+        };
+        let mut items: Vec<Value> = Vec::new();
+        let mut totals: std::collections::BTreeMap<String, u64> =
+            std::collections::BTreeMap::new();
+        let mut window: Option<Value> = None;
+        let mut trunks_used: Vec<String> = Vec::new();
+        for name in trunks {
+            match self.with_contract(Some(&name), |c| c.recent_activity(&opts)) {
+                Ok(Ok(v)) => {
+                    if window.is_none() {
+                        window = v.get("window").cloned();
+                    }
+                    if let Some(counts) = v.get("counts").and_then(Value::as_object) {
+                        for (k, val) in counts {
+                            if k == "items" {
+                                continue;
+                            }
+                            if let Some(n) = val.as_u64() {
+                                *totals.entry(k.clone()).or_insert(0) += n;
+                            }
+                        }
+                    }
+                    if let Some(rows) = v.get("items").and_then(Value::as_array) {
+                        for row in rows {
+                            let mut row = row.clone();
+                            row["trunk"] = json!(name);
+                            items.push(row);
+                        }
+                    }
+                    trunks_used.push(name.clone());
+                }
+                Err(e) => return err(e),
+                Ok(Err(e)) => return err(e),
+            }
+        }
+        items.sort_by(|a, b| {
+            let al = a["last"].as_str().unwrap_or("");
+            let bl = b["last"].as_str().unwrap_or("");
+            bl.cmp(al)
+                .then_with(|| {
+                    a["trunk"]
+                        .as_str()
+                        .unwrap_or("")
+                        .cmp(b["trunk"].as_str().unwrap_or(""))
+                })
+                .then_with(|| {
+                    b["seq"]
+                        .as_u64()
+                        .unwrap_or(0)
+                        .cmp(&a["seq"].as_u64().unwrap_or(0))
+                })
+        });
+        items.truncate(opts.limit);
+        let mut counts = json!(totals);
+        counts["items"] = json!(items.len());
+        let mut window = window.unwrap_or_else(|| json!({}));
+        window["trunks"] = json!(trunks_used);
+        ok(json!({
+            "window": window,
+            "counts": counts,
+            "items": items,
+        }))
+    }
 
+    // ----------------------------------------------------------- write tools
     #[tool(description = "Create a topic (the index), optionally with a display name. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval.")]
     fn topic(&self, Parameters(p): Parameters<TopicParams>) -> String {
         match self.with_contract(p.trunk.as_deref(), |c| {
@@ -1438,6 +1539,6 @@ impl BonsaiServer {
 
 #[::rmcp::tool_handler(
     name = "bonsai-mcp",
-    instructions = "Bonsai is the local-first knowledge store — independent Trunks (research, projects, system, personal, agents), each its own CAS + log. Start with `orient` for the authority preset, the governing schema (how to conceive of and interact with the scope), the convention audit, and the topic map — or `schema` for a single scope. Always pass `trunk` explicitly: it defaults to BONSAI_TRUNK (currently `agents`), so a bare read returns only that Trunk; use `trunk:\"all\"` to search across Trunks. `view` resolves a digest, source URI, or topic name; `view <topic>` also lists its filed members. `show` accepts the same handles (digest, source URI, or unique prefix) and reads the bytes. `search` marks each hit `current` so a superseded version is visible. Writes are gate-mediated — a refusal is a successful result carrying `accepted:false` (plus a `proposal` hash when queued for approval), never a protocol error. Read a Trunk's `_root` schema before writing to it."
+    instructions = "Bonsai is the local-first knowledge store — independent Trunks (research, projects, system, personal, agents), each its own CAS + log. Start with `orient` for the authority preset, the governing schema (how to conceive of and interact with the scope), the convention audit, and the topic map — or `schema` for a single scope. Always pass `trunk` explicitly: it defaults to BONSAI_TRUNK (currently `agents`), so a bare read returns only that Trunk; use `trunk:\"all\"` to search across Trunks. The one exception is `recent_activity` (what changed since a time): it defaults to every Trunk; use it after `orient` to catch up. `view` resolves a digest, source URI, or topic name; `view <topic>` also lists its filed members. `show` accepts the same handles (digest, source URI, or unique prefix) and reads the bytes. `search` marks each hit `current` so a superseded version is visible. Writes are gate-mediated — a refusal is a successful result carrying `accepted:false` (plus a `proposal` hash when queued for approval), never a protocol error. Read a Trunk's `_root` schema before writing to it."
 )]
 impl ::rmcp::ServerHandler for BonsaiServer {}
