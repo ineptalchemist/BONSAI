@@ -571,12 +571,12 @@ impl BonsaiServer {
     }
 }
 
-#[tool_router(server_handler)]
+#[tool_router]
 impl BonsaiServer {
     // ------------------------------------------------------------ read tools
 
     #[tool(
-        description = "Deterministic tokenized search. Search one Trunk, or all Trunks when trunk=\"all\" (each hit tagged with its Trunk)."
+        description = "Deterministic tokenized search. Search one Trunk, or all Trunks when trunk=\"all\" (each hit tagged with its Trunk). `trunk` defaults to `BONSAI_TRUNK` unless passed."
     )]
     fn search(&self, Parameters(p): Parameters<SearchParams>) -> String {
         let all = Self::is_all(p.trunk.as_deref());
@@ -717,7 +717,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "The current fold (view = fold(log)). Default: a compact summary (counts + topic list). Set full=true for the whole projection (can be large)."
+        description = "The current fold (view = fold(log)). Default: a compact summary (counts + topic list). Set full=true for the whole projection (can be large). `trunk` defaults to `BONSAI_TRUNK` unless passed."
     )]
     fn fold(&self, Parameters(p): Parameters<FoldParams>) -> String {
         match self.with_contract(p.trunk.as_deref(), |c| {
@@ -934,7 +934,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Read the schema that governs a scope — a topic, a Trunk, or a group of topics — which tells an agent how best to conceive of and interact with it. Defaults to the store-level `_root` schema; pass `topic` for a topic (or a group's umbrella topic). Falls back to the nearest ancestor's schema (flagged `own:false`, with its `scope`) when the topic has none of its own. Returns the schema text, its head digest, and missing/ambiguous states. With `trunk:\"all\"`, lists every Trunk's `_root` schema head and Purpose line instead."
+        description = "Read the schema that governs a scope — a topic, a Trunk, or a group of topics — which tells an agent how best to conceive of and interact with it. Defaults to the store-level `_root` schema; pass `topic` for a topic (or a group's umbrella topic). Falls back to the nearest ancestor's schema (flagged `own:false`, with its `scope`) when the topic has none of its own. Returns the schema text, its head digest, and missing/ambiguous states. With `trunk:\"all\"`, lists every Trunk's `_root` schema head and Purpose line instead. `trunk` defaults to `BONSAI_TRUNK` unless passed."
     )]
     fn schema(&self, Parameters(p): Parameters<SchemaParams>) -> String {
         if Self::is_all(p.trunk.as_deref()) {
@@ -970,7 +970,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "One-call session orientation: the authority preset, the governing schema (how to conceive of and interact with the scope, own or inherited from an ancestor), the schema-convention audit, and the topic map. Pass `topic` to scope schema + check to one topic. With `trunk:\"all\"`, returns a per-Trunk `{policy, purpose}` orientation list instead."
+        description = "One-call session orientation: the authority preset, the governing schema (how to conceive of and interact with the scope, own or inherited from an ancestor), the schema-convention audit, and the topic map. Pass `topic` to scope schema + check to one topic. With `trunk:\"all\"`, returns a per-Trunk `{policy, purpose}` orientation list instead. `trunk` defaults to `BONSAI_TRUNK` unless passed."
     )]
     fn orient(&self, Parameters(p): Parameters<OrientParams>) -> String {
         if Self::is_all(p.trunk.as_deref()) {
@@ -1020,7 +1020,7 @@ impl BonsaiServer {
 
     // ----------------------------------------------------------- write tools
 
-    #[tool(description = "Create a topic (the index), optionally with a display name.")]
+    #[tool(description = "Create a topic (the index), optionally with a display name. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval.")]
     fn topic(&self, Parameters(p): Parameters<TopicParams>) -> String {
         match self.with_contract(p.trunk.as_deref(), |c| {
             let mut payload = json!({ "id": p.id });
@@ -1040,7 +1040,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Ingest a document as an artifact (kind: source/note/decision/schema). Returns the digest. For kind `schema`, write guidance on how best to conceive of and interact with a scope — a topic, a Trunk, or a group of topics."
+        description = "Ingest a document as an artifact (kind: source/note/decision/schema). Returns the digest. For kind `schema`, write guidance on how best to conceive of and interact with a scope — a topic, a Trunk, or a group of topics. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval."
     )]
     fn arrive(&self, Parameters(p): Parameters<ArriveParams>) -> String {
         if p.content.is_empty() {
@@ -1093,7 +1093,7 @@ impl BonsaiServer {
         }
     }
 
-    #[tool(description = "Add a belief (a falsifiable prose claim). Returns the digest.")]
+    #[tool(description = "Add a belief (a falsifiable prose claim). Returns the digest. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval.")]
     fn believe(&self, Parameters(p): Parameters<BelieveParams>) -> String {
         if p.text.is_empty() {
             return err("content must be non-empty".to_string());
@@ -1120,7 +1120,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Add a keyed fact (kind: value/choice/membership/name/track). value requires a cite; choice requires a reason."
+        description = "Add a keyed fact (kind: value/choice/membership/name/track). value requires a cite; choice requires a reason. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval."
     )]
     fn fact(&self, Parameters(p): Parameters<FactParams>) -> String {
         match self.with_contract(p.trunk.as_deref(), |c| {
@@ -1157,7 +1157,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "File an item into a topic (membership). Resolves topic names and item references. Filing a `schema` sets its scope: `_root` governs the whole Trunk, an umbrella topic governs that group of topics."
+        description = "File an item into a topic (membership). Resolves topic names and item references. Filing a `schema` sets its scope: `_root` governs the whole Trunk, an umbrella topic governs that group of topics. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval."
     )]
     fn file(&self, Parameters(p): Parameters<FileParams>) -> String {
         match self.with_contract(p.trunk.as_deref(), |c| {
@@ -1189,7 +1189,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Ground a claim in a span of an artifact (supports/contradicts). Defaults to the whole blob."
+        description = "Ground a claim in a span of an artifact (supports/contradicts). Defaults to the whole blob. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval."
     )]
     fn cite(&self, Parameters(p): Parameters<CiteParams>) -> String {
         match self.with_contract(p.trunk.as_deref(), |c| {
@@ -1220,7 +1220,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Add a topic edge (subtopic hierarchy, cycle-gated; or see-also peer). Resolves topic names."
+        description = "Add a topic edge (subtopic hierarchy, cycle-gated; or see-also peer). Resolves topic names. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval."
     )]
     fn edge(&self, Parameters(p): Parameters<EdgeParams>) -> String {
         match self.with_contract(p.trunk.as_deref(), |c| {
@@ -1247,7 +1247,7 @@ impl BonsaiServer {
         }
     }
 
-    #[tool(description = "Withdraw an earlier event (reason: replaced|false). Monotonic.")]
+    #[tool(description = "Withdraw an earlier event (reason: replaced|false). Monotonic. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval.")]
     fn withdraw(&self, Parameters(p): Parameters<WithdrawParams>) -> String {
         match self.with_contract(p.trunk.as_deref(), |c| {
             let target = match resolve_withdraw_target(c, &p.target) {
@@ -1270,3 +1270,9 @@ impl BonsaiServer {
         }
     }
 }
+
+#[::rmcp::tool_handler(
+    name = "bonsai-mcp",
+    instructions = "Bonsai is the local-first knowledge store — independent Trunks (research, projects, system, personal, agents), each its own CAS + log. Start with `orient` for the authority preset, the governing schema (how to conceive of and interact with the scope), the convention audit, and the topic map — or `schema` for a single scope. Always pass `trunk` explicitly: it defaults to BONSAI_TRUNK (currently `agents`), so a bare read returns only that Trunk; use `trunk:\"all\"` to search across Trunks. Writes are gate-mediated — a refusal is a successful result carrying `accepted:false` plus a `proposal` hash (the write is queued for human approval), never a protocol error. Read a Trunk's `_root` schema before writing to it."
+)]
+impl ::rmcp::ServerHandler for BonsaiServer {}
