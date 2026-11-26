@@ -299,6 +299,8 @@ fn review_topics_defaults_to_live_and_all_includes_withdrawn() {
     let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
     let ids: Vec<&str> = v["topics"].as_array().unwrap().iter().filter_map(|t| t["id"].as_str()).collect();
     assert_eq!(ids, vec!["live-topic"]);
+    // The TUI withdraws by the topic-create event hash, so the JSON must carry it.
+    assert_eq!(v["topics"][0]["hash"].as_str().unwrap().len(), 64);
 
     let (code, out, _) = run(&cfg, &["--trunk", "t1", "review-topics", "--all", "--json"], None);
     assert_eq!(code, 0);

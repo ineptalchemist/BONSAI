@@ -1,7 +1,8 @@
 # bonsai review — OpenCode TUI plugin (optional)
 
-An OpenCode-only convenience for the bonsai approval queue: review and
-approve/decline proposals from inside the terminal, with no separate shell.
+An OpenCode-only convenience for reviewing bonsai from inside the terminal: the
+approval queue (approve/decline proposals) and the agent-created topic list
+(withdraw topics), with no separate shell.
 
 This is an **optional integration**. bonsai itself is platform-agnostic — this
 plugin is not part of the core (the `rust/` workspace) and adds no write path of
@@ -20,6 +21,13 @@ human-authored.
   proposal's excerpt in full — the whole excerpt, up to the queue's 160-character
   limit — with `Approve`/`Decline` and `Back` buttons. Only confirming runs the
   CLI; `Back` returns to the list. The list refreshes after each action.
+
+- `/bonsai-topics` (or `Ctrl+T`) is the parallel surface for **direct agent topic
+  creation**, which never enters the queue: it lists live agent-created topics —
+  one narrow line each, `trunk · id · name`. `Enter` reads the topic (its `view`
+  output); `Ctrl+D` **withdraws** it after a confirmation. Withdraw leaves the
+  topic-create event in the immutable log but removes the topic from the live
+  tree; the list is live-only, so withdrawn topics drop out.
 
 The two steps are deliberate: the select dialog's `title` is a single line (and
 `dialog.set({ size })` does not widen it), so prose cannot fit there. The
@@ -61,6 +69,11 @@ picker still opens, but `Ctrl+A`/`Ctrl+D` do nothing and only `Enter`/`Esc` work
   mark says so — the dialog never presents a prefix as the whole document.
 - Approve/decline remain CLI/human only; the MCP server still exposes `queue`
   read-only.
+- Topic review reads `bonsai review-topics --json` (live-only) and withdraws with
+  `bonsai --trunk <t> --author <BONSAI_REVIEW_AUTHOR> withdraw <topic-create-hash>
+  --reason replaced` — again just the verbs a human types.
+- `Ctrl+T` shadows the core `variant.cycle` binding (as `Ctrl+G` already shadows
+  `session.first`); `/bonsai-topics` and the command palette are always available.
 
 ## Checking
 
@@ -68,7 +81,9 @@ picker still opens, but `Ctrl+A`/`Ctrl+D` do nothing and only `Enter`/`Esc` work
 Trunk: narrow titles that carry their own excerpt, the confirmation carrying it
 in the message, `Back` writing nothing, an explicit confirm writing exactly
 once, `Ctrl+D` declining, `Enter` staying read-only, and the generation guard
-holding when a host resolves a closed picker with its highlighted value. It
+holding when a host resolves a closed picker with its highlighted value, and the
+topic surface (the picker listing live agent topics, a confirmation withdrawing
+one, and the live list shrinking). It
 waits on conditions rather than sleeping and fails on a timeout. It needs the
 `bonsai` binary and Node's built-in type stripping — no install step, no
 OpenCode — and cannot check how a real host renders a dialog.

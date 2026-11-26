@@ -78,6 +78,42 @@ async function pending(): Promise<Proposal[]> {
   return out
 }
 
+type Topic = { trunk: string; hash: string; id: string; name: string | null }
+
+// Live agent-created topics across Trunks. `review-topics --json` carries the
+// topic-create event `hash`, which is the withdraw target.
+async function liveTopics(): Promise<Topic[]> {
+  const out: Topic[] = []
+  for (const trunk of await trunks()) {
+    const r = await run(["--trunk", trunk, "review-topics", "--json"])
+    if (!r.ok) continue
+    try {
+      const d = JSON.parse(r.stdout)
+      for (const t of d?.topics ?? []) {
+        if (t?.id && t?.hash && t?.live !== false) {
+          out.push({ trunk, hash: t.hash, id: t.id, name: typeof t.name === "string" ? t.name : null })
+        }
+      }
+    } catch {
+      // skip an unparsable list
+    }
+  }
+  return out
+}
+
+function topicLabel(t: Topic): string {
+  return `${t.trunk} · ${t.id}${t.name ? ` · ${t.name}` : ""}`
+}
+
+// `view <id>` describes the topic (parents, subtopics, items) — what a human
+// reads to decide whether it should stay.
+async function topicBody(t: Topic): Promise<string> {
+  const r = await run(["--trunk", t.trunk, "view", t.id])
+  if (r.ok) return r.stdout.trim() || `(empty topic ${t.id})`
+  const why = (r.stderr || "").trim().split("\n").slice(-1)[0] || "view failed"
+  return `(cannot read ${t.id}: ${why})`
+}
+
 export default Plugin.define({
   id: "bonsai-review",
   setup(context) {
@@ -239,6 +275,126 @@ export default Plugin.define({
       if (picked) await inspect(picked)
     }
 
+    // ---- agent-created topic review (parallel to the approval queue) --------
+
+    let lastTopicCount = 0
+
+    async function refreshTopics(silent: boolean): Promise<Topic[]> {
+      const items = await liveTopics()
+      if (!silent && items.length > 0 && items.length !== lastTopicCount) {
+        context.ui.toast.show({
+          title: "Bonsai",
+          message: `${items.length} agent-created topic(s) — /bonsai-topics`,
+          variant: "info",
+          duration: 4000,
+        })
+      }
+      lastTopicCount = items.length
+      return items
+    }
+
+    async function withdrawTopic(t: Topic) {
+      const r = await run(["--trunk", t.trunk, "--author", AUTHOR, "withdraw", t.hash, "--reason", "replaced"])
+      if (r.ok) {
+        context.ui.toast.show({
+          title: "Bonsai",
+          message: `withdrew topic ${t.id} (${t.trunk})`,
+          variant: "success",
+          duration: 3000,
+        })
+      } else {
+        const msg = (r.stderr || "").trim().split("\n").slice(-1)[0] || "failed"
+        context.ui.toast.show({
+          title: "Bonsai",
+          message: `withdraw failed: ${msg}`,
+          variant: "error",
+          duration: 5000,
+        })
+      }
+      const remaining = await refreshTopics(true)
+      if (remaining.length > 0) await reviewTopics()
+    }
+
+    // Step two: only withdraw after an explicit confirm; Back returns to the list.
+    async function askWithdraw(t: Topic) {
+      if (busy) return
+      busy = true
+      try {
+        generation++
+        context.ui.dialog.clear()
+        const ok = await context.ui.dialog.confirm({
+          title: `Withdraw topic ${t.id}?`,
+          message: `${topicLabel(t)}\n\nThe topic leaves the live tree; the topic-create event stays in the immutable log.`,
+          label: { confirm: "Withdraw", cancel: "Back" },
+        })
+        busy = false
+        if (ok === true) {
+          await withdrawTopic(t)
+          return
+        }
+        await reviewTopics()
+      } finally {
+        busy = false
+      }
+    }
+
+    // Enter: read-only, so a topic can be inspected without withdrawing it.
+    async function inspectTopic(t: Topic) {
+      if (busy) return
+      busy = true
+      try {
+        const bodyText = await topicBody(t)
+        await context.ui.dialog.alert({ title: topicLabel(t), message: bodyText })
+      } finally {
+        busy = false
+      }
+      await reviewTopics()
+    }
+
+    async function reviewTopics() {
+      if (busy) return
+      const gen = ++generation
+      const items = await refreshTopics(true)
+      if (items.length === 0) {
+        context.ui.toast.show({ title: "Bonsai", message: "No live agent-created topics", variant: "success" })
+        return
+      }
+      const picked = await context.ui.dialog.select<Topic>({
+        title: `Bonsai — review agent topics (${items.length})`,
+        placeholder: "Enter read · Ctrl+D withdraw · Esc close",
+        options: items.map((t) => ({
+          title: topicLabel(t),
+          description: t.name ?? "agent-created topic",
+          value: t,
+        })),
+        actions: [
+          {
+            bind: "ctrl+d",
+            title: "Withdraw",
+            onTrigger: (t: Topic) => {
+              void askWithdraw(t).catch(failed)
+            },
+          },
+          {
+            bind: "esc",
+            title: "Close",
+            side: "right",
+            selection: "none",
+            onTrigger: () => {
+              try {
+                generation++
+                context.ui.dialog.clear()
+              } catch (e) {
+                failed(e)
+              }
+            },
+          },
+        ],
+      })
+      if (gen !== generation) return
+      if (picked) await inspectTopic(picked)
+    }
+
     context.keymap.layer(() => ({
       mode: "global",
       commands: [
@@ -253,12 +409,25 @@ export default Plugin.define({
             await review().catch(failed)
           },
         },
+        {
+          id: "bonsai-review.topics",
+          title: "Review agent-created topics",
+          group: "Bonsai",
+          bind: "ctrl+t",
+          palette: true,
+          slash: { name: "bonsai-topics" },
+          run: async () => {
+            await reviewTopics().catch(failed)
+          },
+        },
       ],
     }))
 
     void refresh(false).catch(failed)
+    void refreshTopics(false).catch(failed)
     const timer = setInterval(() => {
       void refresh(false).catch(failed)
+      void refreshTopics(false).catch(failed)
     }, POLL_MS)
     return () => clearInterval(timer)
   },

@@ -70,6 +70,9 @@ bonsai(["--trunk", "t1", "--author", "agent", "believe", SECOND])
 const longNote = join(work, "long.md")
 writeFileSync(longNote, "# Review dialog\n\n" + "The picker shows an identity line. ".repeat(8))
 bonsai(["--trunk", "t1", "--author", "agent", "arrive", "--kind", "note", "--uri", "demo/long.md", longNote])
+// Two agent-created topics for the parallel topic-review surface (live-only).
+bonsai(["--trunk", "t1", "--author", "agent", "topic", "live-a"])
+bonsai(["--trunk", "t1", "--author", "agent", "topic", "live-b"])
 
 // ---- stub host -------------------------------------------------------------
 
@@ -153,6 +156,15 @@ const queuePending = (): any[] => {
     return []
   }
 }
+const liveTopicIds = (): string[] => {
+  try {
+    const d = JSON.parse(bonsai(["--trunk", "t1", "review-topics", "--json"]).trim())
+    return (d?.topics ?? []).filter((t: any) => t.live !== false).map((t: any) => t.id)
+  } catch {
+    return []
+  }
+}
+const topicStillLive = (id: string) => liveTopicIds().includes(id)
 const queue = () => JSON.stringify(queuePending())
 const statusOf = (hash: string) => queueAll().find((p: any) => p.proposal === hash)?.status
 const action = (picker: any, bind: string) => picker.actions.find((a: any) => a.bind === bind)
@@ -323,6 +335,45 @@ try {
     sleep(3000).then(() => false),
   ])
   check("the first review() settled", settled)
+
+  // ---- agent-created topic review (parallel surface) -----------------------
+  const topicsCmd = context.keymap.layers.at(-1)().commands.find((c: any) => c.slash?.name === "bonsai-topics")
+  check("topics slash command registered", Boolean(topicsCmd))
+  check("topics keybind registered", topicsCmd?.bind === "ctrl+t")
+
+  const beforeTopicSelects = count("select")
+  const topicsRun = topicsCmd.run()
+  await until("the topics picker", () => count("select") > beforeTopicSelects)
+  const tp = last("select")
+  check("topics title carries the count", /review agent topics \(2\)/.test(tp.title), tp.title)
+  check(
+    "topic titles are narrow: trunk · id",
+    tp.options.every((o: any) => /^t1 · (live-a|live-b)$/.test(o.title)),
+    tp.options.map((o: any) => o.title).join(" | "),
+  )
+  check(
+    "topics actions: withdraw/close",
+    ["ctrl+d", "esc"].every((bind) => Boolean(action(tp, bind))),
+  )
+  const victim = tp.options[0].value
+  check("the topic carries its withdraw hash", typeof victim.hash === "string" && victim.hash.length === 64)
+
+  // Ctrl+D withdraws one after a confirm; nothing is withdrawn before confirming.
+  await decide(tp, "ctrl+d", victim, true)
+  await until("the topic to be withdrawn", () => !topicStillLive(victim.id))
+  check("confirming withdraws the topic", !topicStillLive(victim.id), victim.id)
+  await until("the withdraw toast", () => toasts.some((t) => t.startsWith("withdrew topic ")))
+  check("withdraw toast", toasts.some((t) => t.startsWith("withdrew topic ")), toasts.join(" | "))
+
+  // The list reopens with only the survivor.
+  await until("the topics list to reopen", () => count("select") > beforeTopicSelects + 1)
+  const tp2 = last("select")
+  check("the withdrawn topic leaves the live list", !tp2.options.some((o: any) => o.value.id === victim.id))
+  const survivor = victim.id === "live-a" ? "live-b" : "live-a"
+  check("the survivor remains", Boolean(tp2.options.find((o: any) => o.value.id === survivor)))
+
+  action(tp2, "esc").onTrigger()
+  await Promise.race([topicsRun.catch(() => {}), sleep(2000)])
 } catch (e) {
   // An unexpected throw must fail the run, not slip past as "all checks passed".
   failed++
