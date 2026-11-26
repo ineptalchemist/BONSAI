@@ -43,11 +43,16 @@ Register it in `~/.config/opencode/opencode.jsonc`:
 
 **Read**
 - `search` — deterministic tokenized filter; `trunk:"all"` searches every Trunk (hits tagged).
+  Each hit carries `current` (artifact/belief only); pass `current: true|false` to keep only
+  live heads or only superseded versions.
 - `recall` — BM25F candidates (never authoritative); cross-Trunk scores are per-corpus.
 - `fold` — current projection; compact summary by default, `full` for the whole fold. The
   compact summary carries a `schema` pointer (head digest) per topic that has one.
-- `show` — CAS bytes by digest (64 KiB cap; `max_bytes`, `offset`/`length` for a span).
-- `view` — resolve a reference (digest, URI, claim id, topic) to its fold entry.
+- `show` — CAS bytes by digest, source URI, or unique digest prefix (64 KiB cap; `max_bytes`,
+  `offset`/`length` for a span). The resolved digest is echoed back.
+- `view` — resolve a reference (digest, URI, claim id, topic) to its fold entry. Topics
+  include their filed `members` (artifacts, beliefs, facts, unresolved) resolved to current
+  heads.
 - `schema` — the schema that governs a scope (a topic, a Trunk, or a group of topics) and
   tells an agent how best to conceive of and interact with it. The store `_root` schema by
   default, or a topic (or a group's umbrella topic) when `topic` is given; falls back to the

@@ -13,7 +13,7 @@ use bonsai::query::{
     approved_proposals, declined_proposals, embedded_event, embedded_payload, live_arrivals_by_uri,
     proposals, resolve_item, resolve_ref, resolve_topic, Resolved,
 };
-use bonsai::{membership_key, AppendResult, Contract, SearchHit, TrunkRegistry};
+use bonsai::{membership_key, AppendResult, Contract, ContractFold, SearchHit, TrunkRegistry};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::schemars;
 use rmcp::{tool, tool_router};
@@ -35,6 +35,9 @@ struct SearchParams {
     origin: Option<Vec<String>>,
     /// Only approved (true) / unapproved (false) writes.
     approved: Option<bool>,
+    /// Keep only current (live) heads (true) or only superseded versions (false).
+    /// Facts and topics have no currency concept and are always kept.
+    current: Option<bool>,
     /// "terms" (default, all tokens) or "phrase" (literal substring).
     #[serde(rename = "match")]
     match_: Option<String>,
@@ -70,7 +73,8 @@ struct FoldParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct ShowParams {
-    /// Content digest (sha256 hex) to read back from the CAS.
+    /// Digest (sha256 hex), source URI, or unique digest prefix to read back
+    /// from the CAS.
     digest: String,
     /// Max bytes of text to return (default 65536; negative = unlimited).
     max_bytes: Option<i64>,
@@ -231,6 +235,117 @@ fn err(msg: impl Into<String>) -> String {
     serde_json::to_string(&json!({ "ok": false, "error": msg.into() })).unwrap()
 }
 
+/// Resolve an artifact digest to its live heads, walking the supersedes chain.
+/// Mirrors `bonsai-projection::fold::artifact_heads` over the fold's public
+/// `superseded_by` map (the MCP depends only on the facade).
+fn artifact_heads(folded: &ContractFold, digest: &str) -> Vec<String> {
+    let mut reachable: HashSet<String> = HashSet::new();
+    reachable.insert(digest.to_string());
+    let mut frontier = vec![digest.to_string()];
+    while let Some(node) = frontier.pop() {
+        for successor in folded.superseded_by.get(&node).cloned().unwrap_or_default() {
+            if reachable.insert(successor.clone()) {
+                frontier.push(successor);
+            }
+        }
+    }
+    let mut heads: Vec<String> = reachable
+        .iter()
+        .filter(|node| !folded.superseded_by.contains_key(*node))
+        .cloned()
+        .collect();
+    heads.sort();
+    if heads.is_empty() {
+        let mut all: Vec<String> = reachable.into_iter().collect();
+        all.sort();
+        all
+    } else {
+        heads
+    }
+}
+
+/// The items filed under a topic, resolved to current heads — the read the CLI
+/// gets from `view <topic>`. Artifacts whose filed digest was superseded surface
+/// at their head; unresolved ids are reported rather than dropped.
+fn topic_members(folded: &ContractFold, topic_id: &str) -> Value {
+    let mut artifacts: Vec<Value> = Vec::new();
+    let mut beliefs: Vec<Value> = Vec::new();
+    let mut facts: Vec<Value> = Vec::new();
+    let mut unresolved: Vec<String> = Vec::new();
+    let mut seen_artifacts: HashSet<String> = HashSet::new();
+    let mut seen_beliefs: HashSet<String> = HashSet::new();
+
+    let mut items: Vec<String> = folded
+        .membership
+        .get(topic_id)
+        .map(|s| s.iter().cloned().collect())
+        .unwrap_or_default();
+    items.sort();
+
+    for item in items {
+        if folded.artifacts.contains_key(&item) {
+            for head in artifact_heads(folded, &item) {
+                if !seen_artifacts.insert(head.clone()) {
+                    continue; // two filed versions resolving to the same head
+                }
+                if let Some(a) = folded.artifacts.get(&head) {
+                    artifacts.push(json!({
+                        "digest": a.digest.clone(),
+                        "kind": a.kind.map(|k| k.as_str()),
+                        "source_uri": a.source_uri.clone(),
+                        "mime": a.mime.clone(),
+                        "current": a.current,
+                    }));
+                }
+            }
+        } else if folded.beliefs.contains_key(&item) {
+            if !seen_beliefs.insert(item.clone()) {
+                continue;
+            }
+            if let Some(b) = folded.beliefs.get(&item) {
+                beliefs.push(json!({
+                    "digest": b.digest.clone(),
+                    "standing": b.standing.clone(),
+                    "current": b.current,
+                }));
+            }
+        } else {
+            let matched: Vec<Value> = folded
+                .facts
+                .values()
+                .filter(|f| f.claim_id == item)
+                .map(|f| {
+                    json!({
+                        "kind": f.kind.as_str(),
+                        "claim_id": f.claim_id,
+                        "claim": f.claim,
+                        "value": f.value,
+                    })
+                })
+                .collect();
+            if matched.is_empty() {
+                unresolved.push(item);
+            } else {
+                facts.extend(matched);
+            }
+        }
+    }
+
+    let counts = json!({
+        "artifacts": artifacts.len(),
+        "beliefs": beliefs.len(),
+        "facts": facts.len(),
+        "unresolved": unresolved.len(),
+    });
+    json!({
+        "artifacts": artifacts,
+        "beliefs": beliefs,
+        "facts": facts,
+        "unresolved": unresolved,
+        "counts": counts,
+    })
+}
+
 fn hit_json(h: &SearchHit) -> Value {
     let h = h.clone();
     json!({
@@ -251,7 +366,17 @@ fn hit_json(h: &SearchHit) -> Value {
         "origin": h.origin,
         "authority": h.authority,
         "approved_by": h.approved_by,
+        "current": h.current,
     })
+}
+
+/// The currency of a hit's head, when the record has a version concept.
+fn hit_current(folded: &ContractFold, h: &SearchHit) -> Option<bool> {
+    match (h.r#type, h.digest.as_deref()) {
+        ("artifact", Some(d)) => folded.artifacts.get(d).map(|a| a.current),
+        ("belief", Some(d)) => folded.beliefs.get(d).map(|b| b.current),
+        _ => None,
+    }
 }
 
 fn parse_scalar(text: &str) -> Value {
@@ -616,9 +741,10 @@ impl BonsaiServer {
             usize::MAX
         };
         let mut out: Vec<Value> = Vec::new();
+        let want_current = p.current;
         for name in trunks {
             let res = self.with_contract(Some(&name), |c| {
-                c.search(
+                let hits = c.search(
                     &p.query,
                     only.as_ref(),
                     kinds.as_ref(),
@@ -627,7 +753,20 @@ impl BonsaiServer {
                     &match_,
                     any,
                     cs,
-                )
+                );
+                match want_current {
+                    None => hits,
+                    Some(want) => {
+                        let folded = c.fold(None);
+                        hits.into_iter()
+                            .filter(|h| {
+                                hit_current(&folded, h)
+                                    .map(|cur| cur == want)
+                                    .unwrap_or(true)
+                            })
+                            .collect()
+                    }
+                }
             });
             match res {
                 Ok(hits) => {
@@ -771,7 +910,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Read content bytes back from the CAS by digest (UTF-8 text). Capped at 64 KiB by default; set max_bytes (negative = unlimited) for more. Set offset/length to read a span."
+        description = "Read content bytes back from the CAS by digest, source URI, or unique digest prefix (UTF-8 text). Capped at 64 KiB by default; set max_bytes (negative = unlimited) for more. Set offset/length to read a span."
     )]
     fn show(&self, Parameters(p): Parameters<ShowParams>) -> String {
         let cap = match p.max_bytes {
@@ -781,8 +920,31 @@ impl BonsaiServer {
         };
         let span = p.offset.is_some() || p.length.is_some();
         match self.with_contract(p.trunk.as_deref(), |c| {
-            let Some(full) = c.resolve(&p.digest) else {
-                return err(format!("no blob {} in the CAS", p.digest));
+            let folded = c.fold(None);
+            let digest = match resolve_ref(&folded, &p.digest, None, None, true) {
+                Ok(Resolved::Artifact { digest }) | Ok(Resolved::Belief { digest }) => digest,
+                Ok(Resolved::Topic { id }) => {
+                    return err(format!("{id} is a topic, not content — use view"));
+                }
+                Ok(Resolved::Fact { kind, claim_id }) => {
+                    return err(format!(
+                        "fact {} {claim_id} is not content — use view",
+                        kind.as_str()
+                    ));
+                }
+                Err(e) => {
+                    // Backward compatibility: a raw digest can be in the CAS
+                    // without being in the fold (an unapproved proposal's blob
+                    // is put before its event lands). Accept it as-is.
+                    if c.resolve(&p.digest).is_some() {
+                        p.digest.clone()
+                    } else {
+                        return err(e.to_string());
+                    }
+                }
+            };
+            let Some(full) = c.resolve(&digest) else {
+                return err(format!("no blob {digest} in the CAS"));
             };
             let size = full.len();
             let bytes = if span {
@@ -794,7 +956,7 @@ impl BonsaiServer {
                     Some(l) if l >= 0 => (l as usize).min(size - offset),
                     _ => size - offset,
                 };
-                match c.read_span(&p.digest, offset, length) {
+                match c.read_span(&digest, offset, length) {
                     Some(b) => b,
                     None => return err(format!("span {offset}+{length} out of range")),
                 }
@@ -804,7 +966,7 @@ impl BonsaiServer {
             let text = String::from_utf8_lossy(&bytes);
             let shown = truncate_utf8(&text, cap);
             ok(json!({
-                "digest": p.digest,
+                "digest": digest,
                 "size": size,
                 "returned": shown.len(),
                 "truncated": shown.len() < text.len(),
@@ -817,7 +979,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Resolve a reference (digest, source URI, claim id, or topic id/name) to its current fold entry. Beliefs include their text."
+        description = "Resolve a reference (digest, source URI, claim id, or topic id/name) to its current fold entry. Beliefs include their text; topics include their filed members (artifacts, beliefs, facts, unresolved) resolved to current heads."
     )]
     fn view(&self, Parameters(p): Parameters<ViewParams>) -> String {
         match self.with_contract(p.trunk.as_deref(), |c| {
@@ -835,8 +997,11 @@ impl BonsaiServer {
             let doc = c.fold_json(None);
             match resolved {
                 Resolved::Topic { id } => {
-                    match doc.get("topics").and_then(|t| t.get(id.as_str())) {
-                        Some(v) => ok(json!({ "type": "topic", "id": id, "entry": v })),
+                    match doc.get("topics").and_then(|t| t.get(id.as_str())).cloned() {
+                        Some(v) => {
+                            let members = topic_members(&folded, &id);
+                            ok(json!({ "type": "topic", "id": id, "entry": v, "members": members }))
+                        }
                         None => err(format!("topic {id} not in the fold")),
                     }
                 }
@@ -1273,6 +1438,6 @@ impl BonsaiServer {
 
 #[::rmcp::tool_handler(
     name = "bonsai-mcp",
-    instructions = "Bonsai is the local-first knowledge store — independent Trunks (research, projects, system, personal, agents), each its own CAS + log. Start with `orient` for the authority preset, the governing schema (how to conceive of and interact with the scope), the convention audit, and the topic map — or `schema` for a single scope. Always pass `trunk` explicitly: it defaults to BONSAI_TRUNK (currently `agents`), so a bare read returns only that Trunk; use `trunk:\"all\"` to search across Trunks. Writes are gate-mediated — a refusal is a successful result carrying `accepted:false` (plus a `proposal` hash when queued for approval), never a protocol error. Read a Trunk's `_root` schema before writing to it."
+    instructions = "Bonsai is the local-first knowledge store — independent Trunks (research, projects, system, personal, agents), each its own CAS + log. Start with `orient` for the authority preset, the governing schema (how to conceive of and interact with the scope), the convention audit, and the topic map — or `schema` for a single scope. Always pass `trunk` explicitly: it defaults to BONSAI_TRUNK (currently `agents`), so a bare read returns only that Trunk; use `trunk:\"all\"` to search across Trunks. `view` resolves a digest, source URI, or topic name; `view <topic>` also lists its filed members. `show` accepts the same handles (digest, source URI, or unique prefix) and reads the bytes. `search` marks each hit `current` so a superseded version is visible. Writes are gate-mediated — a refusal is a successful result carrying `accepted:false` (plus a `proposal` hash when queued for approval), never a protocol error. Read a Trunk's `_root` schema before writing to it."
 )]
 impl ::rmcp::ServerHandler for BonsaiServer {}

@@ -591,3 +591,140 @@ fn schema_all_lists_trunks() {
     let b_entry = trunks2.iter().find(|t| t["trunk"] == "b").unwrap();
     assert_eq!(b_entry["status"], "missing");
 }
+
+#[test]
+fn show_resolves_uri_and_prefix() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    let a = c.call(
+        "arrive",
+        json!({ "content": "resolvable body", "kind": "note", "source_uri": "doc/by-uri.md" }),
+    );
+    let digest = a["result"]["digest"].as_str().unwrap().to_string();
+
+    // A source URI resolves to the same bytes, and reports the resolved digest.
+    let by_uri = c.call("show", json!({ "digest": "doc/by-uri.md" }));
+    assert_eq!(by_uri["ok"], true, "show by uri: {by_uri}");
+    assert_eq!(by_uri["result"]["digest"], digest.as_str());
+    assert_eq!(by_uri["result"]["text"], "resolvable body");
+
+    // A unique digest prefix resolves too.
+    let by_prefix = c.call("show", json!({ "digest": &digest[..12] }));
+    assert_eq!(by_prefix["result"]["digest"], digest.as_str());
+    assert_eq!(by_prefix["result"]["text"], "resolvable body");
+
+    // A topic name is not content.
+    assert_eq!(
+        c.call("topic", json!({ "id": "t", "name": "T" }))["result"]["accepted"],
+        true
+    );
+    let topic = c.call("show", json!({ "digest": "t" }));
+    assert_eq!(topic["ok"], false);
+    assert!(topic["error"].as_str().unwrap().contains("use view"));
+}
+
+#[test]
+fn view_topic_lists_members_and_resolves_heads() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    assert_eq!(
+        c.call("topic", json!({ "id": "area", "name": "Area" }))["result"]["accepted"],
+        true
+    );
+
+    let a1 = c.call(
+        "arrive",
+        json!({ "content": "v1", "kind": "note", "source_uri": "doc/v.md" }),
+    );
+    let d1 = a1["result"]["digest"].as_str().unwrap().to_string();
+    assert_eq!(
+        c.call("file", json!({ "topic": "area", "item": d1 }))["result"]["accepted"],
+        true
+    );
+
+    // A second version supersedes the first; the filing follows the head.
+    let a2 = c.call(
+        "arrive",
+        json!({ "content": "v2", "kind": "note", "source_uri": "doc/v.md" }),
+    );
+    let d2 = a2["result"]["digest"].as_str().unwrap().to_string();
+    assert_ne!(d1, d2);
+
+    let v = c.call("view", json!({ "reference": "area" }));
+    assert_eq!(v["result"]["type"], "topic");
+    let members = &v["result"]["members"];
+    assert_eq!(members["counts"]["artifacts"], 1, "members={members}");
+    let arts = members["artifacts"].as_array().unwrap();
+    assert_eq!(arts[0]["digest"], d2.as_str());
+    assert_eq!(arts[0]["current"], true);
+    assert_eq!(arts[0]["source_uri"], "doc/v.md");
+
+    // Filing both versions must not double-count the resolved head.
+    assert_eq!(
+        c.call("file", json!({ "topic": "area", "item": d2 }))["result"]["accepted"],
+        true
+    );
+    let v2 = c.call("view", json!({ "reference": "area" }));
+    assert_eq!(
+        v2["result"]["members"]["counts"]["artifacts"], 1,
+        "dedupe: {}",
+        v2["result"]["members"]
+    );
+}
+
+#[test]
+fn show_reads_unapproved_proposal_blob() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "agent");
+    c.init();
+
+    // Under the default preset an agent arrival is refused, but the blob is
+    // put before the gate — so the digest exists in the CAS, not in the fold.
+    let a = c.call(
+        "arrive",
+        json!({ "content": "queued body", "kind": "note", "source_uri": "doc/q.md" }),
+    );
+    assert_eq!(a["result"]["accepted"], false);
+    let digest = a["result"]["digest"].as_str().unwrap().to_string();
+
+    let shown = c.call("show", json!({ "digest": digest }));
+    assert_eq!(shown["ok"], true, "show proposal blob: {shown}");
+    assert_eq!(shown["result"]["text"], "queued body");
+}
+
+#[test]
+fn search_marks_currency_and_filters() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    let a1 = c.call(
+        "arrive",
+        json!({ "content": "needle one", "kind": "note", "source_uri": "doc/s.md" }),
+    );
+    let d1 = a1["result"]["digest"].as_str().unwrap().to_string();
+    let a2 = c.call(
+        "arrive",
+        json!({ "content": "needle two", "kind": "note", "source_uri": "doc/s.md" }),
+    );
+    let d2 = a2["result"]["digest"].as_str().unwrap().to_string();
+
+    let all = c.call("search", json!({ "query": "needle" }));
+    let hits = all["result"]["hits"].as_array().unwrap();
+    let h1 = hits.iter().find(|h| h["digest"] == d1.as_str()).unwrap();
+    let h2 = hits.iter().find(|h| h["digest"] == d2.as_str()).unwrap();
+    assert_eq!(h1["current"], false);
+    assert_eq!(h2["current"], true);
+
+    let live = c.call("search", json!({ "query": "needle", "current": true }));
+    let live_hits = live["result"]["hits"].as_array().unwrap();
+    assert!(
+        !live_hits.iter().any(|h| h["digest"] == d1.as_str()),
+        "superseded should be filtered"
+    );
+    assert!(live_hits.iter().any(|h| h["digest"] == d2.as_str()));
+}

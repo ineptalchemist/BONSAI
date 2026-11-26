@@ -46,6 +46,9 @@ pub struct Hit {
     pub origin: Option<String>,
     pub authority: Option<String>,
     pub approved_by: Option<String>,
+    /// Whether this record is the live (current) version of its document
+    /// (artifact/belief only; absent for facts and topics).
+    pub current: Option<bool>,
 }
 
 impl Hit {
@@ -198,6 +201,7 @@ pub fn make_hit(folded: &Fold, record: &Record, matched_field: &'static str, sni
         origin,
         authority,
         approved_by,
+        current: None,
     };
     match record.r#type {
         "belief" => {
@@ -206,6 +210,7 @@ pub fn make_hit(folded: &Fold, record: &Record, matched_field: &'static str, sni
                 digest: Some(record.key.clone()),
                 standing: Some(belief.standing.clone()),
                 sensitivity: sensitivity(folded, &record.key),
+                current: Some(belief.current),
                 ..base
             }
         }
@@ -216,6 +221,7 @@ pub fn make_hit(folded: &Fold, record: &Record, matched_field: &'static str, sni
                 source_uri: artifact.source_uri.clone(),
                 kind: artifact.kind.map(|k| k.as_str().to_string()),
                 sensitivity: sensitivity(folded, &record.key),
+                current: Some(artifact.current),
                 ..base
             }
         }
