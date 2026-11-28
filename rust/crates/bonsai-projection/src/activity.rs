@@ -394,7 +394,10 @@ fn item_json(log: &Log, folded: &Fold, acc: &Acc) -> Value {
                 "current".into(),
                 json!(a.map(|a| a.current).unwrap_or(false)),
             );
-            // The fold drops withdrawn events, so fall back to the arrival payload.
+            // `new` = the head is the original version (never superseded). Only
+            // arrivals touch an artifact, so an in-window no-predecessor group
+            // necessarily arrived in-window. Withdrawn heads fall back to the
+            // arrival payload because the fold drops them.
             let is_new = match a {
                 Some(a) => a.supersedes.is_none(),
                 None => p.get("supersedes").is_none(),

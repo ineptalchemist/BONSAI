@@ -1201,7 +1201,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Recent activity over the log tail — a derived projection, nothing stored. Collapses events in a window to one row per entity, newest first: artifacts and topics (`entity`), beliefs and value/choice facts (`observation`), edges/evidence links/membership (`relation`, opt-in). Withdrawals and authority changes (policy, sensitivity) are always included. `trunk:\"all\"` (the default) spans every Trunk; `since` takes 7d/24h/today/yesterday or an ISO date. `created_at` is arrival time and is not part of the hash chain, so the window is advisory; `seq` remains the authoritative order."
+        description = "Recent activity over the log tail — a derived projection, nothing stored. Collapses events in a window to one row per entity, newest first: artifacts and topics (`entity`), beliefs and value/choice facts (`observation`), edges/evidence links/membership (`relation`, opt-in). Withdrawals and authority changes (policy, sensitivity) are always included. `counts` reflect the whole window; `types` and `limit` only filter `items`. `trunk:\"all\"` (the default) spans every Trunk; `since` takes 7d/24h/today/yesterday or an ISO date. `created_at` is arrival time and is not part of the hash chain, so the window is advisory; `seq` remains the authoritative order."
     )]
     fn recent_activity(&self, Parameters(p): Parameters<RecentActivityParams>) -> String {
         let trunks = if p.trunk.is_none() || Self::is_all(p.trunk.as_deref()) {
