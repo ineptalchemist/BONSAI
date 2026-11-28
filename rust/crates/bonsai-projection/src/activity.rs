@@ -567,7 +567,34 @@ fn normalize_bound(raw: &str) -> Result<String, String> {
         }
         _ => false,
     };
-    if !(date_ok && time_ok) {
+    // Position checks alone accept impossible values (2026-02-30, 25:00).
+    // Reject anything outside the calendar/clock ranges.
+    let ranges_ok = if date_ok && time_ok {
+        let year: i64 = s[0..4].parse().unwrap_or(0);
+        let month: u32 = s[5..7].parse().unwrap_or(0);
+        let day: u32 = s[8..10].parse().unwrap_or(0);
+        let date_in_range =
+            (1..=12).contains(&month) && day >= 1 && day <= days_in_month(year, month);
+        let clock_in_range = match b.len() {
+            10 => true,
+            16 => {
+                let hour: u32 = s[11..13].parse().unwrap_or(99);
+                let minute: u32 = s[14..16].parse().unwrap_or(99);
+                hour <= 23 && minute <= 59
+            }
+            19 => {
+                let hour: u32 = s[11..13].parse().unwrap_or(99);
+                let minute: u32 = s[14..16].parse().unwrap_or(99);
+                let second: u32 = s[17..19].parse().unwrap_or(99);
+                hour <= 23 && minute <= 59 && second <= 59
+            }
+            _ => false,
+        };
+        date_in_range && clock_in_range
+    } else {
+        false
+    };
+    if !(date_ok && time_ok && ranges_ok) {
         return Err(format!(
             "cannot parse timeframe {raw:?}; use a duration (7d, 24h, 30m), today, yesterday, or an ISO date"
         ));
@@ -577,6 +604,22 @@ fn normalize_bound(raw: &str) -> Result<String, String> {
         16 => format!("{s}:00"),
         _ => s,
     })
+}
+
+/// Days in a month, Gregorian leap-year rule.
+fn days_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
 }
 
 fn parse_since_bounds(since: &str, until: Option<&str>) -> Result<(String, String), String> {
@@ -660,6 +703,15 @@ mod tests {
             "2026-11-19 03:04:00"
         );
         assert!(normalize_bound("not-a-date").is_err());
+        // Calendar/clock validity, not just digit positions.
+        assert!(normalize_bound("2026-02-30").is_err());
+        assert!(normalize_bound("2026-13-45").is_err());
+        assert!(normalize_bound("2026-02-29").is_err()); // 2026 is not a leap year
+        assert_eq!(
+            normalize_bound("2024-02-29").unwrap(),
+            "2024-02-29 00:00:00"
+        );
+        assert!(normalize_bound("2026-11-19 25:00:00").is_err());
         assert_eq!(
             iso_from_bound("2026-11-19 00:00:00"),
             "2026-11-19T00:00:00Z"
