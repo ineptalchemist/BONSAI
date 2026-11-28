@@ -323,7 +323,7 @@ fn topics_of(folded: &Fold, digest: &str) -> Vec<String> {
 }
 
 /// Resolve a withdraw target (an event hash) to the thing it withdraws.
-fn resolve_event_identity(log: &Log, folded: &Fold, hash: &str) -> (&'static str, String) {
+fn resolve_event_identity(log: &Log, hash: &str) -> (&'static str, String) {
     let Some(event) = log.get_by_hash(hash) else {
         return ("event", hash.to_string());
     };
@@ -343,15 +343,11 @@ fn resolve_event_identity(log: &Log, folded: &Fold, hash: &str) -> (&'static str
             (kind, id)
         }
         EventType::FactAdded | EventType::FactReplaced => {
-            let kind = p.get("kind").and_then(Value::as_str).unwrap_or("");
+            // `claim` is the fact's identity in both the `fact:{kind}:{claim}`
+            // group key and the fact row, and it is always in the payload — so
+            // this also resolves a fact already withdrawn (dropped from the fold).
             let claim = p.get("claim").and_then(Value::as_str).unwrap_or("");
-            let cid = folded
-                .facts
-                .values()
-                .find(|f| f.claim == claim && f.kind.as_str() == kind)
-                .map(|f| f.claim_id.clone())
-                .unwrap_or_else(|| hash.to_string());
-            ("fact", cid)
+            ("fact", claim.to_string())
         }
         EventType::TopicCreate => (
             "topic",
@@ -483,7 +479,7 @@ fn item_json(log: &Log, folded: &Fold, acc: &Acc) -> Value {
                 .get("target")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let (kind, id) = resolve_event_identity(log, folded, target);
+            let (kind, id) = resolve_event_identity(log, target);
             item.insert("target".into(), json!(target));
             item.insert("target_kind".into(), json!(kind));
             item.insert("target_id".into(), json!(id));
