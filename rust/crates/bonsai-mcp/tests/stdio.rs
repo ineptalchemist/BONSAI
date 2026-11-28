@@ -805,6 +805,52 @@ fn recent_activity_collapses_and_defaults() {
 }
 
 #[test]
+fn recent_activity_collapses_filed_versions() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    // File v1, then arrive and file v2. Both arrivals collapse to the single
+    // head row; the two membership filings must not double-count the document.
+    let v1 = c.call(
+        "arrive",
+        json!({ "content": "v1", "kind": "note", "source_uri": "doc/x.md" }),
+    );
+    let d1 = v1["result"]["digest"].as_str().unwrap().to_string();
+    assert_eq!(
+        c.call("topic", json!({ "id": "area", "name": "Area" }))["result"]["accepted"],
+        true
+    );
+    assert_eq!(
+        c.call("file", json!({ "topic": "area", "item": d1 }))["result"]["accepted"],
+        true
+    );
+
+    let v2 = c.call(
+        "arrive",
+        json!({ "content": "v2", "kind": "note", "source_uri": "doc/x.md" }),
+    );
+    let d2 = v2["result"]["digest"].as_str().unwrap().to_string();
+    assert_eq!(
+        c.call("file", json!({ "topic": "area", "item": d2 }))["result"]["accepted"],
+        true
+    );
+
+    let r = c.call("recent_activity", json!({ "since": "2000-01-01" }));
+    let items = r["result"]["items"].as_array().unwrap();
+    let rows: Vec<&Value> = items
+        .iter()
+        .filter(|i| i["type"] == "artifact" && i["source_uri"] == "doc/x.md")
+        .collect();
+    assert_eq!(rows.len(), 1, "one artifact row per document: {items:?}");
+    assert_eq!(rows[0]["group"], d2.as_str());
+    assert_eq!(rows[0]["events"], 2);
+    assert_eq!(rows[0]["new"], false);
+    assert_eq!(rows[0]["current"], true);
+    assert_eq!(rows[0]["topics"], json!(["area"]));
+}
+
+#[test]
 fn recent_activity_spans_trunks_by_default() {
     let cfg = temp_two_trunks();
     let mut c = Client::new(&cfg, "human");
