@@ -179,10 +179,12 @@ pub fn recent_activity(log: &Log, folded: &Fold, opts: &ActivityOpts) -> Result<
         let al = a["last"].as_str().unwrap_or("");
         let bl = b["last"].as_str().unwrap_or("");
         bl.cmp(al).then_with(|| {
-            a["seq"]
+            // Newest first on second-resolution ties, matching the cross-Trunk
+            // merge order so a per-Trunk truncation keeps the later event.
+            b["seq"]
                 .as_u64()
                 .unwrap_or(0)
-                .cmp(&b["seq"].as_u64().unwrap_or(0))
+                .cmp(&a["seq"].as_u64().unwrap_or(0))
         })
     });
     let limit = opts.limit.max(1);
