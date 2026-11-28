@@ -8,10 +8,9 @@
 //! Scope: per Trunk (a `Contract` is one Trunk). The MCP layer merges Trunks.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use bonsai_substrate::events::{EventType, FactKind};
-use bonsai_substrate::log::{Event, Log};
+use bonsai_substrate::log::{format_utc, now_secs, Event, Log};
 use serde_json::{json, Value};
 
 use crate::fold::{artifact_heads, Fold};
@@ -519,13 +518,6 @@ fn item_json(log: &Log, folded: &Fold, acc: &Acc) -> Value {
 
 // ------------------------------------------------------------------ timeframe
 
-fn now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 fn parse_duration(s: &str) -> Option<i64> {
     if s.len() < 2 {
         return None;
@@ -629,31 +621,19 @@ fn parse_since_bounds(since: &str, until: Option<&str>) -> Result<(String, Strin
     let now = now_secs();
     let until_bound = match until {
         Some(u) => normalize_bound(u)?,
-        None => format_epoch(now),
+        None => format_utc(now),
     };
     let since_bound = if let Some(delta) = parse_duration(since) {
-        format_epoch(now - delta)
+        format_utc(now - delta)
     } else {
         match since.trim().to_ascii_lowercase().as_str() {
-            "today" => format_epoch(now - now.rem_euclid(86_400)),
-            "yesterday" => format_epoch(now - now.rem_euclid(86_400) - 86_400),
-            "last week" | "last-week" | "lastweek" => format_epoch(now - 7 * 86_400),
+            "today" => format_utc(now - now.rem_euclid(86_400)),
+            "yesterday" => format_utc(now - now.rem_euclid(86_400) - 86_400),
+            "last week" | "last-week" | "lastweek" => format_utc(now - 7 * 86_400),
             _ => normalize_bound(since)?,
         }
     };
     Ok((since_bound, until_bound))
-}
-
-fn format_epoch(secs: i64) -> String {
-    let days = secs.div_euclid(86_400);
-    let sod = secs.rem_euclid(86_400);
-    let (y, m, d) = civil_from_days(days);
-    format!(
-        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}",
-        sod / 3_600,
-        (sod % 3_600) / 60,
-        sod % 60
-    )
 }
 
 fn iso_from_bound(bound: &str) -> String {
@@ -662,19 +642,6 @@ fn iso_from_bound(bound: &str) -> String {
     } else {
         format!("{}Z", bound.replacen(' ', "T", 1))
     }
-}
-
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
 #[cfg(test)]

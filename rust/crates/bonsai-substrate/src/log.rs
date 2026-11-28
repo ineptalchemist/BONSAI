@@ -132,20 +132,31 @@ pub struct Log {
     synced_head: Option<String>,
 }
 
-fn utc_timestamp() -> String {
-    let secs = SystemTime::now()
+/// Seconds since the Unix epoch (UTC); 0 if the clock predates it.
+pub fn now_secs() -> i64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+        .unwrap_or(0)
+}
+
+/// Format epoch seconds as the fixed-width UTC `YYYY-MM-DD HH:MM:SS` that
+/// `created_at` uses, so string order is chronological. Shared with the
+/// activity projection's timeframe bounds.
+pub fn format_utc(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     let sod = secs.rem_euclid(86_400);
     let (y, m, d) = civil_from_days(days);
     format!(
         "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}",
-        sod / 3600,
-        (sod % 3600) / 60,
+        sod / 3_600,
+        (sod % 3_600) / 60,
         sod % 60
     )
+}
+
+fn utc_timestamp() -> String {
+    format_utc(now_secs())
 }
 
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
