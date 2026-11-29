@@ -614,6 +614,11 @@ fn purpose_excerpt(text: &str) -> Option<String> {
 pub struct BonsaiServer {
     author: String,
     contracts: Arc<Mutex<HashMap<String, Contract>>>,
+    /// Session-scoped schema acknowledgments (v1 schema gate): Trunk name ->
+    /// the `_root` schema head digest the caller has seen via `schema`/`orient`.
+    /// In-process by design: a server restart clears acks, so the first write
+    /// after one refuses until the Trunk is re-oriented — which is the point.
+    schema_acks: Arc<Mutex<HashMap<String, String>>>,
 }
 
 impl BonsaiServer {
@@ -629,6 +634,7 @@ impl BonsaiServer {
         Ok(BonsaiServer {
             author,
             contracts: Arc::new(Mutex::new(HashMap::new())),
+            schema_acks: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -697,6 +703,9 @@ impl BonsaiServer {
                         .resolve(&effective.filing.head)
                         .map(|b| String::from_utf8_lossy(&b).into_owned())
                         .and_then(|t| purpose_excerpt(&t));
+                    // Deliberately no ack here: a cross-Trunk row shows only
+                    // the head and Purpose line, not the schema text — it is
+                    // a map, not the schema. Only a single-Trunk read acks.
                     json!({
                         "trunk": name,
                         "policy": policy,
@@ -711,6 +720,77 @@ impl BonsaiServer {
             Err(e) => json!({ "trunk": name, "status": "error", "error": e }),
         }
     }
+
+    /// Record an ack of `name`'s current `_root` schema head.
+    fn ack_schema(&self, name: &str, head: &str) {
+        if let Ok(mut acks) = self.schema_acks.lock() {
+            acks.insert(name.to_string(), head.to_string());
+        }
+    }
+
+    /// Ack `name`'s `_root` schema when a read returned exactly that schema.
+    /// A topic-scoped read acks too when its effective head *is* the `_root`
+    /// head (own-or-inherited means the same text was shown); a topic with a
+    /// schema of its own does not ack the store schema.
+    fn ack_from_read(&self, name: &str, c: &mut Contract, returned_head: Option<&str>) {
+        let Some(head) = returned_head else { return };
+        let root_head = match c.effective_schema("_root") {
+            Ok(Some(eff)) => eff.filing.head,
+            _ => return,
+        };
+        if head == root_head {
+            self.ack_schema(name, &root_head);
+        }
+    }
+
+    /// v1 schema gate: agent writes to a Trunk whose `_root` schema exists
+    /// require a current ack — the head digest recorded by a `schema`/`orient`
+    /// read of that Trunk. Returns `Some((reason, detail))` to refuse.
+    /// Exemptions live with the callers: human authors, schema-kind arrivals
+    /// (an agent must be able to propose a store's first or superseding
+    /// schema), and `withdraw` (corrective). A missing or ambiguous store
+    /// schema does not gate — the convention audit flags those instead.
+    fn schema_refusal(&self, name: &str, c: &mut Contract) -> Option<(String, String)> {
+        if self.author != "agent" {
+            return None;
+        }
+        let head = match c.effective_schema("_root") {
+            Ok(Some(eff)) => eff.filing.head,
+            _ => return None,
+        };
+        let acked = self
+            .schema_acks
+            .lock()
+            .ok()
+            .and_then(|acks| acks.get(name).cloned());
+        match acked {
+            Some(h) if h == head => None,
+            Some(_) => Some((
+                "schema-stale".to_string(),
+                format!(
+                    "the `_root` schema of Trunk {name:?} changed (head {head}); call `schema` or `orient` for this Trunk, then re-submit"
+                ),
+            )),
+            None => Some((
+                "schema-unread".to_string(),
+                format!(
+                    "read the `_root` schema of Trunk {name:?} before writing to it: call `schema` or `orient` for this Trunk, then re-submit"
+                ),
+            )),
+        }
+    }
+}
+
+/// A gate refusal, in the same shape as `append_json`'s `Reject`: nothing was
+/// committed and nothing was queued, so there is no proposal hash.
+fn refusal_json(reason: &str, detail: String) -> String {
+    ok(json!({
+        "accepted": false,
+        "rejected": true,
+        "reason": reason,
+        "detail": detail,
+        "proposal": Value::Null,
+    }))
 }
 
 #[tool_router]
@@ -1126,10 +1206,16 @@ impl BonsaiServer {
             return ok(json!({ "trunks": trunks }));
         }
         match self.with_contract(p.trunk.as_deref(), |c| {
-            match schema_value(c, p.topic.as_deref()) {
-                Ok(v) => ok(v),
-                Err(e) => err(e),
-            }
+            let name = match self.trunk_name(p.trunk.as_deref()) {
+                Ok(n) => n,
+                Err(e) => return err(e),
+            };
+            let v = match schema_value(c, p.topic.as_deref()) {
+                Ok(v) => v,
+                Err(e) => return err(e),
+            };
+            self.ack_from_read(&name, c, v["head"].as_str());
+            ok(v)
         }) {
             Ok(s) => s,
             Err(e) => err(e),
@@ -1162,6 +1248,10 @@ impl BonsaiServer {
             return ok(json!({ "trunks": trunks }));
         }
         match self.with_contract(p.trunk.as_deref(), |c| {
+            let name = match self.trunk_name(p.trunk.as_deref()) {
+                Ok(n) => n,
+                Err(e) => return err(e),
+            };
             let policy = c.policy().to_string();
             let schema = match schema_value(c, p.topic.as_deref()) {
                 Ok(v) => v,
@@ -1171,6 +1261,9 @@ impl BonsaiServer {
                 Ok(v) => v,
                 Err(e) => return err(e),
             };
+            // Ack only on the success path: a failed check leaves the call an
+            // error, and an error result must not open the write gate.
+            self.ack_from_read(&name, c, schema["head"].as_str());
             let folded = c.fold(None);
             let mut topics: Vec<_> = folded.topics.values().collect();
             topics.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1288,7 +1381,14 @@ impl BonsaiServer {
     // ----------------------------------------------------------- write tools
     #[tool(description = "Create a topic (the index), optionally with a display name. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval.")]
     fn topic(&self, Parameters(p): Parameters<TopicParams>) -> String {
-        match self.with_contract(p.trunk.as_deref(), |c| {
+        let name = match self.trunk_name(p.trunk.as_deref()) {
+            Ok(n) => n,
+            Err(e) => return err(e),
+        };
+        match self.with_contract(Some(&name), |c| {
+            if let Some((reason, detail)) = self.schema_refusal(&name, c) {
+                return refusal_json(&reason, detail);
+            }
             let mut payload = json!({ "id": p.id });
             if let Some(n) = &p.name {
                 payload["name"] = json!(n);
@@ -1312,7 +1412,18 @@ impl BonsaiServer {
         if p.content.is_empty() {
             return err("content must be non-empty".to_string());
         }
-        match self.with_contract(p.trunk.as_deref(), |c| {
+        let name = match self.trunk_name(p.trunk.as_deref()) {
+            Ok(n) => n,
+            Err(e) => return err(e),
+        };
+        match self.with_contract(Some(&name), |c| {
+            // A schema-kind arrival is exempt: an agent must be able to
+            // propose a store's first `_root` schema or supersede one.
+            if p.kind.as_deref() != Some("schema") {
+                if let Some((reason, detail)) = self.schema_refusal(&name, c) {
+                    return refusal_json(&reason, detail);
+                }
+            }
             let data = p.content.as_bytes();
             let digest = c.put(data);
             let mut payload = json!({ "sha256": digest, "size": data.len() });
@@ -1364,7 +1475,14 @@ impl BonsaiServer {
         if p.text.is_empty() {
             return err("content must be non-empty".to_string());
         }
-        match self.with_contract(p.trunk.as_deref(), |c| {
+        let name = match self.trunk_name(p.trunk.as_deref()) {
+            Ok(n) => n,
+            Err(e) => return err(e),
+        };
+        match self.with_contract(Some(&name), |c| {
+            if let Some((reason, detail)) = self.schema_refusal(&name, c) {
+                return refusal_json(&reason, detail);
+            }
             let digest = c.put(p.text.as_bytes());
             let mut payload = json!({ "sha256": digest });
             if let Some(s) = &p.supersedes {
@@ -1389,7 +1507,14 @@ impl BonsaiServer {
         description = "Add a keyed fact (kind: value/choice/membership/name/track). value requires a cite; choice requires a reason. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval."
     )]
     fn fact(&self, Parameters(p): Parameters<FactParams>) -> String {
-        match self.with_contract(p.trunk.as_deref(), |c| {
+        let name = match self.trunk_name(p.trunk.as_deref()) {
+            Ok(n) => n,
+            Err(e) => return err(e),
+        };
+        match self.with_contract(Some(&name), |c| {
+            if let Some((reason, detail)) = self.schema_refusal(&name, c) {
+                return refusal_json(&reason, detail);
+            }
             let mut payload = json!({
                 "claim": p.claim,
                 "kind": p.kind,
@@ -1426,7 +1551,14 @@ impl BonsaiServer {
         description = "File an item into a topic (membership). Resolves topic names and item references. Filing a `schema` sets its scope: `_root` governs the whole Trunk, an umbrella topic governs that group of topics. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval."
     )]
     fn file(&self, Parameters(p): Parameters<FileParams>) -> String {
-        match self.with_contract(p.trunk.as_deref(), |c| {
+        let name = match self.trunk_name(p.trunk.as_deref()) {
+            Ok(n) => n,
+            Err(e) => return err(e),
+        };
+        match self.with_contract(Some(&name), |c| {
+            if let Some((reason, detail)) = self.schema_refusal(&name, c) {
+                return refusal_json(&reason, detail);
+            }
             let folded = c.fold(None);
             let topic_id = match resolve_topic(&folded, &p.topic) {
                 Ok(t) => t,
@@ -1458,7 +1590,14 @@ impl BonsaiServer {
         description = "Ground a claim in a span of an artifact (supports/contradicts). Defaults to the whole blob. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval."
     )]
     fn cite(&self, Parameters(p): Parameters<CiteParams>) -> String {
-        match self.with_contract(p.trunk.as_deref(), |c| {
+        let name = match self.trunk_name(p.trunk.as_deref()) {
+            Ok(n) => n,
+            Err(e) => return err(e),
+        };
+        match self.with_contract(Some(&name), |c| {
+            if let Some((reason, detail)) = self.schema_refusal(&name, c) {
+                return refusal_json(&reason, detail);
+            }
             let offset = p.offset.unwrap_or(0);
             let length = match p.length {
                 Some(l) => l,
@@ -1489,7 +1628,14 @@ impl BonsaiServer {
         description = "Add a topic edge (subtopic hierarchy, cycle-gated; or see-also peer). Resolves topic names. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval."
     )]
     fn edge(&self, Parameters(p): Parameters<EdgeParams>) -> String {
-        match self.with_contract(p.trunk.as_deref(), |c| {
+        let name = match self.trunk_name(p.trunk.as_deref()) {
+            Ok(n) => n,
+            Err(e) => return err(e),
+        };
+        match self.with_contract(Some(&name), |c| {
+            if let Some((reason, detail)) = self.schema_refusal(&name, c) {
+                return refusal_json(&reason, detail);
+            }
             let folded = c.fold(None);
             let source = match resolve_topic(&folded, &p.from) {
                 Ok(t) => t,
@@ -1539,6 +1685,6 @@ impl BonsaiServer {
 
 #[::rmcp::tool_handler(
     name = "bonsai-mcp",
-    instructions = "Bonsai is the local-first knowledge store — independent Trunks (research, projects, system, personal, agents), each its own CAS + log. Start with `orient` for the authority preset, the governing schema (how to conceive of and interact with the scope), the convention audit, and the topic map — or `schema` for a single scope. Always pass `trunk` explicitly: it defaults to BONSAI_TRUNK (currently `agents`), so a bare read returns only that Trunk; use `trunk:\"all\"` to search across Trunks. The one exception is `recent_activity` (what changed since a time): it defaults to every Trunk; use it after `orient` to catch up. `view` resolves a digest, source URI, or topic name; `view <topic>` also lists its filed members. `show` accepts the same handles (digest, source URI, or unique prefix) and reads the bytes. `search` marks each hit `current` so a superseded version is visible. Writes are gate-mediated — a refusal is a successful result carrying `accepted:false` (plus a `proposal` hash when queued for approval), never a protocol error. Read a Trunk's `_root` schema before writing to it."
+    instructions = "Bonsai is the local-first knowledge store — independent Trunks (research, projects, system, personal, agents), each its own CAS + log. Start with `orient` for the authority preset, the governing schema (how to conceive of and interact with the scope), the convention audit, and the topic map — or `schema` for a single scope. Always pass `trunk` explicitly: it defaults to BONSAI_TRUNK (currently `agents`), so a bare read returns only that Trunk; use `trunk:\"all\"` to search across Trunks. The one exception is `recent_activity` (what changed since a time): it defaults to every Trunk; use it after `orient` to catch up. `view` resolves a digest, source URI, or topic name; `view <topic>` also lists its filed members. `show` accepts the same handles (digest, source URI, or unique prefix) and reads the bytes. `search` marks each hit `current` so a superseded version is visible. Writes are gate-mediated — a refusal is a successful result carrying `accepted:false` (plus a `proposal` hash when queued for approval), never a protocol error. Read a Trunk's `_root` schema before writing to it: agent writes to a Trunk with a `_root` schema are refused (`schema-unread`, then `schema-stale` after the schema changes) until a single-Trunk `schema` or `orient` read of that Trunk records the current head — a cross-Trunk `trunk:\"all\"` row is a map, not the schema. Schema-kind arrivals and `withdraw` are exempt."
 )]
 impl ::rmcp::ServerHandler for BonsaiServer {}

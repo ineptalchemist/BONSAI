@@ -936,3 +936,123 @@ fn search_marks_currency_and_filters() {
     );
     assert!(live_hits.iter().any(|h| h["digest"] == d2.as_str()));
 }
+
+#[test]
+fn schema_gate_requires_read_before_agent_writes() {
+    let cfg = temp_trunk();
+    let mut agent = Client::new(&cfg, "agent");
+    agent.init();
+    // A human co-client builds the store schema; humans are never gated.
+    let mut human = Client::new(&cfg, "human");
+    human.init();
+
+    // Bare Trunk: no `_root` schema exists, so the gate passes and an
+    // un-acked agent topic-create lands.
+    assert_eq!(
+        agent.call("topic", json!({ "id": "_root", "name": "Root" }))["result"]["accepted"],
+        true
+    );
+    let a = human.call(
+        "arrive",
+        json!({ "content": "# Trunk\n\n## Purpose\nTesting.\n", "kind": "schema", "source_uri": "schema/root.md" }),
+    );
+    let d1 = a["result"]["digest"].as_str().unwrap().to_string();
+    assert_eq!(
+        human.call("file", json!({ "topic": "_root", "item": d1 }))["result"]["accepted"],
+        true
+    );
+
+    // Agent content write before any schema read: refused schema-unread,
+    // nothing committed and nothing queued (no proposal hash).
+    let b1 = agent.call("believe", json!({ "text": "before any read" }));
+    assert_eq!(b1["result"]["accepted"], false);
+    assert_eq!(b1["result"]["reason"], "schema-unread");
+    assert!(b1["result"]["proposal"].is_null(), "gate refusal must not queue");
+    let q0 = agent.call("queue", json!({}));
+    assert!(q0["result"]["proposals"].as_array().unwrap().is_empty());
+
+    // Human writes were never gated: they landed without any schema read.
+    assert_eq!(a["result"]["accepted"], true);
+
+    // A `schema` read acks the head; the next agent write passes the gate
+    // and reaches the authority gate (approval-required under the default
+    // preset), so the refusal reason changes shape.
+    let s = agent.call("schema", json!({}));
+    assert_eq!(s["result"]["status"], "ok");
+    assert_eq!(s["result"]["head"], d1.as_str());
+    let b2 = agent.call("believe", json!({ "text": "after the read" }));
+    assert_eq!(b2["result"]["reason"], "approval-required");
+    assert!(b2["result"]["proposal"].as_str().is_some());
+
+    // An acked agent can also create topics directly.
+    assert_eq!(
+        agent.call("topic", json!({ "id": "jobs", "name": "Jobs" }))["result"]["accepted"],
+        true
+    );
+    // Hang jobs under the root so topic-scoped reads inherit the store schema
+    // (edges are authority-gated for agents under the default preset).
+    assert_eq!(
+        human.call("edge", json!({ "from": "_root", "to": "jobs", "relation": "subtopic" }))["result"]["accepted"],
+        true
+    );
+
+    // Supersede the store schema; the ack now names the old head.
+    let a2 = human.call(
+        "arrive",
+        json!({ "content": "# Trunk v2\n\n## Purpose\nTesting.\n", "kind": "schema", "source_uri": "schema/root.md" }),
+    );
+    assert_eq!(a2["result"]["accepted"], true);
+    assert_eq!(
+        human.call("file", json!({ "topic": "_root", "item": a2["result"]["digest"].as_str().unwrap() }))["result"]["accepted"],
+        true
+    );
+    let b3 = agent.call("believe", json!({ "text": "stale ack" }));
+    assert_eq!(b3["result"]["accepted"], false);
+    assert_eq!(b3["result"]["reason"], "schema-stale");
+
+    // `withdraw` is corrective: exempt even with a stale ack.
+    let scratch = human.call(
+        "arrive",
+        json!({ "content": "scratch note", "kind": "note", "source_uri": "notes/scratch.md" }),
+    );
+    let dn = scratch["result"]["digest"].as_str().unwrap().to_string();
+    let w = agent.call("withdraw", json!({ "target": dn, "reason": "replaced" }));
+    // Withdraw is exempt from the schema gate: the refusal that comes back
+    // (if any) is the authority preset's, not schema-stale.
+    assert_ne!(w["result"]["reason"], "schema-stale");
+
+    // A cross-Trunk orient is a map, not the schema: it shows only head +
+    // Purpose per Trunk, so it does NOT ack — the stale gate stays shut.
+    let o = agent.call("orient", json!({ "trunk": "all" }));
+    assert!(o["result"]["trunks"].as_array().unwrap().iter().any(|t| t["status"] == "ok"));
+    let g = agent.call("topic", json!({ "id": "gigs", "name": "Gigs" }));
+    assert_eq!(g["result"]["reason"], "schema-stale");
+
+    // A single-Trunk orient shows the full schema text and re-acks.
+    let o2 = agent.call("orient", json!({}));
+    assert_eq!(o2["result"]["schema"]["status"], "ok");
+    assert_eq!(
+        agent.call("topic", json!({ "id": "gigs", "name": "Gigs" }))["result"]["accepted"],
+        true
+    );
+
+    // A topic-scoped read whose schema is inherited from `_root` (same head)
+    // also acks; a re-read via `schema` clears a fresh stale state.
+    let a3 = human.call(
+        "arrive",
+        json!({ "content": "# Trunk v3\n\n## Purpose\nTesting.\n", "kind": "schema", "source_uri": "schema/root.md" }),
+    );
+    assert_eq!(
+        human.call("file", json!({ "topic": "_root", "item": a3["result"]["digest"].as_str().unwrap() }))["result"]["accepted"],
+        true
+    );
+    let b4 = agent.call("believe", json!({ "text": "stale again" }));
+    assert_eq!(b4["result"]["reason"], "schema-stale");
+    let s2 = agent.call("schema", json!({ "topic": "jobs" }));
+    assert_eq!(s2["result"]["status"], "ok");
+    assert_eq!(s2["result"]["scope"], "_root");
+    assert_eq!(
+        agent.call("topic", json!({ "id": "hugs", "name": "Hugs" }))["result"]["accepted"],
+        true
+    );
+}
