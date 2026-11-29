@@ -203,6 +203,9 @@ impl Log {
             let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
         }
         let conn = Connection::open(&path).expect("open log database");
+        // Writers (CLI, MCP server, and now the watcher) contend on this one
+        // file; without a busy window a transient lock panics the writer.
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
         // Writers (CLI, MCP server, the watcher) contend on this one file;
         // without a busy window a transient lock panics the writer.
         let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
