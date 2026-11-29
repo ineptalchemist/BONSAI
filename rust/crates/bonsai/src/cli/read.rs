@@ -1,6 +1,7 @@
 //! Read-only commands: navigation, search, projections, and the log.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use bonsai_substrate::identity::py_repr_str;
 
 use bonsai_projection::checkpoint::fold_to_json;
@@ -1065,4 +1066,41 @@ fn find_digest(root: &std::path::Path, digest: &str, exclude: &std::path::Path) 
         }
     }
     None
+}
+
+/// `bonsai export`: render the read-only Obsidian mirror for a Trunk. The
+/// output defaults to the Trunk registry's `mirror` entry; `--out` overrides.
+pub fn cmd_export(root: Option<&str>, trunk: Option<&str>, out: Option<&str>) -> i32 {
+    match (|| -> Result<_, CliError> {
+        let registry = super::common::registry()?;
+        let trunk_name = trunk
+            .map(str::to_string)
+            .or_else(|| std::env::var("BONSAI_TRUNK").ok())
+            .or_else(|| registry.current.clone())
+            .unwrap_or_default();
+        let r = store_root(root, Some(&trunk_name))?;
+        let dest = match out {
+            Some(o) => PathBuf::from(super::common::expanduser(o)),
+            None => registry
+                .mirror_for(&trunk_name)
+                .ok_or_else(|| CliError(format!(
+                    "no mirror configured for {trunk_name:?}; add a \"mirror\" entry to the registry or pass --out"
+                )))?,
+        };
+        let report = crate::ops::export(&r, &trunk_name, &dest)?;
+        println!(
+            "exported {}: {} written, {} unchanged, {} removed",
+            dest.display(),
+            report.written,
+            report.unchanged,
+            report.removed
+        );
+        Ok(EXIT_OK)
+    })() {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e}");
+            EXIT_USAGE
+        }
+    }
 }

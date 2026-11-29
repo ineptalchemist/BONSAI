@@ -185,6 +185,10 @@ pub enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    Export {
+        #[arg(long)]
+        out: Option<String>,
+    },
     Tracked {
         #[arg(long)]
         stale: bool,
@@ -696,6 +700,7 @@ fn dispatch(cli: Cli) -> Result<i32, CliError> {
             text.as_deref(),
         )),
         Refresh { dry_run } => Ok(write::cmd_refresh(root, trunk, author, dry_run)),
+        Export { out } => Ok(read::cmd_export(root, trunk, out.as_deref())),
         Approve {
             proposal,
             uri,

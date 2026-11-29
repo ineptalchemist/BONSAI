@@ -58,6 +58,25 @@ pub struct TrunkRegistry {
     pub current: Option<String>,
     pub trunks: BTreeMap<String, PathBuf>,
     pub roots: BTreeMap<String, BTreeMap<String, PathBuf>>,
+    /// Optional per-trunk watch roots (the ingest selection, vault → bonsai):
+    /// ordered rules with globs and a default kind. Absent → the watcher falls
+    /// back to the trunk's `roots` paths with no selection rules (D96 behavior).
+    pub watch: BTreeMap<String, Vec<WatchRoot>>,
+    /// Optional per-trunk mirror output (bonsai → Obsidian). Absent → `export`
+    /// needs an explicit `--out`.
+    pub mirror: BTreeMap<String, PathBuf>,
+}
+
+/// One ingest watch-root rule: a directory to scan, glob filters over
+/// vault-relative paths (`*`/`**`), and the default kind for ingested notes.
+/// The path must live under (or be) one of the trunk's registered roots, so
+/// uris stay resolvable by `refresh`'s `path_for_uri`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchRoot {
+    pub path: PathBuf,
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+    pub kind: Option<String>,
 }
 
 impl TrunkRegistry {
@@ -117,7 +136,81 @@ impl TrunkRegistry {
             }
         }
         let current = data.get("current").and_then(Value::as_str).map(str::to_string);
-        Ok(TrunkRegistry { path, current, trunks, roots })
+        let mut watch = BTreeMap::new();
+        match data.get("watch") {
+            None | Some(Value::Null) => {}
+            Some(Value::Object(raw)) => {
+                for (trunk_name, rules) in raw {
+                    let Some(rules) = rules.as_array() else {
+                        return Err(TrunkError(format!("the trunk registry {} has a malformed watch entry {trunk_name:?} (expected an array of rules)", path.display())));
+                    };
+                    let mut parsed = Vec::new();
+                    for rule in rules {
+                        let Some(rule) = rule.as_object() else {
+                            return Err(TrunkError(format!("the trunk registry {} has a malformed watch rule for {trunk_name:?} (expected an object)", path.display())));
+                        };
+                        let Some(p) = rule.get("path").and_then(Value::as_str) else {
+                            return Err(TrunkError(format!("the trunk registry {} has a watch rule for {trunk_name:?} without a \"path\"", path.display())));
+                        };
+                        if p.is_empty() {
+                            return Err(TrunkError(format!("the trunk registry {} has a watch rule for {trunk_name:?} with an empty \"path\"", path.display())));
+                        }
+                        let strings = |key: &str| -> Result<Vec<String>, TrunkError> {
+                            match rule.get(key) {
+                                None | Some(Value::Null) => Ok(Vec::new()),
+                                Some(Value::Array(items)) => {
+                                    let mut out = Vec::new();
+                                    for item in items {
+                                        let Some(s) = item.as_str() else {
+                                            return Err(TrunkError(format!("the trunk registry {} has a malformed watch {key:?} for {trunk_name:?} (expected strings)", path.display())));
+                                        };
+                                        out.push(s.to_string());
+                                    }
+                                    Ok(out)
+                                }
+                                Some(_) => Err(TrunkError(format!("the trunk registry {} has a malformed watch {key:?} for {trunk_name:?} (expected an array of strings)", path.display()))),
+                            }
+                        };
+                        let kind = match rule.get("kind") {
+                            None | Some(Value::Null) => None,
+                            Some(Value::String(k)) if matches!(k.as_str(), "source" | "note" | "decision" | "schema") => Some(k.clone()),
+                            Some(other) => {
+                                return Err(TrunkError(format!("the trunk registry {} has a malformed watch kind for {trunk_name:?}: {other:?}", path.display())))
+                            }
+                        };
+                        parsed.push(WatchRoot {
+                            path: PathBuf::from(expanduser(p)),
+                            include: strings("include")?,
+                            exclude: strings("exclude")?,
+                            kind,
+                        });
+                    }
+                    watch.insert(trunk_name.clone(), parsed);
+                }
+            }
+            Some(_) => {
+                return Err(TrunkError(format!("the trunk registry {} has a malformed 'watch' (expected an object)", path.display())));
+            }
+        }
+        let mut mirror = BTreeMap::new();
+        match data.get("mirror") {
+            None | Some(Value::Null) => {}
+            Some(Value::Object(raw)) => {
+                for (trunk_name, value) in raw {
+                    let Some(value) = value.as_str() else {
+                        return Err(TrunkError(format!("the trunk registry {} has a malformed mirror entry {trunk_name:?} (expected a path string)", path.display())));
+                    };
+                    if value.is_empty() {
+                        return Err(TrunkError(format!("the trunk registry {} has a malformed mirror entry {trunk_name:?} (empty path)", path.display())));
+                    }
+                    mirror.insert(trunk_name.clone(), PathBuf::from(expanduser(value)));
+                }
+            }
+            Some(_) => {
+                return Err(TrunkError(format!("the trunk registry {} has a malformed 'mirror' (expected an object)", path.display())));
+            }
+        }
+        Ok(TrunkRegistry { path, current, trunks, roots, watch, mirror })
     }
 
     pub fn save(&self) -> Result<(), TrunkError> {
@@ -133,10 +226,35 @@ impl TrunkRegistry {
         for (name, path) in &self.trunks {
             trunk_map.insert(name.clone(), Value::String(path.display().to_string()));
         }
+        let mut watch_map = serde_json::Map::new();
+        for (trunk, rules) in &self.watch {
+            let mut rows = Vec::new();
+            for rule in rules {
+                let mut row = serde_json::Map::new();
+                row.insert("path".into(), Value::String(rule.path.display().to_string()));
+                if !rule.include.is_empty() {
+                    row.insert("include".into(), serde_json::to_value(&rule.include).map_err(|e| TrunkError(e.to_string()))?);
+                }
+                if !rule.exclude.is_empty() {
+                    row.insert("exclude".into(), serde_json::to_value(&rule.exclude).map_err(|e| TrunkError(e.to_string()))?);
+                }
+                if let Some(k) = &rule.kind {
+                    row.insert("kind".into(), Value::String(k.clone()));
+                }
+                rows.push(Value::Object(row));
+            }
+            watch_map.insert(trunk.clone(), Value::Array(rows));
+        }
+        let mut mirror_map = serde_json::Map::new();
+        for (trunk, path) in &self.mirror {
+            mirror_map.insert(trunk.clone(), Value::String(path.display().to_string()));
+        }
         let doc = serde_json::json!({
             "current": self.current,
             "roots": Value::Object(root_map),
             "trunks": Value::Object(trunk_map),
+            "watch": Value::Object(watch_map),
+            "mirror": Value::Object(mirror_map),
         });
         let mut text = serde_json::to_string_pretty(&doc).map_err(|e| TrunkError(e.to_string()))?;
         text.push('\n');
@@ -158,6 +276,16 @@ impl TrunkRegistry {
 
     pub fn roots_for(&self, trunk: &str) -> BTreeMap<String, PathBuf> {
         self.roots.get(trunk).cloned().unwrap_or_default()
+    }
+
+    /// The trunk's ingest watch rules, or an empty list when unconfigured.
+    pub fn watch_for(&self, trunk: &str) -> Vec<WatchRoot> {
+        self.watch.get(trunk).cloned().unwrap_or_default()
+    }
+
+    /// The trunk's mirror output directory, when configured.
+    pub fn mirror_for(&self, trunk: &str) -> Option<PathBuf> {
+        self.mirror.get(trunk).cloned()
     }
 
     pub fn add_root(&mut self, trunk: String, label: String, path: PathBuf) {

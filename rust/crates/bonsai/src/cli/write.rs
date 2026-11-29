@@ -1438,6 +1438,13 @@ pub fn cmd_track(
                 }
             }
             if let Some(data) = data {
+                // The same secret gate the watcher and `sync` apply (D7).
+                if let Some(shape) = crate::ops::secret_shape(&data) {
+                    return Err(CliError(format!(
+                        "{} matches {shape}; redact the credential, or arrive it explicitly with `bonsai arrive` if intentional",
+                        py_repr_str(&uri)
+                    )));
+                }
                 let mut k = kind.map(str::to_string);
                 if k.is_none() {
                     k = head
@@ -1769,6 +1776,7 @@ pub fn cmd_sync(
             Option<String>,
         )> = Vec::new();
         let mut rekinds: HashMap<String, (Option<String>, Vec<String>)> = HashMap::new();
+        let mut skipped_secrets = 0usize;
         for path in &files {
             let data = std::fs::read(path).map_err(|e| CliError(e.to_string()))?;
             let rel = path
@@ -1781,6 +1789,14 @@ pub fn cmd_sync(
             } else {
                 format!("{prefix}/{rel}")
             };
+            // The same secret gate the watcher applies (D7): a credential
+            // shape never enters the store through a bulk sync; the file is
+            // skipped and reported, the batch continues.
+            if let Some(shape) = crate::ops::secret_shape(&data) {
+                eprintln!("skipped {uri}: matches {shape} — redact, or arrive explicitly if intentional");
+                skipped_secrets += 1;
+                continue;
+            }
             let digest = if dry_run {
                 sha256_hex(&data)
             } else {
@@ -1981,10 +1997,15 @@ pub fn cmd_sync(
 
         let new_count = arrivals.iter().filter(|(s, ..)| s == "new").count();
         let changed_count = arrivals.len() - new_count;
-        let unchanged = files.len() - arrivals.len();
+        let unchanged = files.len() - arrivals.len() - skipped_secrets;
         let summary = format!(
-            "{unchanged} unchanged, {new_count} new, {changed_count} changed, {} kind-only",
-            rekinds.len()
+            "{unchanged} unchanged, {new_count} new, {changed_count} changed, {} kind-only{}",
+            rekinds.len(),
+            if skipped_secrets > 0 {
+                format!(", {skipped_secrets} secret-skipped")
+            } else {
+                String::new()
+            }
         );
         if dry_run {
             println!("{summary}; dry run, nothing committed");

@@ -1,16 +1,17 @@
-//! bonsai-watch: an event-driven mirror for tracked files (D96).
+//! bonsai-watch: the Obsidian integration loop (ingest + mirror).
 //!
 //! A coarse, debounced trigger, not a mirror: on any filesystem event under a
-//! watched root it runs the idempotent `refresh` (the exact library operation
-//! the CLI shares), which re-reads the tracked set and mirrors only what
-//! differs. One watcher per Trunk; single instance via flock; startup runs a
-//! full refresh, then the loop.
+//! watched root (or the store itself) it runs the idempotent `watch_pass` —
+//! the exact library op sequence the CLI shares: select (frontmatter opt-in +
+//! folder rules), track new selections, refresh drifted sources, export the
+//! read-only mirror. One watcher per Trunk; single instance via flock; startup
+//! runs a full pass, then the loop. Everything runs as the `system` actor.
 
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
-use bonsai::ops::refresh;
+use bonsai::ops::watch_pass;
 use bonsai::{default_config_path, TrunkRegistry};
 use fs2::FileExt;
 use notify::{RecursiveMode, Watcher};
@@ -28,17 +29,43 @@ fn store_path(trunk: &str) -> Result<PathBuf, String> {
     let path = registry
         .get(trunk)
         .cloned()
-        .ok_or_else(|| format!("no Trunk named {trunk:?}; run `climb` to list them"))?;
+        .ok_or_else(|| format!("no Trunk named {trunk:?}; run `bonsai climb` to list them"))?;
     if !path.is_dir() {
         return Err(format!("Trunk {trunk:?} points at a missing directory: {}", path.display()));
     }
     Ok(path)
 }
 
-fn roots(trunk: &str) -> Result<Vec<PathBuf>, String> {
-    let registry = TrunkRegistry::load(Some(default_config_path()))
-        .map_err(|e| e.to_string())?;
-    Ok(registry.roots_for(trunk).into_values().collect())
+/// Roots to watch for vault events: the trunk's configured watch rules, or —
+/// when no rules are set — the legacy source roots (refresh-only behavior).
+fn vault_roots(registry: &TrunkRegistry, trunk: &str) -> Vec<PathBuf> {
+    let rules = registry.watch_for(trunk);
+    if rules.is_empty() {
+        registry.roots_for(trunk).into_values().collect()
+    } else {
+        rules.into_iter().map(|r| r.path).collect()
+    }
+}
+
+fn run_pass(store: &std::path::Path, trunk: &str) {
+    // The registry is re-read each pass: watch/mirror config edits take hold
+    // without a restart (the notify root set still needs one; the 15-minute
+    // reconcile covers new roots until then).
+    let registry = match TrunkRegistry::load(None) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("[{trunk}] registry error: {e}");
+            return;
+        }
+    };
+    match watch_pass(store, trunk, &registry) {
+        Ok(lines) => {
+            for line in lines {
+                eprintln!("[{trunk}] {line}");
+            }
+        }
+        Err(e) => eprintln!("[{trunk}] pass error: {e}"),
+    }
 }
 
 fn main() {
@@ -82,19 +109,18 @@ fn main() {
             std::process::exit(70);
         }
     };
-    let watch_roots = match roots(&trunk) {
+    let registry = match TrunkRegistry::load(Some(default_config_path())) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("error: {e}");
             std::process::exit(70);
         }
     };
+    let roots = vault_roots(&registry, &trunk);
+    let mirroring = registry.mirror_for(&trunk).is_some();
 
-    // Startup: a full refresh catches changes made while the watcher was down.
-    match refresh(&store, Some(&trunk)) {
-        Ok(()) => eprintln!("startup refresh complete for {trunk:?}"),
-        Err(e) => eprintln!("startup refresh error: {e}"),
-    }
+    // Startup: a full pass catches changes made while the watcher was down.
+    run_pass(&store, &trunk);
 
     let (tx, rx) = channel();
     let mut watcher = match notify::recommended_watcher(tx) {
@@ -104,28 +130,35 @@ fn main() {
             std::process::exit(70);
         }
     };
-    for root in &watch_roots {
+    for root in &roots {
         if let Err(e) = watcher.watch(root, RecursiveMode::Recursive) {
             eprintln!("cannot watch {}: {e}", root.display());
         }
     }
+    // The store itself is a trigger too: MCP/CLI writes there should refresh
+    // the mirror even when the vault is quiet. The pass is idempotent, so our
+    // own writes (blobs, db) just settle into a no-op pass.
+    if mirroring {
+        if let Err(e) = watcher.watch(&store, RecursiveMode::Recursive) {
+            eprintln!("cannot watch {}: {e}", store.display());
+        }
+    }
     eprintln!(
-        "watching {} root(s) for {trunk:?} (debounce {debounce_ms} ms)",
-        watch_roots.len()
+        "watching {} vault root(s){} for {trunk:?} (debounce {debounce_ms} ms)",
+        roots.len(),
+        if mirroring { " + store" } else { "" },
     );
 
-    // Debounce loop: on any event, wait for quiet, then refresh; a periodic
-    // reconcile pass is the backstop for missed events and root changes.
+    // Debounce loop: on any event, wait for quiet, then run the pass; a
+    // periodic reconcile is the backstop for missed events and root changes.
     let debounce = Duration::from_millis(debounce_ms);
     let reconcile = Duration::from_secs(15 * 60);
     loop {
         match rx.recv() {
             Ok(_) => {
-                // Drain the burst of events for one save.
+                // Drain the burst of events for one pass.
                 while rx.recv_timeout(debounce).is_ok() {}
-                if let Err(e) = refresh(&store, Some(&trunk)) {
-                    eprintln!("refresh error: {e}");
-                }
+                run_pass(&store, &trunk);
             }
             Err(_) => {
                 // The backend died (e.g. inotify limit) — exit non-zero so
@@ -139,14 +172,10 @@ fn main() {
         match rx.recv_timeout(reconcile) {
             Ok(_) => {
                 while rx.recv_timeout(debounce).is_ok() {}
-                if let Err(e) = refresh(&store, Some(&trunk)) {
-                    eprintln!("refresh error: {e}");
-                }
+                run_pass(&store, &trunk);
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if let Err(e) = refresh(&store, Some(&trunk)) {
-                    eprintln!("reconcile error: {e}");
-                }
+                run_pass(&store, &trunk);
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 eprintln!("watcher backend stopped unexpectedly");
