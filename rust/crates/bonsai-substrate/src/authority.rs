@@ -76,6 +76,12 @@ fn build_default_policy() -> Policy {
         p.insert(key(Root, e), ALLOW);
         p.insert(key(Human, e), ALLOW);
     }
+    // system — the machine mediator (D96/D97 mirror): it ingests the human's
+    // own files and records the tracked-set pointer. Nothing else. These were
+    // missing at D85, which made the watcher unusable on any default-preset
+    // Trunk; they are allowances for mechanical mediation, not for authorship.
+    p.insert(key(System, ArtifactArrived), ALLOW);
+    p.insert(key_disc(System, FactAdded, FactKind::Track.as_str()), ALLOW);
     // agent — suggestions only, and every one is gated in v1.
     p.insert(key(Agent, ArtifactArrived), REQUIRE_APPROVAL);
     p.insert(key(Agent, BeliefAdded), REQUIRE_APPROVAL);

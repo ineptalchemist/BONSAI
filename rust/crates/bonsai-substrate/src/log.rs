@@ -203,6 +203,9 @@ impl Log {
             let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
         }
         let conn = Connection::open(&path).expect("open log database");
+        // Writers (CLI, MCP server, the watcher) contend on this one file;
+        // without a busy window a transient lock panics the writer.
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
         #[cfg(unix)]
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
         conn.execute_batch(DDL).expect("run DDL");
@@ -904,20 +907,21 @@ impl Log {
             }
         }
         if let Some(kind) = payload.get("kind").and_then(Value::as_str) {
-            let current = self.document_kind(uri);
-            if current.as_deref() != Some(kind) {
-                return Some((
-                    RejectReason::Forbidden,
-                    format!(
-                        "the mirror may not restamp a kind: {} is {}, not {}",
-                        py_repr_str(uri),
-                        current
-                            .as_deref()
-                            .map(py_repr_str)
-                            .unwrap_or_else(|| "None".to_string()),
-                        py_repr_str(kind)
-                    ),
-                ));
+            // Only a *restamp* is refused: the first arrival may stamp the
+            // document's kind (that is how `sync --kind` and the watcher give
+            // a fresh document its kind); a later arrival must keep it.
+            if let Some(current) = self.document_kind(uri) {
+                if current != kind {
+                    return Some((
+                        RejectReason::Forbidden,
+                        format!(
+                            "the mirror may not restamp a kind: {} is {}, not {}",
+                            py_repr_str(uri),
+                            py_repr_str(&current),
+                            py_repr_str(kind)
+                        ),
+                    ));
+                }
             }
         }
         None
