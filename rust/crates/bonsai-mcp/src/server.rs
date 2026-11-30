@@ -99,6 +99,30 @@ struct ViewParams {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct LinksParams {
+    /// A digest, source URI, claim id, or topic name to anchor on.
+    reference: String,
+    /// Optional type hint: artifact, belief, fact, topic.
+    kind_hint: Option<String>,
+    /// A Trunk name (default: BONSAI_TRUNK).
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct HistoryParams {
+    /// An artifact source URI, or a unique path suffix (e.g. a filename).
+    uri: String,
+    /// A Trunk name (default: BONSAI_TRUNK).
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct VerifyParams {
+    /// A Trunk name (default: BONSAI_TRUNK).
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct QueueParams {
     /// Filter by proposed event type, e.g. belief-added, artifact-arrived.
     #[serde(rename = "type")]
@@ -152,7 +176,8 @@ struct BelieveParams {
 struct FactParams {
     /// The fact's claim key (e.g. "platform.impl").
     claim: String,
-    /// Fact kind: value, choice, membership, name, track.
+    /// Fact kind: value, choice, or name. Membership facts come from `file`;
+    /// track facts are written by the watcher (system actor).
     kind: String,
     /// The value as a string; JSON scalars are parsed (true, 3, "x"), else literal.
     value: String,
@@ -207,6 +232,17 @@ struct WithdrawParams {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct PreflightParams {
+    /// The write tool to check: arrive, believe, cite, edge, fact, file, topic,
+    /// withdraw.
+    tool: String,
+    /// The tool's arguments (the same object that tool takes, minus `trunk`).
+    args: Value,
+    /// A Trunk name (default: BONSAI_TRUNK).
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct SchemaParams {
     /// Topic id or name to read the schema for; defaults to the store root `_root`.
     topic: Option<String>,
@@ -243,6 +279,18 @@ struct RecentActivityParams {
 }
 
 // ---------------------------------------------------------------- helpers
+
+// ---------------------------------------------------------------- helpers
+
+/// A write event built but not yet appended — exactly what the matching tool
+/// sends to the gate, so `preflight` and the write tools cannot drift.
+struct Prepared {
+    event: Value,
+    /// Extra result fields the tool surfaces on success (e.g. the digest).
+    extra: Option<Value>,
+    /// Whether the MCP schema gate guards this write.
+    schema_gated: bool,
+}
 
 fn ok(v: Value) -> String {
     serde_json::to_string(&json!({ "ok": true, "result": v })).unwrap()
@@ -613,7 +661,9 @@ fn purpose_excerpt(text: &str) -> Option<String> {
 #[derive(Clone)]
 pub struct BonsaiServer {
     author: String,
-    contracts: Arc<Mutex<HashMap<String, Contract>>>,
+    /// One lock per Trunk: different Trunks never serialize against each
+    /// other, and a panic in one Trunk's handler poisons only that Trunk.
+    contracts: Arc<Mutex<HashMap<String, Arc<Mutex<Contract>>>>>,
     /// Session-scoped schema acknowledgments (v1 schema gate): Trunk name ->
     /// the `_root` schema head digest the caller has seen via `schema`/`orient`.
     /// In-process by design: a server restart clears acks, so the first write
@@ -680,12 +730,21 @@ impl BonsaiServer {
             .get(&name)
             .cloned()
             .ok_or_else(|| format!("no Trunk named {name:?}"))?;
-        let mut map = self
-            .contracts
+        // Fetch (or create) this Trunk's own lock, then drop the map lock so
+        // different Trunks never serialize against each other.
+        let contract = {
+            let mut map = self
+                .contracts
+                .lock()
+                .map_err(|_| "contract cache poisoned".to_string())?;
+            map.entry(name)
+                .or_insert_with(|| Arc::new(Mutex::new(Contract::open(&path))))
+                .clone()
+        };
+        let mut guard = contract
             .lock()
-            .map_err(|_| "contract cache poisoned".to_string())?;
-        let c = map.entry(name).or_insert_with(|| Contract::open(&path));
-        Ok(f(c))
+            .map_err(|_| "contract lock poisoned".to_string())?;
+        Ok(f(&mut guard))
     }
 
     /// Cross-Trunk orientation row: one Trunk's `_root` schema head + Purpose
@@ -1151,6 +1210,55 @@ impl BonsaiServer {
     }
 
     #[tool(
+        description = "Outgoing and incoming evidence links anchored at a belief, artifact, or fact — who grounds what. A topic has no link anchor; use `view`. `trunk` defaults to `BONSAI_TRUNK` unless passed."
+    )]
+    fn links(&self, Parameters(p): Parameters<LinksParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| {
+            match c.links(&p.reference, p.kind_hint.as_deref()) {
+                Ok(v) => ok(v),
+                Err(e) => err(e),
+            }
+        }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+
+    #[tool(
+        description = "Version history for an artifact source URI: every arrival, newest first, with seq/created_at/digest/size and whether it is the current head. A bare filename resolves by unique path suffix; ambiguity lists the candidates. `trunk` defaults to `BONSAI_TRUNK` unless passed."
+    )]
+    fn history(&self, Parameters(p): Parameters<HistoryParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| {
+            match c.history(&p.uri) {
+                Ok(v) => ok(v),
+                Err(e) => err(e),
+            }
+        }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+
+    #[tool(
+        description = "Verify the hash chain and every stored blob against its digest — a cheap health check. Returns chain_ok, content_ok, the folded event count, and the head hash. `trunk` defaults to `BONSAI_TRUNK` unless passed."
+    )]
+    fn verify(&self, Parameters(p): Parameters<VerifyParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| {
+            let chain_ok = c.verify(false);
+            let content_ok = chain_ok && c.verify(true);
+            ok(json!({
+                "chain_ok": chain_ok,
+                "content_ok": content_ok,
+                "events": c.fold(None).seq,
+                "head": c.head_hash(),
+            }))
+        }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+
+    #[tool(
         description = "List pending agent proposals (queue). Read-only; approve/decline stay a human/CLI action. Set all=true to include resolved proposals, each with a status field (pending/approved/declined)."
     )]
     fn queue(&self, Parameters(p): Parameters<QueueParams>) -> String {
@@ -1379,6 +1487,225 @@ impl BonsaiServer {
     }
 
     // ----------------------------------------------------------- write tools
+
+    /// Build the event a write tool would append. This is the one place the
+    /// payloads are constructed, so `preflight` and the write tools cannot
+    /// drift. It performs only the reads (and the `put` for arrive/believe)
+    /// the real write performs.
+    fn prepare_topic(&self, _c: &mut Contract, p: &TopicParams) -> Prepared {
+        let mut payload = json!({ "id": p.id });
+        if let Some(n) = &p.name {
+            payload["name"] = json!(n);
+        }
+        Prepared {
+            event: json!({ "type": "topic-create", "payload": payload }),
+            extra: None,
+            schema_gated: true,
+        }
+    }
+
+    fn prepare_arrive(&self, c: &mut Contract, p: &ArriveParams) -> Result<Prepared, String> {
+        if p.content.is_empty() {
+            return Err("content must be non-empty".to_string());
+        }
+        let data = p.content.as_bytes();
+        let digest = c.put(data);
+        let mut payload = json!({ "sha256": digest, "size": data.len() });
+        if let Some(k) = &p.kind {
+            payload["kind"] = json!(k);
+        }
+        if let Some(u) = &p.source_uri {
+            payload["source_uri"] = json!(u);
+        }
+        if let Some(m) = &p.mime {
+            payload["mime"] = json!(m);
+        }
+        // Mirror the CLI: an explicit supersedes wins; otherwise a re-arrival
+        // of the same source_uri links the latest live prior version, keeping
+        // lineage (and `file`'s current-head resolution) intact — the D98
+        // latest-wins note model depends on it.
+        let supersede = match &p.supersedes {
+            Some(s) => Some(s.clone()),
+            None if !p.no_supersede.unwrap_or(false) => p.source_uri.as_ref().and_then(|uri| {
+                let folded = c.fold(None);
+                folded
+                    .artifacts
+                    .values()
+                    .filter(|a| a.source_uri.as_deref() == Some(uri.as_str()) && a.digest != digest)
+                    .max_by_key(|a| a.seq)
+                    .map(|a| a.digest.clone())
+            }),
+            None => None,
+        };
+        if let Some(s) = supersede {
+            payload["supersedes"] = json!(s);
+        }
+        Ok(Prepared {
+            event: json!({ "type": "artifact-arrived", "payload": payload }),
+            extra: Some(json!({ "digest": digest })),
+            // A schema-kind arrival is exempt: an agent must be able to
+            // propose a store's first `_root` schema or supersede one.
+            schema_gated: p.kind.as_deref() != Some("schema"),
+        })
+    }
+
+    fn prepare_believe(&self, c: &mut Contract, p: &BelieveParams) -> Result<Prepared, String> {
+        if p.text.is_empty() {
+            return Err("content must be non-empty".to_string());
+        }
+        let digest = c.put(p.text.as_bytes());
+        let mut payload = json!({ "sha256": digest });
+        if let Some(s) = &p.supersedes {
+            payload["supersedes"] = json!(s);
+        }
+        if let Some(r) = &p.rescinds {
+            payload["rescinds"] = json!(r);
+        }
+        Ok(Prepared {
+            event: json!({ "type": "belief-added", "payload": payload }),
+            extra: Some(json!({ "digest": digest })),
+            schema_gated: true,
+        })
+    }
+
+    fn prepare_fact(&self, c: &mut Contract, p: &FactParams) -> Result<Prepared, String> {
+        // Mirror the CLI's `fact` verb: membership and track facts have
+        // dedicated writers (`file`; the watcher's system actor), so an agent
+        // must not hand-build one with an arbitrary claim key.
+        if !matches!(p.kind.as_str(), "value" | "choice" | "name") {
+            return Err(
+                "kind must be one of: value, choice, name — use `file` for membership and the watcher for track facts"
+                    .to_string(),
+            );
+        }
+        let mut payload = json!({
+            "claim": p.claim,
+            "kind": p.kind,
+            "value": parse_scalar(&p.value),
+        });
+        if let Some(r) = &p.reason {
+            payload["reasonText"] = json!(r);
+        }
+        if let Some(cites) = &p.cites {
+            let mut arr = Vec::new();
+            for spec in cites {
+                arr.push(cite_spec(c, spec)?);
+            }
+            if !arr.is_empty() {
+                payload["cites"] = Value::Array(arr);
+            }
+        }
+        Ok(Prepared {
+            event: json!({ "type": "fact-added", "payload": payload }),
+            extra: None,
+            schema_gated: true,
+        })
+    }
+
+    fn prepare_file(&self, c: &mut Contract, p: &FileParams) -> Result<Prepared, String> {
+        let folded = c.fold(None);
+        let topic_id = resolve_topic(&folded, &p.topic).map_err(|e| e.to_string())?;
+        let live = live_arrivals_by_uri(c.log());
+        let resolved =
+            resolve_item(&folded, &p.item, false, Some(&live)).map_err(|e| e.to_string())?;
+        let payload = json!({
+            "claim": membership_key(&topic_id, &resolved),
+            "kind": "membership",
+            "value": resolved,
+        });
+        Ok(Prepared {
+            event: json!({ "type": "fact-added", "payload": payload }),
+            extra: None,
+            schema_gated: true,
+        })
+    }
+
+    fn prepare_cite(&self, c: &mut Contract, p: &CiteParams) -> Result<Prepared, String> {
+        let offset = p.offset.unwrap_or(0);
+        let length = match p.length {
+            Some(l) => l,
+            None => match c.blob_size(&p.target) {
+                Some(sz) => sz as i64 - offset,
+                None => return Err(format!("no blob {} in the CAS", p.target)),
+            },
+        };
+        let relation = p.relation.clone().unwrap_or_else(|| "supports".to_string());
+        let payload = json!({
+            "claim": p.claim,
+            "target": { "hash": p.target, "offset": offset, "length": length },
+            "relation": relation,
+        });
+        Ok(Prepared {
+            event: json!({ "type": "link", "payload": payload }),
+            extra: None,
+            schema_gated: true,
+        })
+    }
+
+    fn prepare_edge(&self, c: &mut Contract, p: &EdgeParams) -> Result<Prepared, String> {
+        let folded = c.fold(None);
+        let source = resolve_topic(&folded, &p.from).map_err(|e| e.to_string())?;
+        let target = resolve_topic(&folded, &p.to).map_err(|e| e.to_string())?;
+        let relation = p.relation.clone().unwrap_or_else(|| "subtopic".to_string());
+        let payload = json!({ "from": source, "to": target, "relation": relation });
+        Ok(Prepared {
+            event: json!({ "type": "edge", "payload": payload }),
+            extra: None,
+            schema_gated: true,
+        })
+    }
+
+    fn prepare_withdraw(&self, c: &mut Contract, p: &WithdrawParams) -> Result<Prepared, String> {
+        let target = resolve_withdraw_target(c, &p.target)?;
+        let mut payload = json!({ "target": target, "reason": p.reason });
+        if let Some(t) = &p.reason_text {
+            payload["reasonText"] = json!(t);
+        }
+        Ok(Prepared {
+            event: json!({ "type": "withdraw", "payload": payload }),
+            extra: None,
+            // Withdraw is corrective: it must work even when the schema moved.
+            schema_gated: false,
+        })
+    }
+
+    /// Dispatch a `preflight` request to the matching `prepare_*`.
+    fn prepare_by_tool(
+        &self,
+        c: &mut Contract,
+        tool: &str,
+        args: &Value,
+    ) -> Result<Prepared, String> {
+        fn parse<T: serde::de::DeserializeOwned>(tool: &str, args: &Value) -> Result<T, String> {
+            serde_json::from_value(args.clone())
+                .map_err(|e| format!("invalid args for {tool}: {e}"))
+        }
+        match tool {
+            "topic" => Ok(self.prepare_topic(c, &parse(tool, args)?)),
+            "arrive" => self.prepare_arrive(c, &parse(tool, args)?),
+            "believe" => self.prepare_believe(c, &parse(tool, args)?),
+            "fact" => self.prepare_fact(c, &parse(tool, args)?),
+            "file" => self.prepare_file(c, &parse(tool, args)?),
+            "cite" => self.prepare_cite(c, &parse(tool, args)?),
+            "edge" => self.prepare_edge(c, &parse(tool, args)?),
+            "withdraw" => self.prepare_withdraw(c, &parse(tool, args)?),
+            other => Err(format!(
+                "unknown write tool {other:?}; expected one of: arrive, believe, cite, edge, fact, file, topic, withdraw"
+            )),
+        }
+    }
+
+    /// Gate + append a prepared event. The schema-gate refusal keeps the same
+    /// shape as a gate refusal.
+    fn commit(&self, name: &str, c: &mut Contract, prep: Prepared) -> String {
+        if prep.schema_gated {
+            if let Some((reason, detail)) = self.schema_refusal(name, c) {
+                return refusal_json(&reason, detail);
+            }
+        }
+        append_json(c, &prep.event, &self.author, prep.extra)
+    }
+
     #[tool(description = "Create a topic (the index), optionally with a display name. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval.")]
     fn topic(&self, Parameters(p): Parameters<TopicParams>) -> String {
         let name = match self.trunk_name(p.trunk.as_deref()) {
@@ -1386,19 +1713,8 @@ impl BonsaiServer {
             Err(e) => return err(e),
         };
         match self.with_contract(Some(&name), |c| {
-            if let Some((reason, detail)) = self.schema_refusal(&name, c) {
-                return refusal_json(&reason, detail);
-            }
-            let mut payload = json!({ "id": p.id });
-            if let Some(n) = &p.name {
-                payload["name"] = json!(n);
-            }
-            append_json(
-                c,
-                &json!({ "type": "topic-create", "payload": payload }),
-                &self.author,
-                None,
-            )
+            let prep = self.prepare_topic(c, &p);
+            self.commit(&name, c, prep)
         }) {
             Ok(s) => s,
             Err(e) => err(e),
@@ -1409,61 +1725,13 @@ impl BonsaiServer {
         description = "Ingest a document as an artifact (kind: source/note/decision/schema). Returns the digest. For kind `schema`, write guidance on how best to conceive of and interact with a scope — a topic, a Trunk, or a group of topics. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval."
     )]
     fn arrive(&self, Parameters(p): Parameters<ArriveParams>) -> String {
-        if p.content.is_empty() {
-            return err("content must be non-empty".to_string());
-        }
         let name = match self.trunk_name(p.trunk.as_deref()) {
             Ok(n) => n,
             Err(e) => return err(e),
         };
-        match self.with_contract(Some(&name), |c| {
-            // A schema-kind arrival is exempt: an agent must be able to
-            // propose a store's first `_root` schema or supersede one.
-            if p.kind.as_deref() != Some("schema") {
-                if let Some((reason, detail)) = self.schema_refusal(&name, c) {
-                    return refusal_json(&reason, detail);
-                }
-            }
-            let data = p.content.as_bytes();
-            let digest = c.put(data);
-            let mut payload = json!({ "sha256": digest, "size": data.len() });
-            if let Some(k) = &p.kind {
-                payload["kind"] = json!(k);
-            }
-            if let Some(u) = &p.source_uri {
-                payload["source_uri"] = json!(u);
-            }
-            if let Some(m) = &p.mime {
-                payload["mime"] = json!(m);
-            }
-            // Mirror the CLI: an explicit supersedes wins; otherwise a
-            // re-arrival of the same source_uri links the latest live prior
-            // version, keeping lineage (and `file`'s current-head resolution)
-            // intact — the D98 latest-wins note model depends on it.
-            let supersede = match &p.supersedes {
-                Some(s) => Some(s.clone()),
-                None if !p.no_supersede.unwrap_or(false) => p.source_uri.as_ref().and_then(|uri| {
-                    let folded = c.fold(None);
-                    folded
-                        .artifacts
-                        .values()
-                        .filter(|a| {
-                            a.source_uri.as_deref() == Some(uri.as_str()) && a.digest != digest
-                        })
-                        .max_by_key(|a| a.seq)
-                        .map(|a| a.digest.clone())
-                }),
-                None => None,
-            };
-            if let Some(s) = supersede {
-                payload["supersedes"] = json!(s);
-            }
-            append_json(
-                c,
-                &json!({ "type": "artifact-arrived", "payload": payload }),
-                &self.author,
-                Some(json!({ "digest": digest })),
-            )
+        match self.with_contract(Some(&name), |c| match self.prepare_arrive(c, &p) {
+            Ok(prep) => self.commit(&name, c, prep),
+            Err(e) => err(e),
         }) {
             Ok(s) => s,
             Err(e) => err(e),
@@ -1472,31 +1740,13 @@ impl BonsaiServer {
 
     #[tool(description = "Add a belief (a falsifiable prose claim). Returns the digest. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval.")]
     fn believe(&self, Parameters(p): Parameters<BelieveParams>) -> String {
-        if p.text.is_empty() {
-            return err("content must be non-empty".to_string());
-        }
         let name = match self.trunk_name(p.trunk.as_deref()) {
             Ok(n) => n,
             Err(e) => return err(e),
         };
-        match self.with_contract(Some(&name), |c| {
-            if let Some((reason, detail)) = self.schema_refusal(&name, c) {
-                return refusal_json(&reason, detail);
-            }
-            let digest = c.put(p.text.as_bytes());
-            let mut payload = json!({ "sha256": digest });
-            if let Some(s) = &p.supersedes {
-                payload["supersedes"] = json!(s);
-            }
-            if let Some(r) = &p.rescinds {
-                payload["rescinds"] = json!(r);
-            }
-            append_json(
-                c,
-                &json!({ "type": "belief-added", "payload": payload }),
-                &self.author,
-                Some(json!({ "digest": digest })),
-            )
+        match self.with_contract(Some(&name), |c| match self.prepare_believe(c, &p) {
+            Ok(prep) => self.commit(&name, c, prep),
+            Err(e) => err(e),
         }) {
             Ok(s) => s,
             Err(e) => err(e),
@@ -1504,43 +1754,16 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Add a keyed fact (kind: value/choice/membership/name/track). value requires a cite; choice requires a reason. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval."
+        description = "Add a keyed fact (kind: value/choice/name). value requires a cite; choice requires a reason. Use `file` for membership facts and let the watcher write track facts. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval."
     )]
     fn fact(&self, Parameters(p): Parameters<FactParams>) -> String {
         let name = match self.trunk_name(p.trunk.as_deref()) {
             Ok(n) => n,
             Err(e) => return err(e),
         };
-        match self.with_contract(Some(&name), |c| {
-            if let Some((reason, detail)) = self.schema_refusal(&name, c) {
-                return refusal_json(&reason, detail);
-            }
-            let mut payload = json!({
-                "claim": p.claim,
-                "kind": p.kind,
-                "value": parse_scalar(&p.value),
-            });
-            if let Some(r) = &p.reason {
-                payload["reasonText"] = json!(r);
-            }
-            if let Some(cites) = &p.cites {
-                let mut arr = Vec::new();
-                for spec in cites {
-                    match cite_spec(c, spec) {
-                        Ok(v) => arr.push(v),
-                        Err(e) => return err(e),
-                    }
-                }
-                if !arr.is_empty() {
-                    payload["cites"] = Value::Array(arr);
-                }
-            }
-            append_json(
-                c,
-                &json!({ "type": "fact-added", "payload": payload }),
-                &self.author,
-                None,
-            )
+        match self.with_contract(Some(&name), |c| match self.prepare_fact(c, &p) {
+            Ok(prep) => self.commit(&name, c, prep),
+            Err(e) => err(e),
         }) {
             Ok(s) => s,
             Err(e) => err(e),
@@ -1555,31 +1778,9 @@ impl BonsaiServer {
             Ok(n) => n,
             Err(e) => return err(e),
         };
-        match self.with_contract(Some(&name), |c| {
-            if let Some((reason, detail)) = self.schema_refusal(&name, c) {
-                return refusal_json(&reason, detail);
-            }
-            let folded = c.fold(None);
-            let topic_id = match resolve_topic(&folded, &p.topic) {
-                Ok(t) => t,
-                Err(e) => return err(e.to_string()),
-            };
-            let live = live_arrivals_by_uri(c.log());
-            let resolved = match resolve_item(&folded, &p.item, false, Some(&live)) {
-                Ok(r) => r,
-                Err(e) => return err(e.to_string()),
-            };
-            let payload = json!({
-                "claim": membership_key(&topic_id, &resolved),
-                "kind": "membership",
-                "value": resolved,
-            });
-            append_json(
-                c,
-                &json!({ "type": "fact-added", "payload": payload }),
-                &self.author,
-                None,
-            )
+        match self.with_contract(Some(&name), |c| match self.prepare_file(c, &p) {
+            Ok(prep) => self.commit(&name, c, prep),
+            Err(e) => err(e),
         }) {
             Ok(s) => s,
             Err(e) => err(e),
@@ -1594,30 +1795,9 @@ impl BonsaiServer {
             Ok(n) => n,
             Err(e) => return err(e),
         };
-        match self.with_contract(Some(&name), |c| {
-            if let Some((reason, detail)) = self.schema_refusal(&name, c) {
-                return refusal_json(&reason, detail);
-            }
-            let offset = p.offset.unwrap_or(0);
-            let length = match p.length {
-                Some(l) => l,
-                None => match c.blob_size(&p.target) {
-                    Some(sz) => sz as i64 - offset,
-                    None => return err(format!("no blob {} in the CAS", p.target)),
-                },
-            };
-            let relation = p.relation.clone().unwrap_or_else(|| "supports".to_string());
-            let payload = json!({
-                "claim": p.claim,
-                "target": { "hash": p.target, "offset": offset, "length": length },
-                "relation": relation,
-            });
-            append_json(
-                c,
-                &json!({ "type": "link", "payload": payload }),
-                &self.author,
-                None,
-            )
+        match self.with_contract(Some(&name), |c| match self.prepare_cite(c, &p) {
+            Ok(prep) => self.commit(&name, c, prep),
+            Err(e) => err(e),
         }) {
             Ok(s) => s,
             Err(e) => err(e),
@@ -1632,27 +1812,9 @@ impl BonsaiServer {
             Ok(n) => n,
             Err(e) => return err(e),
         };
-        match self.with_contract(Some(&name), |c| {
-            if let Some((reason, detail)) = self.schema_refusal(&name, c) {
-                return refusal_json(&reason, detail);
-            }
-            let folded = c.fold(None);
-            let source = match resolve_topic(&folded, &p.from) {
-                Ok(t) => t,
-                Err(e) => return err(e.to_string()),
-            };
-            let target = match resolve_topic(&folded, &p.to) {
-                Ok(t) => t,
-                Err(e) => return err(e.to_string()),
-            };
-            let relation = p.relation.clone().unwrap_or_else(|| "subtopic".to_string());
-            let payload = json!({ "from": source, "to": target, "relation": relation });
-            append_json(
-                c,
-                &json!({ "type": "edge", "payload": payload }),
-                &self.author,
-                None,
-            )
+        match self.with_contract(Some(&name), |c| match self.prepare_edge(c, &p) {
+            Ok(prep) => self.commit(&name, c, prep),
+            Err(e) => err(e),
         }) {
             Ok(s) => s,
             Err(e) => err(e),
@@ -1661,21 +1823,47 @@ impl BonsaiServer {
 
     #[tool(description = "Withdraw an earlier event (reason: replaced|false). Monotonic. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval.")]
     fn withdraw(&self, Parameters(p): Parameters<WithdrawParams>) -> String {
-        match self.with_contract(p.trunk.as_deref(), |c| {
-            let target = match resolve_withdraw_target(c, &p.target) {
-                Ok(t) => t,
+        let name = match self.trunk_name(p.trunk.as_deref()) {
+            Ok(n) => n,
+            Err(e) => return err(e),
+        };
+        match self.with_contract(Some(&name), |c| match self.prepare_withdraw(c, &p) {
+            Ok(prep) => self.commit(&name, c, prep),
+            Err(e) => err(e),
+        }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+
+    #[tool(
+        description = "Check whether a write would be accepted, without appending anything. Pass the write tool's name (`arrive`, `believe`, `cite`, `edge`, `fact`, `file`, `topic`, `withdraw`) and its arguments (same shape as that tool). Returns `accepted:true`, or `accepted:false` with the same reason/detail a real write would return — including the MCP schema gate (`schema-unread` / `schema-stale`). `arrive`/`believe` store their content blob in the CAS as the real write does, but append no event. `trunk` defaults to `BONSAI_TRUNK` unless passed."
+    )]
+    fn preflight(&self, Parameters(p): Parameters<PreflightParams>) -> String {
+        let name = match self.trunk_name(p.trunk.as_deref()) {
+            Ok(n) => n,
+            Err(e) => return err(e),
+        };
+        match self.with_contract(Some(&name), |c| {
+            let prep = match self.prepare_by_tool(c, &p.tool, &p.args) {
+                Ok(prep) => prep,
                 Err(e) => return err(e),
             };
-            let mut payload = json!({ "target": target, "reason": p.reason });
-            if let Some(t) = &p.reason_text {
-                payload["reasonText"] = json!(t);
+            if prep.schema_gated {
+                if let Some((reason, detail)) = self.schema_refusal(&name, c) {
+                    return refusal_json(&reason, detail);
+                }
             }
-            append_json(
-                c,
-                &json!({ "type": "withdraw", "payload": payload }),
-                &self.author,
-                None,
-            )
+            match c.preflight(&prep.event, &self.author) {
+                None => ok(json!({ "accepted": true, "would_append": prep.event["type"] })),
+                Some(r) => ok(json!({
+                    "accepted": false,
+                    "rejected": true,
+                    "reason": r.reason.as_str(),
+                    "detail": r.detail,
+                    "proposal": r.proposal,
+                })),
+            }
         }) {
             Ok(s) => s,
             Err(e) => err(e),
@@ -1685,6 +1873,6 @@ impl BonsaiServer {
 
 #[::rmcp::tool_handler(
     name = "bonsai-mcp",
-    instructions = "Bonsai is the local-first knowledge store — independent Trunks (research, projects, system, personal, agents), each its own CAS + log. Start with `orient` for the authority preset, the governing schema (how to conceive of and interact with the scope), the convention audit, and the topic map — or `schema` for a single scope. Always pass `trunk` explicitly: it defaults to BONSAI_TRUNK (currently `agents`), so a bare read returns only that Trunk; use `trunk:\"all\"` to search across Trunks. The one exception is `recent_activity` (what changed since a time): it defaults to every Trunk; use it after `orient` to catch up. `view` resolves a digest, source URI, or topic name; `view <topic>` also lists its filed members. `show` accepts the same handles (digest, source URI, or unique prefix) and reads the bytes. `search` marks each hit `current` so a superseded version is visible. Writes are gate-mediated — a refusal is a successful result carrying `accepted:false` (plus a `proposal` hash when queued for approval), never a protocol error. Read a Trunk's `_root` schema before writing to it: agent writes to a Trunk with a `_root` schema are refused (`schema-unread`, then `schema-stale` after the schema changes) until a single-Trunk `schema` or `orient` read of that Trunk records the current head — a cross-Trunk `trunk:\"all\"` row is a map, not the schema. Schema-kind arrivals and `withdraw` are exempt."
+    instructions = "Bonsai is the local-first knowledge store — independent Trunks (research, projects, system, personal, agents), each its own CAS + log. Start with `orient` for the authority preset, the governing schema (how to conceive of and interact with the scope), the convention audit, and the topic map — or `schema` for a single scope. Always pass `trunk` explicitly: it defaults to BONSAI_TRUNK (currently `agents`), so a bare read returns only that Trunk; use `trunk:\"all\"` to search across Trunks. The one exception is `recent_activity` (what changed since a time): it defaults to every Trunk; use it after `orient` to catch up. `view` resolves a digest, source URI, or topic name; `view <topic>` also lists its filed members. `show` accepts the same handles (digest, source URI, or unique prefix) and reads the bytes. `search` marks each hit `current` so a superseded version is visible. `links` answers who grounds what (evidence in and out); `history` lists a document's versions; `verify` is a chain/content health check. Writes are gate-mediated — a refusal is a successful result carrying `accepted:false` (plus a `proposal` hash when queued for approval), never a protocol error; `preflight` runs the same gate check on a prospective write without appending it. Read a Trunk's `_root` schema before writing to it: agent writes to a Trunk with a `_root` schema are refused (`schema-unread`, then `schema-stale` after the schema changes) until a single-Trunk `schema` or `orient` read of that Trunk records the current head — a cross-Trunk `trunk:\"all\"` row is a map, not the schema. Schema-kind arrivals and `withdraw` are exempt."
 )]
 impl ::rmcp::ServerHandler for BonsaiServer {}

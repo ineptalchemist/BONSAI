@@ -11,7 +11,7 @@ use bonsai_projection::activity::recent_activity as recent_activity_proj;
 use bonsai_projection::checkpoint::fold_to_json;
 use bonsai_projection::checkpoint::{save_checkpoint, verify_checkpoint};
 use bonsai_projection::conventions::{check as check_proj, check_topic as check_topic_proj};
-use bonsai_projection::fold::{fold, Fold};
+use bonsai_projection::fold::{fold, Fold, Link};
 use bonsai_projection::schema::{
     effective_schema as effective_schema_proj, schema_filings as schema_filings_proj,
     schema_for as schema_for_proj, store_schema as store_schema_proj,
@@ -20,6 +20,7 @@ use bonsai_retrieval::recall::{recall as recall_records, Rated};
 use bonsai_retrieval::search::{search as search_records, Hit};
 use bonsai_substrate::cas::Cas;
 use bonsai_substrate::events::EventType;
+use bonsai_substrate::identity::Span;
 use bonsai_substrate::log::Log;
 use serde_json::Value;
 
@@ -222,6 +223,151 @@ impl Contract {
     /// Collapses in-window events to one row per entity, resolved to its head.
     pub fn recent_activity(&self, opts: &ActivityOpts) -> Result<Value, String> {
         recent_activity_proj(&self.log, &self.fold(None), opts)
+    }
+
+    /// Outgoing and incoming evidence links anchored at a belief, artifact, or
+    /// fact — the "who grounds what" question. Mirrors `bonsai links --json`;
+    /// a topic has no link anchor (use ``view``).
+    pub fn links(&self, reference: &str, kind_hint: Option<&str>) -> Result<Value, String> {
+        let folded = self.fold(None);
+        let resolved = crate::query::resolve_ref(&folded, reference, kind_hint, None, true)
+            .map_err(|e| e.to_string())?;
+        let (anchor, type_) = match resolved {
+            crate::query::Resolved::Topic { .. } => {
+                return Err(
+                    "links works for a belief, artifact, or fact; use `view` for a topic".into(),
+                )
+            }
+            crate::query::Resolved::Belief { digest } => (digest, "belief"),
+            crate::query::Resolved::Artifact { digest } => (digest, "artifact"),
+            crate::query::Resolved::Fact { claim_id, .. } => (claim_id, "fact"),
+        };
+        let outgoing: Vec<Value> = folded
+            .links
+            .iter()
+            .filter(|l| l.claim == anchor)
+            .map(|l| self.link_json(l, &folded))
+            .collect();
+        let incoming: Vec<Value> = folded
+            .links
+            .iter()
+            .filter(|l| l.target.hash == anchor)
+            .map(|l| self.link_json(l, &folded))
+            .collect();
+        Ok(serde_json::json!({
+            "seq": folded.seq,
+            "ref": anchor,
+            "type": type_,
+            "outgoing": outgoing,
+            "incoming": incoming,
+        }))
+    }
+
+    /// One evidence link rendered the way `bonsai links --json` renders it.
+    fn link_json(&self, link: &Link, folded: &Fold) -> Value {
+        let target_type = if folded.artifacts.contains_key(&link.target.hash) {
+            "artifact"
+        } else if folded.beliefs.contains_key(&link.target.hash) {
+            "belief"
+        } else {
+            ""
+        };
+        serde_json::json!({
+            "claim": link.claim,
+            "relation": link.relation.as_str(),
+            "target": link.target.to_pointer(),
+            "target_kind": link.target_kind.map(|k| k.as_str()),
+            "target_type": if target_type.is_empty() { Value::Null } else { Value::String(target_type.to_string()) },
+            "excerpt": self.span_text(&link.target, 120),
+            "author": link.author,
+            "event_seq": link.seq,
+        })
+    }
+
+    /// Whitespace-collapsed text of a span, clipped to ``limit`` chars.
+    fn span_text(&self, span: &Span, limit: usize) -> String {
+        match self.read_span(&span.hash, span.offset, span.length) {
+            Some(data) => {
+                let text = String::from_utf8_lossy(&data)
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if text.chars().count() > limit {
+                    format!("{}...", text.chars().take(limit).collect::<String>())
+                } else {
+                    text
+                }
+            }
+            None => "(blob missing from the CAS)".to_string(),
+        }
+    }
+
+    /// Version history for an artifact source URI: every arrival, newest first,
+    /// each with its seq/created_at/digest/size and whether it is the current
+    /// head. A bare filename resolves by unique path suffix; ambiguity lists the
+    /// candidates.
+    pub fn history(&self, uri: &str) -> Result<Value, String> {
+        let folded = self.fold(None);
+        let events = self.log.events();
+        let mut candidates: Vec<String> = events
+            .iter()
+            .filter(|e| e.event_type == EventType::ArtifactArrived)
+            .filter_map(|e| e.payload.get("source_uri").and_then(Value::as_str))
+            .map(str::to_string)
+            .collect();
+        candidates.sort();
+        candidates.dedup();
+        let target = if candidates.iter().any(|u| u == uri) {
+            uri.to_string()
+        } else {
+            let suffix = format!("/{uri}");
+            let matches: Vec<&String> = candidates
+                .iter()
+                .filter(|u| u.ends_with(&suffix))
+                .collect();
+            match matches.len() {
+                1 => matches[0].clone(),
+                0 => return Err(format!("no recorded source matches {uri:?}")),
+                n => {
+                    return Err(format!(
+                        "{n} sources match {uri:?}: {}",
+                        matches
+                            .iter()
+                            .map(|u| u.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ))
+                }
+            }
+        };
+        let mut versions: Vec<Value> = events
+            .iter()
+            .filter(|e| e.event_type == EventType::ArtifactArrived)
+            .filter(|e| {
+                e.payload.get("source_uri").and_then(Value::as_str) == Some(target.as_str())
+            })
+            .map(|e| {
+                let digest = e
+                    .payload
+                    .get("sha256")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                serde_json::json!({
+                    "seq": e.seq,
+                    "created_at": e.created_at,
+                    "digest": digest,
+                    "size": e.payload.get("size").and_then(Value::as_i64),
+                    "current": folded
+                        .artifacts
+                        .get(&digest)
+                        .map(|a| a.current)
+                        .unwrap_or(false),
+                })
+            })
+            .collect();
+        versions.sort_by(|a, b| b["seq"].as_u64().cmp(&a["seq"].as_u64()));
+        Ok(serde_json::json!({ "uri": target, "versions": versions }))
     }
 
     // ----------------------------------------------------------- write side

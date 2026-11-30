@@ -156,10 +156,11 @@ fn tools_list_and_write_read_roundtrip() {
         .unwrap()
         .clone();
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
-    assert_eq!(tools.len(), 18, "tools: {names:?}");
+    assert_eq!(tools.len(), 22, "tools: {names:?}");
     for want in [
         "arrive", "believe", "fact", "file", "cite", "edge", "withdraw", "search", "recall",
         "fold", "show", "view", "queue", "topic", "schema", "check", "orient", "recent_activity",
+        "links", "history", "verify", "preflight",
     ] {
         assert!(names.contains(&want), "missing tool {want}");
     }
@@ -390,6 +391,147 @@ fn error_paths() {
             .contains("no record matches"),
         "{missing}"
     );
+}
+
+#[test]
+fn fact_kinds_are_bounded_to_value_choice_name() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    // membership/track have dedicated writers; decision is retired; anything
+    // else is not a fact kind. All are application-level errors, before any
+    // append.
+    for kind in ["membership", "track", "decision", "bogus"] {
+        let r = c.call("fact", json!({ "kind": kind, "claim": "k", "value": "v" }));
+        assert_eq!(r["ok"], false, "kind {kind} must be rejected: {r}");
+        assert!(
+            r["error"].as_str().unwrap().contains("kind must be one of"),
+            "{r}"
+        );
+    }
+
+    // The three CLI-surfaced kinds still land.
+    assert_eq!(
+        c.call("fact", json!({ "kind": "name", "claim": "k.name", "value": "x" }))["result"]["accepted"],
+        true
+    );
+}
+
+#[test]
+fn links_history_and_verify() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    // Two versions of one document: the second auto-supersedes the first.
+    let v1 = c.call(
+        "arrive",
+        json!({ "content": "first version text", "kind": "note", "source_uri": "docs/doc.md" }),
+    );
+    assert_eq!(v1["result"]["accepted"], true);
+    let v2 = c.call(
+        "arrive",
+        json!({ "content": "second version text", "kind": "note", "source_uri": "docs/doc.md" }),
+    );
+    assert_eq!(v2["result"]["accepted"], true);
+    let head = v2["result"]["digest"].as_str().unwrap().to_string();
+
+    // A belief citing the head makes an incoming link at the artifact.
+    let b = c.call("believe", json!({ "text": "the second version says so" }));
+    assert_eq!(b["result"]["accepted"], true);
+    let belief = b["result"]["digest"].as_str().unwrap().to_string();
+    assert_eq!(
+        c.call("cite", json!({ "claim": belief, "target": head }))["result"]["accepted"],
+        true
+    );
+
+    // Incoming links at the artifact, resolved from its source URI.
+    let l = c.call("links", json!({ "reference": "docs/doc.md" }));
+    assert_eq!(l["ok"], true, "links: {l}");
+    assert_eq!(l["result"]["ref"], head);
+    assert_eq!(l["result"]["type"], "artifact");
+    assert_eq!(l["result"]["incoming"].as_array().unwrap().len(), 1);
+    assert_eq!(l["result"]["incoming"][0]["claim"], belief);
+    assert!(l["result"]["incoming"][0]["excerpt"]
+        .as_str()
+        .unwrap()
+        .contains("second version"));
+
+    // The belief's outgoing side names the artifact.
+    let lb = c.call("links", json!({ "reference": belief }));
+    assert_eq!(lb["result"]["outgoing"].as_array().unwrap().len(), 1);
+    assert_eq!(lb["result"]["outgoing"][0]["target"]["hash"], head);
+
+    // A topic is not a link anchor.
+    assert_eq!(
+        c.call("topic", json!({ "id": "area" }))["result"]["accepted"],
+        true
+    );
+    let lt = c.call("links", json!({ "reference": "area" }));
+    assert_eq!(lt["ok"], false);
+    assert!(lt["error"].as_str().unwrap().contains("use `view`"));
+
+    // History: two versions, newest first, only the head current; a bare
+    // filename resolves by unique suffix.
+    let h = c.call("history", json!({ "uri": "doc.md" }));
+    assert_eq!(h["ok"], true, "history: {h}");
+    assert_eq!(h["result"]["uri"], "docs/doc.md");
+    let versions = h["result"]["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 2);
+    assert_eq!(versions[0]["digest"], head);
+    assert_eq!(versions[0]["current"], true);
+    assert_eq!(versions[1]["current"], false);
+
+    // Verify: chain and content are intact.
+    let v = c.call("verify", json!({}));
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["result"]["chain_ok"], true);
+    assert_eq!(v["result"]["content_ok"], true);
+    assert!(v["result"]["events"].as_u64().unwrap() >= 4);
+}
+
+#[test]
+fn preflight_matches_the_write_verdict() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    // An accepted write reports accepted:true and appends nothing.
+    let ok = c.call("preflight", json!({ "tool": "topic", "args": { "id": "pt" } }));
+    assert_eq!(ok["ok"], true, "preflight: {ok}");
+    assert_eq!(ok["result"]["accepted"], true);
+    assert_eq!(ok["result"]["would_append"], "topic-create");
+    let topics = c.call("fold", json!({}))["result"]["counts"]["topics"].as_u64().unwrap();
+    assert_eq!(topics, 0, "preflight must not append");
+
+    // Input guards fire before the gate, exactly as the tools do.
+    let empty = c.call("preflight", json!({ "tool": "believe", "args": { "text": "" } }));
+    assert_eq!(empty["ok"], false);
+    assert!(empty["error"].as_str().unwrap().contains("non-empty"));
+
+    let bad = c.call(
+        "preflight",
+        json!({ "tool": "fact", "args": { "kind": "track", "claim": "k", "value": "v" } }),
+    );
+    assert_eq!(bad["ok"], false);
+    assert!(bad["error"].as_str().unwrap().contains("kind must be one of"));
+
+    // Unknown tools are rejected with the list of write verbs.
+    let unknown = c.call("preflight", json!({ "tool": "approve", "args": {} }));
+    assert_eq!(unknown["ok"], false);
+    assert!(unknown["error"].as_str().unwrap().contains("unknown write tool"));
+
+    // A gate refusal is reported with the exact reason a real write returns.
+    let args = json!({ "kind": "value", "claim": "k.v", "value": "v" });
+    let dry = c.call("preflight", json!({ "tool": "fact", "args": args.clone() }));
+    assert_eq!(dry["result"]["accepted"], false);
+    assert_eq!(dry["result"]["reason"], "fact-value-requires-cites");
+    let real = c.call("fact", args);
+    assert_eq!(real["result"]["reason"], "fact-value-requires-cites");
+    // Neither the dry run nor the validation refusal queues a proposal.
+    let queued = c.call("queue", json!({}));
+    assert!(queued["result"]["proposals"].as_array().unwrap().is_empty());
 }
 
 #[test]
@@ -978,6 +1120,16 @@ fn schema_gate_requires_read_before_agent_writes() {
     let q0 = agent.call("queue", json!({}));
     assert!(q0["result"]["proposals"].as_array().unwrap().is_empty());
 
+    // Preflight reports the same schema-gate refusal and appends/queues nothing.
+    let pf = agent.call(
+        "preflight",
+        json!({ "tool": "believe", "args": { "text": "dry run" } }),
+    );
+    assert_eq!(pf["result"]["accepted"], false);
+    assert_eq!(pf["result"]["reason"], "schema-unread");
+    let q1 = agent.call("queue", json!({}));
+    assert!(q1["result"]["proposals"].as_array().unwrap().is_empty());
+
     // Human writes were never gated: they landed without any schema read.
     assert_eq!(a["result"]["accepted"], true);
 
@@ -990,6 +1142,15 @@ fn schema_gate_requires_read_before_agent_writes() {
     let b2 = agent.call("believe", json!({ "text": "after the read" }));
     assert_eq!(b2["result"]["reason"], "approval-required");
     assert!(b2["result"]["proposal"].as_str().is_some());
+
+    // A preflight after the read reports the authority verdict, queues nothing.
+    let pf2 = agent.call(
+        "preflight",
+        json!({ "tool": "believe", "args": { "text": "after the read" } }),
+    );
+    assert_eq!(pf2["result"]["accepted"], false);
+    assert_eq!(pf2["result"]["reason"], "approval-required");
+    assert!(pf2["result"]["proposal"].is_null());
 
     // An acked agent can also create topics directly.
     assert_eq!(
