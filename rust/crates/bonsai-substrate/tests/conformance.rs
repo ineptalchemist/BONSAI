@@ -1,7 +1,7 @@
-//! The Phase 2 conformance gate: the Rust substrate must reproduce the chain
+//! The substrate conformance gate: the Rust substrate must reproduce the chain
 //! and refusal portion of every golden (steps, head, verify). The fold,
-//! checkpoint, search/recall, and views arrive in Phases 3–4; those fields are
-//! not asserted here yet.
+//! checkpoint, and derived views are covered by the projection gate; search and
+//! recall by the retrieval gate.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

@@ -310,4 +310,28 @@ mod tests {
             1
         );
     }
+
+    #[test]
+    fn verify_rejects_a_corrupted_blob() {
+        let dir = temp_store("verify-blobs");
+        let cas = Cas::local(dir.join("cas"));
+        let mut contract = Contract::new(dir.join("log.db"), cas);
+        let digest = contract.put(b"hello world");
+        let event = serde_json::json!({
+            "type": "artifact-arrived",
+            "payload": {"sha256": digest, "source_uri": "vault/x.md", "kind": "note"},
+        });
+        assert!(matches!(
+            contract.append(&event, "human"),
+            AppendResult::Accept(_)
+        ));
+        assert!(contract.verify(true), "a clean store verifies its blobs");
+
+        // Flip the stored blob's bytes: the digest no longer matches, so the
+        // opt-in blob check must fail. This is the whole point of `--blobs`.
+        let blob = dir.join("cas").join(&digest[..2]).join(&digest[2..]);
+        std::fs::write(&blob, b"tampered").expect("corrupt the blob");
+        assert!(!contract.verify(true), "a tampered blob must not verify");
+        assert!(contract.verify(false), "blob checking stays opt-in");
+    }
 }

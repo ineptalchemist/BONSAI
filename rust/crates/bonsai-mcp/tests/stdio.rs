@@ -383,6 +383,13 @@ fn error_paths() {
 
     let missing = c.call("show", json!({ "digest": "deadbeef" }));
     assert_eq!(missing["ok"], false);
+    assert!(
+        missing["error"]
+            .as_str()
+            .unwrap()
+            .contains("no record matches"),
+        "{missing}"
+    );
 }
 
 #[test]

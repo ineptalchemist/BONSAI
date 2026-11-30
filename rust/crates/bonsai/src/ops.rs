@@ -710,7 +710,6 @@ pub fn export(root: &Path, trunk: &str, out: &Path) -> Result<ExportReport, CliE
         let slug = &topic_slug[*id];
         let mut body = String::new();
         let label = topic.name.as_deref().filter(|n| !n.is_empty()).unwrap_or(id);
-        let label = topic.name.as_deref().filter(|n| !n.is_empty()).unwrap_or(id);
         let mut fm = format!(
             "---\nbonsai-mirror: true\nbonsai-topic: {}\ntitle: {}\n---\n\n# {}\n\n",
             yaml_value(id),

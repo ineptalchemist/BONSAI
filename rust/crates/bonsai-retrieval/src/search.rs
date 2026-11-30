@@ -441,3 +441,18 @@ where
     });
     hits
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contains_returns_a_char_index() {
+        // The match starts after three three-byte characters: char index 4,
+        // byte index 10. Snippet windows are built in chars, so returning a
+        // byte index here would shift (or split) the window on mixed text.
+        assert_eq!(contains("日本語 retrieval", "retrieval", true), Some(4));
+        assert_eq!(contains("日本語 Retrieval", "retrieval", false), Some(4));
+        assert_eq!(contains("abc", "zzz", true), None);
+    }
+}

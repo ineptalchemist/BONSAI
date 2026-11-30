@@ -690,9 +690,15 @@ mod tests {
 
     #[test]
     fn window_from_iso_date() {
+        let before = now_secs();
         let (since, until) = parse_since_bounds("2000-01-01", None).unwrap();
+        let after = now_secs();
         assert_eq!(since, "2000-01-01 00:00:00");
-        assert_eq!(until.len(), 19);
-        assert!(iso_from_bound(&until).ends_with('Z'));
+        // `until` defaults to "now": pin the value, not just its shape. The
+        // two reads allow for crossing a second boundary between the call.
+        assert!(
+            until == format_utc(before) || until == format_utc(after),
+            "until {until:?} is not the current time"
+        );
     }
 }

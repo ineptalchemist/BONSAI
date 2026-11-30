@@ -24,14 +24,22 @@ fn lock_path(trunk: &str) -> PathBuf {
 }
 
 fn store_path(trunk: &str) -> Result<PathBuf, String> {
-    let registry = TrunkRegistry::load(Some(default_config_path()))
-        .map_err(|e| e.to_string())?;
+    let registry = TrunkRegistry::load(Some(default_config_path())).map_err(|e| e.to_string())?;
+    store_path_with(&registry, trunk)
+}
+
+/// The registry-dependent half of `store_path`, split out so the error paths
+/// are unit-testable without touching the real `XDG_CONFIG_HOME`.
+fn store_path_with(registry: &TrunkRegistry, trunk: &str) -> Result<PathBuf, String> {
     let path = registry
         .get(trunk)
         .cloned()
         .ok_or_else(|| format!("no Trunk named {trunk:?}; run `bonsai climb` to list them"))?;
     if !path.is_dir() {
-        return Err(format!("Trunk {trunk:?} points at a missing directory: {}", path.display()));
+        return Err(format!(
+            "Trunk {trunk:?} points at a missing directory: {}",
+            path.display()
+        ));
     }
     Ok(path)
 }
@@ -68,22 +76,27 @@ fn run_pass(store: &std::path::Path, trunk: &str) {
     }
 }
 
-fn main() {
-    let mut args = std::env::args().skip(1);
+/// Parse the CLI flags. Kept pure so the usage rules are testable without
+/// spawning the loop: an unknown flag is ignored, a missing or unparsable
+/// `--debounce` value falls back to 300 ms.
+fn parse_args<I: Iterator<Item = String>>(args: I) -> (Option<String>, u64) {
+    let mut args = args;
     let mut trunk = None;
     let mut debounce_ms = 300u64;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--trunk" => trunk = args.next(),
             "--debounce" => {
-                debounce_ms = args
-                    .next()
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or(300);
+                debounce_ms = args.next().and_then(|s| s.parse().ok()).unwrap_or(300);
             }
             _ => {}
         }
     }
+    (trunk, debounce_ms)
+}
+
+fn main() {
+    let (trunk, debounce_ms) = parse_args(std::env::args().skip(1));
     let Some(trunk) = trunk else {
         eprintln!("usage: bonsai-watch --trunk <name> [--debounce <ms>]");
         std::process::exit(2);
@@ -182,5 +195,88 @@ fn main() {
                 std::process::exit(70);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!("bonsai-watch-unit-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    fn registry_with(stores: &[(&str, &Path)]) -> TrunkRegistry {
+        let base = temp_dir(&format!("registry-{}", stores.len()));
+        let path = base.join("trunks.json");
+        let mut trunks = serde_json::Map::new();
+        for (name, dir) in stores {
+            trunks.insert(
+                name.to_string(),
+                serde_json::json!(dir.display().to_string()),
+            );
+        }
+        let json = serde_json::json!({ "current": "t1", "trunks": trunks });
+        std::fs::write(&path, json.to_string()).unwrap();
+        TrunkRegistry::load(Some(path)).unwrap()
+    }
+
+    #[test]
+    fn parse_args_reads_trunk_and_debounce() {
+        let args = vec![
+            "--trunk".to_string(),
+            "t1".to_string(),
+            "--debounce".to_string(),
+            "50".to_string(),
+        ];
+        let (trunk, debounce) = parse_args(args.into_iter());
+        assert_eq!(trunk.as_deref(), Some("t1"));
+        assert_eq!(debounce, 50);
+    }
+
+    #[test]
+    fn parse_args_defaults_and_ignores_junk() {
+        let (trunk, debounce) = parse_args(std::iter::empty::<String>());
+        assert_eq!(trunk, None);
+        assert_eq!(debounce, 300);
+
+        // A flag whose value is missing (or unparsable) falls back to 300.
+        let (trunk, debounce) = parse_args(vec!["--debounce".to_string()].into_iter());
+        assert_eq!(trunk, None);
+        assert_eq!(debounce, 300);
+        let (_, debounce) =
+            parse_args(vec!["--debounce".to_string(), "nope".to_string()].into_iter());
+        assert_eq!(debounce, 300);
+
+        // Unknown flags are ignored; the trunk after one is still found.
+        let (trunk, _) = parse_args(
+            vec![
+                "--verbose".to_string(),
+                "--trunk".to_string(),
+                "t2".to_string(),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(trunk.as_deref(), Some("t2"));
+    }
+
+    #[test]
+    fn store_path_reports_missing_trunk_and_directory() {
+        let base = temp_dir("store-path");
+        let good = base.join("good");
+        std::fs::create_dir_all(&good).unwrap();
+        let missing = base.join("missing"); // deliberately not created
+        let registry = registry_with(&[("t1", &missing), ("t2", &good)]);
+
+        let err = store_path_with(&registry, "nope").unwrap_err();
+        assert!(err.contains("no Trunk named"), "{err}");
+        let err = store_path_with(&registry, "t1").unwrap_err();
+        assert!(err.contains("missing directory"), "{err}");
+        assert_eq!(store_path_with(&registry, "t2").unwrap(), good);
     }
 }

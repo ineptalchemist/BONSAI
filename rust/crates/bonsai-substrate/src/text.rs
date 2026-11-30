@@ -92,6 +92,12 @@ mod tests {
             claim_key("Of cheese the moon is made."),
             claim_key("The moon is made of cheese.")
         );
+        // A repeated word collapses: the key is a set, not a multiset
+        // (parity with Python's `sorted(set(tokens))`).
+        assert_eq!(
+            claim_key("moon moon is cheese"),
+            vec!["cheese", "is", "moon"]
+        );
     }
 
     #[test]

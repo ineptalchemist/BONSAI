@@ -254,6 +254,37 @@ fn decline_requires_human_and_rejects_bad_targets() {
     assert!(err.contains("withdraw-target-invalid"), "{err}");
 }
 
+#[test]
+fn decline_of_an_approved_proposal_is_refused() {
+    let cfg = temp_trunk();
+
+    let (code, _, _) = run(
+        &cfg,
+        &["--trunk", "t1", "--author", "agent", "believe", "x"],
+        None,
+    );
+    assert_eq!(code, 1, "an agent write is proposed, not accepted");
+    let proposal = queue_json(&cfg, false)["proposals"][0]["proposal"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (code, _, err) = run(
+        &cfg,
+        &["--trunk", "t1", "--author", "human", "approve", &proposal],
+        None,
+    );
+    assert_eq!(code, 0, "{err}");
+
+    let (code, _, err) = run(
+        &cfg,
+        &["--trunk", "t1", "--author", "human", "decline", &proposal],
+        None,
+    );
+    assert_eq!(code, 1, "declining an approved proposal should be refused");
+    assert!(err.contains("proposal-already-approved"), "{err}");
+}
+
 /// `review-topics` is the notify surface for direct agent topic creation; it
 /// shows live topics by default and hides withdrawn ones unless `--all`.
 #[test]

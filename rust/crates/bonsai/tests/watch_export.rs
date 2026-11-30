@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use bonsai::ops::{export, glob_match, secret_shape, select, watch_pass, ExportReport};
+use bonsai::ops::{export, glob_match, secret_shape, watch_pass, ExportReport};
 use bonsai::{membership_key, AppendResult, Contract};
 
 fn must_append(c: &mut Contract, event: serde_json::Value) -> String {
@@ -16,7 +16,6 @@ fn must_append(c: &mut Contract, event: serde_json::Value) -> String {
     }
 }
 use bonsai_substrate::events::FactKind;
-use bonsai_substrate::log::AppendResult as _;
 use bonsai_substrate::trunk::TrunkRegistry;
 
 struct Rig {
@@ -393,11 +392,8 @@ fn marker_and_map_opt_in() {
     rig.write("multiline.md", "---\nbonsai:\n  trunk: t1\n---\n\nmultiline\n");
     rig.pass();
     let tracked = rig.track_facts();
-    assert_eq!(tracked, vec!["vault/mapped.md", "vault/multiline.md", "vault/stray-mirror.md"].iter()
-        .filter(|u| *u != &"vault/stray-mirror.md")
-        .cloned()
-        .collect::<Vec<_>>()
-        .as_slice());
+    // The marker excludes; the folder rule still selects the two table notes.
+    assert_eq!(tracked, vec!["vault/mapped.md", "vault/multiline.md"]);
 }
 
 #[test]

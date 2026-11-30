@@ -13,3 +13,6 @@ notify = "6"
 [[bin]]
 name = "bonsai-watch"
 path = "src/main.rs"
+
+[dev-dependencies]
+serde_json = { version = "1.0", features = ["preserve_order"] }

@@ -1,6 +1,7 @@
-//! The Phase 3 conformance gate: the Rust projection must reproduce the fold,
-//! checkpoint, prefix-fold, and derived-view (forks/check/graph) portion of
-//! every golden. Search/recall (the `queries` field) arrives in Phase 4.
+//! The projection conformance gate: the Rust projection must reproduce the
+//! fold, checkpoint, prefix-fold, and derived-view (forks/check/graph) portion
+//! of every golden. Search and recall (the `queries` field) are covered by the
+//! retrieval gate.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

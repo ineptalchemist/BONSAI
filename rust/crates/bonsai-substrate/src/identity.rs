@@ -389,6 +389,13 @@ mod tests {
             String::from_utf8(canonical_json(&ctl).unwrap()).unwrap(),
             "{\"s\":\"\\u0001\"}"
         );
+        // A control char whose hex has a letter (0x0b) pins the digit case:
+        // Python emits `\u000b`, never `\u000B`.
+        let ctl = serde_json::json!({"s": "\u{0b}"});
+        assert_eq!(
+            String::from_utf8(canonical_json(&ctl).unwrap()).unwrap(),
+            "{\"s\":\"\\u000b\"}"
+        );
     }
 
     #[test]
@@ -445,7 +452,6 @@ mod tests {
 
     #[test]
     fn claim_id_is_stable_and_normalized() {
-        assert_eq!(claim_id("deploy target"), claim_id("deploy target"));
         // NFD and NFC spellings of the same text produce the same id.
         assert_eq!(claim_id("caf\u{e9}"), claim_id("cafe\u{301}"));
     }
