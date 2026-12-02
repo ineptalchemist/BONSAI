@@ -1005,4 +1005,80 @@ mod tests {
         assert_eq!(counts["beliefs"], 0, "a non-current belief is excluded");
         assert_eq!(counts["facts"], 1, "membership facts are excluded");
     }
+
+    #[test]
+    fn output_is_sorted_and_covers_peer_and_lineage_edges() {
+        // The determinism guarantee rests on BTreeMap/BTreeSet ordering, so
+        // pin it directly rather than comparing two same-process calls (whose
+        // HashMap iteration order coincides).
+        let mut folded = Fold::default();
+        let mut t1 = named("t1", "One");
+        t1.see_also.insert("t2".into());
+        folded.topics.insert("t1".into(), t1);
+        folded.topics.insert("t2".into(), named("t2", "Two"));
+
+        let old = "b".repeat(64);
+        let new = "a".repeat(64);
+        folded.artifacts.insert(
+            old.clone(),
+            Artifact {
+                digest: old.clone(),
+                size: None,
+                mime: None,
+                source_uri: Some("vault/old.md".into()),
+                kind: None,
+                author: "human".into(),
+                seq: 1,
+                supersedes: None,
+                current: false,
+            },
+        );
+        folded.artifacts.insert(
+            new.clone(),
+            Artifact {
+                digest: new.clone(),
+                size: None,
+                mime: None,
+                source_uri: Some("vault/new.md".into()),
+                kind: None,
+                author: "human".into(),
+                seq: 2,
+                supersedes: Some(old.clone()),
+                current: true,
+            },
+        );
+
+        let g = knowledge_graph(&folded, true);
+        assert_endpoints_exist(&g);
+
+        let ids: Vec<&str> = g["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["id"].as_str().unwrap())
+            .collect();
+        let mut sorted_ids = ids.clone();
+        sorted_ids.sort();
+        assert_eq!(ids, sorted_ids, "nodes must be emitted sorted by id");
+
+        let edges: Vec<(&str, &str, &str)> = g["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| {
+                (
+                    e["kind"].as_str().unwrap(),
+                    e["source"].as_str().unwrap(),
+                    e["target"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        let mut sorted_edges = edges.clone();
+        sorted_edges.sort();
+        assert_eq!(edges, sorted_edges, "edges must be sorted by (kind, source, target)");
+
+        let kinds: Vec<&str> = edges.iter().map(|(kind, _, _)| *kind).collect();
+        assert!(kinds.contains(&"see_also"), "see_also edge present");
+        assert!(kinds.contains(&"supersedes"), "supersedes edge present");
+    }
 }

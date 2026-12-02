@@ -50,6 +50,10 @@ struct State {
     root: Option<PathBuf>,
     trunk: Option<String>,
     seq: Option<u64>,
+    /// When true the operator opted into a non-loopback bind, so the
+    /// DNS-rebinding Host check (which only guards the loopback case) is
+    /// skipped: a remote client legitimately sends the bound address as Host.
+    allow_remote: bool,
 }
 
 fn main() {
@@ -66,6 +70,7 @@ fn main() {
         root: cfg.root.clone(),
         trunk: cfg.trunk.clone(),
         seq: cfg.seq,
+        allow_remote: cfg.allow_remote,
     });
 
     describe_stores(&state);
@@ -108,6 +113,17 @@ fn main() {
     }
 
     let active = Arc::new(AtomicUsize::new(0));
+
+    // Releases a connection slot on drop, so a panic inside `handle` (e.g. a
+    // corrupt event tripping an `expect`) cannot permanently consume one of
+    // the MAX_CONNECTIONS slots.
+    struct Slot(Arc<AtomicUsize>);
+    impl Drop for Slot {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
     for stream in listener.incoming() {
         match stream {
             Ok(mut stream) => {
@@ -118,14 +134,13 @@ fn main() {
                     continue;
                 }
                 let state = Arc::clone(&state);
-                let worker = Arc::clone(&active);
                 active.fetch_add(1, Ordering::Relaxed);
+                let slot = Slot(Arc::clone(&active));
                 let spawned = std::thread::Builder::new().spawn(move || {
+                    let _slot = slot;
                     handle(stream, &state);
-                    worker.fetch_sub(1, Ordering::Relaxed);
                 });
                 if let Err(err) = spawned {
-                    active.fetch_sub(1, Ordering::Relaxed);
                     eprintln!("bonsai-viewer: cannot spawn a handler thread: {err}");
                 }
             }
@@ -318,17 +333,20 @@ fn handle(mut stream: TcpStream, state: &State) {
     // browser's `Host`, so only accept our loopback names. A same-origin
     // request from the viewer's own page sends one of these. A missing `Host`
     // is rejected too: this is the only rebinding defense, so it must not
-    // fail open.
-    match header_value(&request, "host") {
-        Some(host) if host_allowed(&host) => {}
-        _ => {
-            respond(
-                &mut stream,
-                "421 Misdirected Request",
-                "text/plain; charset=utf-8",
-                b"host not allowed",
-            );
-            return;
+    // fail open. Under `--allow-remote` the operator accepted remote access,
+    // so the check is skipped (a remote client sends the bound address).
+    if !state.allow_remote {
+        match header_value(&request, "host") {
+            Some(host) if host_allowed(&host) => {}
+            _ => {
+                respond(
+                    &mut stream,
+                    "421 Misdirected Request",
+                    "text/plain; charset=utf-8",
+                    b"host not allowed",
+                );
+                return;
+            }
         }
     }
 

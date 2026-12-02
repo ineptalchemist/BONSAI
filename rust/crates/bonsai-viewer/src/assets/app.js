@@ -57,7 +57,11 @@ const state = {
   k: 1, tx: 0, ty: 0,
   query: '',
   contentToken: 0,
+  loading: false,             // a graph request is in flight
+  stack: [],                  // navigation history: [{view, trunk, focus}]
 };
+
+let graphToken = 0;           // increments each loadGraph; stale responses bail
 
 const svg = document.getElementById('graph');
 const viewport = document.getElementById('viewport');
@@ -194,6 +198,7 @@ async function loadTrunks() {
 
 function renderLanding(trunks) {
   setView('landing');
+  state.stack = []; // the landing is the root of the history
   trunkListEl.innerHTML = '';
   for (const trunk of trunks) {
     const card = document.createElement('div');
@@ -228,6 +233,7 @@ function renderLanding(trunks) {
 /* ------------------------------------------------------------- graph load */
 
 async function openTrunk(trunk) {
+  pushHistory();
   state.trunk = trunk;
   state.focus = null;
   state.selected = null;
@@ -236,12 +242,22 @@ async function openTrunk(trunk) {
 }
 
 async function openTopic(topicId) {
+  pushHistory();
   state.focus = topicId;
   showGraphView();
   await loadGraph('all', topicId);
 }
 
+/// Remember the view we are leaving so the back button can return to it.
+function pushHistory() {
+  if (state.view === 'trunk' || state.view === 'local') {
+    state.stack.push({ view: state.view, trunk: state.trunk, focus: state.focus });
+  }
+}
+
 async function loadGraph(scope, focus) {
+  const token = ++graphToken;
+  state.loading = true;
   statsEl.textContent = 'loading…';
   detailEl.classList.add('empty');
   detailEl.innerHTML = '<p class="placeholder">Select a node to read it.</p>';
@@ -250,7 +266,11 @@ async function loadGraph(scope, focus) {
   try {
     const res = await fetch(url);
     const data = await res.json();
-    if (!res.ok || data.error) return showError(data.error || 'graph failed (' + res.status + ')');
+    if (token !== graphToken) return; // a newer load superseded this one
+    if (!res.ok || data.error) {
+      state.loading = false;
+      return showError(data.error || 'graph failed (' + res.status + ')');
+    }
     state.policy = data.policy;
     const graph = data.graph || {};
     state.nodes = graph.nodes || [];
@@ -269,8 +289,12 @@ async function loadGraph(scope, focus) {
     updateStats(scope);
     updateHint(scope);
 
+    state.loading = false;
+    if (token !== graphToken) return;
     if (scope === 'all') await selectNode(focus); // show the topic's members
   } catch (err) {
+    if (token !== graphToken) return;
+    state.loading = false;
     showError('graph failed: ' + err.message);
   }
 }
@@ -353,6 +377,7 @@ function ring(ids, r, pos) {
 /* ------------------------------------------------------------- render */
 
 function render() {
+  state.hover = null; // a fresh render starts with no hover emphasis
   edgesLayer.innerHTML = '';
   nodesLayer.innerHTML = '';
   state.edgeEls = [];
@@ -514,13 +539,20 @@ function backTo(view) {
 }
 
 function goBack() {
-  if (state.view === 'local') openTrunk(state.trunk);
-  else if (state.view === 'trunk') loadTrunks();
+  const prev = state.stack.pop();
+  if (!prev) { loadTrunks(); return; }
+  state.trunk = prev.trunk;
+  state.focus = prev.focus;
+  state.selected = null;
+  showGraphView();
+  if (prev.view === 'trunk') return loadGraph('topics', null);
+  return loadGraph('all', prev.focus);
 }
 
 /* ------------------------------------------------------------- selection */
 
 async function selectNode(id) {
+  if (state.loading) return; // ignore clicks while a graph request is in flight
   const node = state.nodeById[id];
   if (!node) return;
 
@@ -729,7 +761,12 @@ function renderMarkdown(src) {
 
 function inline(s) {
   let t = escapeHtml(s);
-  t = t.replace(/`([^`]+)`/g, '<code>$1</code>');
+  // Protect inline code spans first so emphasis/link rules cannot reach inside.
+  const code = [];
+  t = t.replace(/`([^`]+)`/g, (m, c) => {
+    code.push('<code>' + c + '</code>');
+    return '\u0000' + (code.length - 1) + '\u0000';
+  });
   t = t.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   t = t.replace(/__([^_]+)__/g, '<strong>$1</strong>');
   t = t.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
@@ -738,6 +775,7 @@ function inline(s) {
     /^https?:\/\//i.test(url)
       ? '<a href="' + url + '" target="_blank" rel="noopener">' + text + '</a>'
       : text);
+  t = t.replace(/\u0000(\d+)\u0000/g, (m, i) => code[+i]);
   return t;
 }
 
@@ -850,6 +888,12 @@ function wireCanvas() {
 }
 
 function showError(message) {
+  if (state.view === 'landing') {
+    // The detail panel is inside the (hidden) graph view; surface landing
+    // failures where the user can see them.
+    trunkListEl.innerHTML = '<div class="error">' + escapeHtml(message) + '</div>';
+    return;
+  }
   detailEl.classList.remove('empty');
   detailEl.innerHTML = '<div class="error">' + escapeHtml(message) + '</div>';
   statsEl.textContent = '';
