@@ -7,39 +7,38 @@
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-  <header id="topbar">
-    <span class="brand">bonsai <span class="dot">·</span> knowledge graph</span>
-    <label class="field">
-      <span class="field-label">trunk</span>
-      <select id="trunk-select"></select>
-    </label>
-    <label class="field grow">
-      <span class="field-label">filter</span>
-      <input id="search" type="search" placeholder="filter by label or id…" autocomplete="off" spellcheck="false">
-    </label>
-    <span id="stats" class="stats"></span>
-  </header>
-
-  <div id="legendbar">
-    <div id="legend" class="legend"></div>
-    <div id="kindfilters" class="kindfilters"></div>
+  <div id="landing" class="view">
+    <header class="landing-head">
+      <h1>bonsai <span class="dot">·</span> knowledge graph</h1>
+      <p class="sub">Pick a Trunk to explore.</p>
+    </header>
+    <div id="trunk-list" class="trunks"></div>
   </div>
 
-  <main id="stage">
-    <div id="canvas-wrap">
-      <svg id="graph" xmlns="http://www.w3.org/2000/svg">
-        <defs id="defs"></defs>
-        <g id="viewport">
-          <g id="edges"></g>
-          <g id="nodes"></g>
-        </g>
-      </svg>
-      <div id="hint" class="hint">Click a node to inspect it. Scroll to zoom, drag to pan.</div>
+  <div id="graphview" class="view hidden">
+    <header id="topbar">
+      <button id="back" title="Back">←</button>
+      <nav id="crumbs" aria-label="Breadcrumb"></nav>
+      <input id="search" type="search" placeholder="filter by label…" autocomplete="off" spellcheck="false">
+      <span id="stats" class="stats"></span>
+    </header>
+
+    <div id="stage">
+      <div id="canvas-wrap">
+        <svg id="graph" xmlns="http://www.w3.org/2000/svg">
+          <defs id="defs"></defs>
+          <g id="viewport">
+            <g id="edges"></g>
+            <g id="nodes"></g>
+          </g>
+        </svg>
+        <div id="hint" class="hint"></div>
+      </div>
+      <aside id="detail" class="detail empty">
+        <p class="placeholder">Select a node to read it.</p>
+      </aside>
     </div>
-    <aside id="detail" class="detail empty">
-      <p class="placeholder">Select a node to see its content, evidence, and lineage.</p>
-    </aside>
-  </main>
+  </div>
 
   <script src="/app.js"></script>
 </body>

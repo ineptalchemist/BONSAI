@@ -1,11 +1,15 @@
-/* bonsai-viewer — a dependency-free SVG knowledge-graph explorer.
+/* bonsai-viewer — a dependency-free explorer over the bonsai knowledge graph.
  *
- * Reads the JSON API the Rust binary serves:
- *   GET /api/trunks  -> { trunks: [{name, path, seq, policy, purpose, current}] }
- *   GET /api/graph   -> { trunk, policy, graph: { seq, nodes: [...], edges: [...] } }
- *   GET /api/content -> raw text for an artifact/belief digest
+ * Flow: Trunk landing -> a topic-DAG graph of one Trunk -> click a topic to
+ * fan out its members (a "local graph") -> click a member to read it. The
+ * topic DAG is laid out as a layered tree; the local view is a radial fan.
+ * Pan/zoom/drag and Obsidian-style hover focus come free with plain SVG.
  *
- * Layout is a small force simulation; rendering is plain SVG. No libraries.
+ * JSON API:
+ *   GET /api/trunks   -> { trunks: [{name, seq, policy, counts, purpose, current}] }
+ *   GET /api/graph?trunk=…&scope=topics                       -> topic DAG
+ *   GET /api/graph?trunk=…&focus=topic:X&hops=1               -> local fan
+ *   GET /api/content?trunk=…&digest=…                         -> raw note text
  */
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -32,7 +36,7 @@ const KIND_COLOR = {
 const EDGE_STYLE = {
   subtopic:    { color: '#6d747f', width: 1.6, dash: null,  arrow: true  },
   see_also:    { color: '#6d747f', width: 1.2, dash: '5 4', arrow: false },
-  filed:       { color: '#4a5058', width: 1.1, dash: null,  arrow: false },
+  filed:       { color: '#3a4048', width: 1.0, dash: null,  arrow: false },
   supports:    { color: '#2e9e5b', width: 1.6, dash: null,  arrow: true  },
   contradicts: { color: '#d04545', width: 1.6, dash: null,  arrow: true  },
   supersedes:  { color: '#e08a3c', width: 1.3, dash: '6 3', arrow: true  },
@@ -40,20 +44,17 @@ const EDGE_STYLE = {
 };
 
 const state = {
+  view: 'landing',            // landing | trunk | local
   trunk: null,
   policy: null,
+  focus: null,                // center node id in the local view
   nodes: [],
   edges: [],
   nodeById: {},
   pos: {},
-  degree: {},
-  nodeEls: {},
-  edgeEls: [],
   selected: null,
-  k: 1,
-  tx: 0,
-  ty: 0,
-  filters: { topic: true, artifact: true, belief: true, fact: true, missing: true },
+  hover: null,
+  k: 1, tx: 0, ty: 0,
   query: '',
   contentToken: 0,
 };
@@ -64,37 +65,29 @@ const edgesLayer = document.getElementById('edges');
 const nodesLayer = document.getElementById('nodes');
 const defs = document.getElementById('defs');
 const canvasWrap = document.getElementById('canvas-wrap');
-const trunkSelect = document.getElementById('trunk-select');
+const landingEl = document.getElementById('landing');
+const graphViewEl = document.getElementById('graphview');
+const trunkListEl = document.getElementById('trunk-list');
+const backBtn = document.getElementById('back');
+const crumbsEl = document.getElementById('crumbs');
 const searchInput = document.getElementById('search');
 const statsEl = document.getElementById('stats');
 const detailEl = document.getElementById('detail');
-const legendEl = document.getElementById('legend');
-const kindFiltersEl = document.getElementById('kindfilters');
 const hintEl = document.getElementById('hint');
-
-let drag = null;
 
 /* ------------------------------------------------------------- helpers */
 
 function el(tag, attrs = {}) {
   const node = document.createElementNS(SVG_NS, tag);
-  for (const [key, value] of Object.entries(attrs)) {
-    node.setAttribute(key, value);
-  }
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
   return node;
 }
 
-function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
+function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;',
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[c]));
 }
 
@@ -111,274 +104,241 @@ function nodeColor(node) {
   return KIND_COLOR.missing;
 }
 
+function memberTotal(node) {
+  const m = node.members;
+  return m ? (m.artifact || 0) + (m.belief || 0) + (m.fact || 0) : 0;
+}
+
+function nodeLabel(id) {
+  const node = state.nodeById[id];
+  return node ? node.label || node.id : id;
+}
+
+function nodeKind(id) {
+  const node = state.nodeById[id];
+  return node ? node.kind : null;
+}
+
 function radius(node) {
-  const degree = state.degree[node.id] || 0;
-  const base = node.kind === 'topic' ? 9 : 5;
-  return base + Math.min(9, Math.sqrt(degree) * 3);
+  if (node.kind === 'topic') {
+    const total = memberTotal(node);
+    return 10 + Math.min(14, Math.sqrt(total + 1) * 3);
+  }
+  return 6;
 }
 
 /* ------------------------------------------------------------- boot */
 
 document.addEventListener('DOMContentLoaded', init);
 
-async function init() {
+function init() {
   buildDefs();
-  buildLegend();
-  buildKindFilters();
   wireCanvas();
+  backBtn.addEventListener('click', goBack);
   searchInput.addEventListener('input', () => {
-    state.query = searchInput.value;
-    applyFilters();
+    state.query = searchInput.value.trim().toLowerCase();
+    applyFilter();
   });
-  await loadTrunks();
+  loadTrunks();
 }
 
 function buildDefs() {
-  for (const kind of ['subtopic', 'supports', 'contradicts', 'supersedes', 'cites']) {
-    const style = EDGE_STYLE[kind];
+  for (const [kind, style] of Object.entries(EDGE_STYLE)) {
+    if (!style.arrow) continue;
     const marker = el('marker', {
       id: 'arrow-' + kind,
       viewBox: '0 0 10 10',
-      refX: '9',
-      refY: '5',
-      markerWidth: '6',
-      markerHeight: '6',
-      orient: 'auto',
-      markerUnits: 'strokeWidth',
+      refX: '9', refY: '5',
+      markerWidth: '6', markerHeight: '6',
+      orient: 'auto', markerUnits: 'strokeWidth',
     });
     marker.appendChild(el('path', { d: 'M0,0 L10,5 L0,10 z', fill: style.color }));
     defs.appendChild(marker);
   }
 }
 
-function buildLegend() {
-  const nodes = [
-    ['topic', KIND_COLOR.topic],
-    ['artifact', KIND_COLOR.artifact],
-    ['belief', KIND_COLOR.belief],
-    ['fact', KIND_COLOR.fact],
-  ];
-  for (const [label, color] of nodes) {
-    const item = document.createElement('span');
-    item.className = 'item';
-    const swatch = document.createElement('span');
-    swatch.className = 'swatch';
-    swatch.style.background = color;
-    item.appendChild(swatch);
-    item.appendChild(document.createTextNode(label));
-    legendEl.appendChild(item);
-  }
-  const edges = [
-    ['subtopic', 'solid', EDGE_STYLE.subtopic.color],
-    ['see-also', 'dashed', EDGE_STYLE.see_also.color],
-    ['supports', 'solid', EDGE_STYLE.supports.color],
-    ['contradicts', 'solid', EDGE_STYLE.contradicts.color],
-    ['supersedes', 'dashed', EDGE_STYLE.supersedes.color],
-    ['cites', 'dashed', EDGE_STYLE.cites.color],
-  ];
-  for (const [label, style, color] of edges) {
-    const item = document.createElement('span');
-    item.className = 'item';
-    const line = document.createElement('span');
-    line.className = 'edge-sample' + (style === 'dashed' ? ' dashed' : '');
-    line.style.borderTopColor = color;
-    item.appendChild(line);
-    item.appendChild(document.createTextNode(label));
-    legendEl.appendChild(item);
-  }
+function setView(view) {
+  state.view = view;
+  landingEl.classList.toggle('hidden', view !== 'landing');
+  graphViewEl.classList.toggle('hidden', view === 'landing');
 }
 
-function buildKindFilters() {
-  for (const kind of ['topic', 'artifact', 'belief', 'fact', 'missing']) {
-    const label = document.createElement('label');
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.checked = true;
-    cb.addEventListener('change', () => {
-      state.filters[kind] = cb.checked;
-      applyFilters();
-    });
-    label.appendChild(cb);
-    label.appendChild(document.createTextNode(kind));
-    kindFiltersEl.appendChild(label);
-  }
+function showGraphView() {
+  state.view = state.focus ? 'local' : 'trunk';
+  landingEl.classList.add('hidden');
+  graphViewEl.classList.remove('hidden');
 }
 
-/* ------------------------------------------------------------- data */
+/* ------------------------------------------------------------- landing */
 
 async function loadTrunks() {
   try {
     const res = await fetch('/api/trunks');
     const data = await res.json();
-    if (data.error) {
-      showError(data.error);
-      return;
-    }
-    const trunks = data.trunks || [];
-    trunkSelect.innerHTML = '';
-    for (const trunk of trunks) {
-      const opt = document.createElement('option');
-      opt.value = trunk.name;
-      const suffix =
-        trunk.seq != null ? ' · ' + trunk.seq : trunk.error ? ' · unavailable' : '';
-      opt.textContent = trunk.name + suffix;
-      if (trunk.current) opt.selected = true;
-      trunkSelect.appendChild(opt);
-    }
-    if (!trunks.length) {
-      showError('no trunks registered — pass --root or --trunk');
-      return;
-    }
-    const initial = trunkSelect.value || trunks[0].name;
-    trunkSelect.value = initial;
-    trunkSelect.addEventListener('change', () => loadGraph(trunkSelect.value));
-    await loadGraph(initial);
+    if (!res.ok || data.error) return showError(data.error || 'trunks failed');
+    const trunks = (data.trunks || []).sort((a, b) => (b.current - a.current));
+    renderLanding(trunks);
   } catch (err) {
     showError('cannot reach the viewer API: ' + err.message);
   }
 }
 
-async function loadGraph(trunk) {
-  statsEl.textContent = 'loading…';
-  try {
-    const res = await fetch('/api/graph?trunk=' + encodeURIComponent(trunk) + '&full=1');
-    const data = await res.json();
-    if (!res.ok || data.error) {
-      showError(data.error || 'graph request failed (' + res.status + ')');
-      return;
+function renderLanding(trunks) {
+  setView('landing');
+  trunkListEl.innerHTML = '';
+  for (const trunk of trunks) {
+    const card = document.createElement('div');
+    card.className = 'trunk';
+    if (trunk.error) {
+      card.innerHTML =
+        '<div class="row"><span class="name">' + escapeHtml(trunk.name) + '</span></div>' +
+        '<p class="err">' + escapeHtml(trunk.error) + '</p>';
+      trunkListEl.appendChild(card);
+      continue;
     }
-    state.trunk = data.trunk;
+    const c = trunk.counts || {};
+    const counts = [
+      [c.topics, 'topic'], [c.artifacts, 'artifact'], [c.beliefs, 'belief'], [c.facts, 'fact'],
+    ].filter(([n]) => n).map(([n, label]) => '<b>' + n + '</b> ' + label + (n === 1 ? '' : 's'));
+    card.innerHTML =
+      '<div class="row">' +
+        '<span class="name">' + escapeHtml(trunk.name) + '</span>' +
+        (trunk.current ? '<span class="current">current</span>' : '') +
+        '<span class="policy">' + escapeHtml(trunk.policy || '') + '</span>' +
+      '</div>' +
+      (trunk.purpose ? '<p class="purpose">' + escapeHtml(trunk.purpose) + '</p>' : '') +
+      '<div class="counts">' + counts.join('<span>·</span>') + '</div>';
+    card.addEventListener('click', () => openTrunk(trunk.name));
+    trunkListEl.appendChild(card);
+  }
+  if (!trunks.length) {
+    showError('no trunks registered — pass --root or --trunk');
+  }
+}
+
+/* ------------------------------------------------------------- graph load */
+
+async function openTrunk(trunk) {
+  state.trunk = trunk;
+  state.focus = null;
+  state.selected = null;
+  showGraphView();
+  await loadGraph('topics', null);
+}
+
+async function openTopic(topicId) {
+  state.focus = topicId;
+  showGraphView();
+  await loadGraph('all', topicId);
+}
+
+async function loadGraph(scope, focus) {
+  statsEl.textContent = 'loading…';
+  detailEl.classList.add('empty');
+  detailEl.innerHTML = '<p class="placeholder">Select a node to read it.</p>';
+  let url = '/api/graph?trunk=' + encodeURIComponent(state.trunk) + '&scope=' + scope + '&full=1';
+  if (focus) url += '&focus=' + encodeURIComponent(focus) + '&hops=1';
+  try {
+    const res = await fetch(url);
+    const data = await res.json();
+    if (!res.ok || data.error) return showError(data.error || 'graph failed (' + res.status + ')');
     state.policy = data.policy;
     const graph = data.graph || {};
     state.nodes = graph.nodes || [];
     state.edges = graph.edges || [];
     state.nodeById = {};
     for (const node of state.nodes) state.nodeById[node.id] = node;
-    state.degree = computeDegrees();
-    state.pos = computeLayout(state.nodes, state.edges);
-    state.selected = null;
 
-    detailEl.classList.add('empty');
-    detailEl.innerHTML =
-      '<p class="placeholder">Select a node to see its content, evidence, and lineage.</p>';
+    state.pos = scope === 'topics'
+      ? layeredLayout(state.nodes, state.edges)
+      : radialLayout(state.nodes, state.edges, focus);
 
+    state.selected = scope === 'all' ? focus : null;
     render();
     fitView();
-    updateStats();
-    hintEl.style.display = '';
+    updateCrumbs();
+    updateStats(scope);
+    updateHint(scope);
+
+    if (scope === 'all') await selectNode(focus); // show the topic's members
   } catch (err) {
     showError('graph failed: ' + err.message);
   }
 }
 
-function computeDegrees() {
-  const degree = {};
-  for (const node of state.nodes) degree[node.id] = 0;
-  for (const edge of state.edges) {
-    if (degree[edge.source] != null) degree[edge.source]++;
-    if (degree[edge.target] != null) degree[edge.target]++;
-  }
-  return degree;
-}
-
 /* ------------------------------------------------------------- layout */
 
-function computeLayout(nodes, edges) {
-  const W = 1400;
-  const H = 1000;
-  const pos = {};
-  const n = nodes.length;
-  nodes.forEach((node, i) => {
-    const angle = (i / Math.max(1, n)) * Math.PI * 2;
-    const r = Math.min(W, H) * 0.36;
-    pos[node.id] = {
-      x: W / 2 + Math.cos(angle) * r,
-      y: H / 2 + Math.sin(angle) * r,
-    };
-  });
-  if (n === 0) return pos;
-
-  // Force layout is O(n^2); for very large trunks fall back to a deterministic
-  // golden-angle spiral so the tab stays responsive (edges still draw fine).
-  if (n > 800) {
-    const maxR = Math.min(W, H) * 0.46;
-    nodes.forEach((node, i) => {
-      const angle = i * 2.399963229728653;
-      const r = Math.sqrt((i + 0.5) / n) * maxR;
-      pos[node.id] = {
-        x: W / 2 + Math.cos(angle) * r,
-        y: H / 2 + Math.sin(angle) * r,
-      };
-    });
-    return pos;
+function layeredLayout(nodes, edges) {
+  const idSet = new Set(nodes.map((n) => n.id));
+  const children = {};
+  const parents = {};
+  nodes.forEach((n) => { children[n.id] = []; parents[n.id] = 0; });
+  for (const e of edges) {
+    if (e.kind === 'subtopic' && idSet.has(e.source) && idSet.has(e.target)) {
+      children[e.source].push(e.target);
+      parents[e.target]++;
+    }
   }
 
-  const idx = {};
-  nodes.forEach((node, i) => (idx[node.id] = i));
-  const springs = edges.filter(
-    (e) => pos[e.source] && pos[e.target] && e.source !== e.target
-  );
+  const depth = {};
+  const visit = (id, seen) => {
+    if (depth[id] !== undefined) return depth[id];
+    if (seen.has(id)) return 0; // DAG cycle guard
+    seen.add(id);
+    let d = 0;
+    for (const c of children[id]) d = Math.max(d, visit(c, seen) + 1);
+    seen.delete(id);
+    depth[id] = d;
+    return d;
+  };
+  nodes.forEach((n) => visit(n.id, new Set()));
 
-  const iterations = n > 600 ? 90 : n > 300 ? 150 : 260;
-  for (let it = 0; it < iterations; it++) {
-    const dispX = new Float64Array(n);
-    const dispY = new Float64Array(n);
+  const byDepth = {};
+  nodes.forEach((n) => { (byDepth[depth[n.id]] ||= []).push(n.id); });
+  const levels = Object.keys(byDepth).map(Number).sort((a, b) => a - b);
 
-    // Repulsion between all pairs (fine for a knowledge graph).
-    for (let i = 0; i < n; i++) {
-      const pi = pos[nodes[i].id];
-      for (let j = i + 1; j < n; j++) {
-        const pj = pos[nodes[j].id];
-        let dx = pi.x - pj.x;
-        let dy = pi.y - pj.y;
-        let d2 = dx * dx + dy * dy;
-        if (d2 < 0.01) {
-          const angle = i * 2.399963 + j * 0.5;
-          dx = Math.cos(angle) * 0.1;
-          dy = Math.sin(angle) * 0.1;
-          d2 = 0.02;
-        }
-        const d = Math.sqrt(d2);
-        const force = 9000 / d2;
-        const ux = dx / d;
-        const uy = dy / d;
-        dispX[i] += ux * force;
-        dispY[i] += uy * force;
-        dispX[j] -= ux * force;
-        dispY[j] -= uy * force;
-      }
-    }
-
-    // Springs along edges.
-    for (const edge of springs) {
-      const i = idx[edge.source];
-      const j = idx[edge.target];
-      const a = pos[edge.source];
-      const b = pos[edge.target];
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
-      const desired = edge.kind === 'filed' ? 110 : 150;
-      const force = 0.02 * (d - desired);
-      const ux = dx / d;
-      const uy = dy / d;
-      dispX[i] += ux * force;
-      dispY[i] += uy * force;
-      dispX[j] -= ux * force;
-      dispY[j] -= uy * force;
-    }
-
-    // Integrate with cooling and a gentle pull to the centre.
-    const cool = 1 - it / iterations;
-    for (let i = 0; i < n; i++) {
-      const p = pos[nodes[i].id];
-      dispX[i] += (W / 2 - p.x) * 0.0008;
-      dispY[i] += (H / 2 - p.y) * 0.0008;
-      p.x = clamp(p.x + clamp(dispX[i] * 0.6 * cool, -60, 60), 30, W - 30);
-      p.y = clamp(p.y + clamp(dispY[i] * 0.6 * cool, -60, 60), 30, H - 30);
-    }
+  const pos = {};
+  const W = 240, H = 300;
+  for (const level of levels) {
+    const ids = byDepth[level].sort((a, b) =>
+      (memberTotal(state.nodeById[b]) - memberTotal(state.nodeById[a])) ||
+      nodeLabel(a).localeCompare(nodeLabel(b)));
+    const y0 = -((ids.length - 1) * H) / 2;
+    ids.forEach((id, i) => { pos[id] = { x: level * W, y: y0 + i * H }; });
   }
   return pos;
+}
+
+function radialLayout(nodes, edges, focusId) {
+  const pos = {};
+  pos[focusId] = { x: 0, y: 0 };
+
+  const members = new Set();
+  const topicNeighbors = new Set();
+  for (const e of edges) {
+    if (e.kind === 'filed' && e.source === focusId) members.add(e.target);
+  }
+  for (const e of edges) {
+    if (e.kind === 'subtopic' || e.kind === 'see_also') {
+      if (e.source === focusId && nodeKind(e.target) === 'topic') topicNeighbors.add(e.target);
+      if (e.target === focusId && nodeKind(e.source) === 'topic') topicNeighbors.add(e.source);
+    }
+  }
+
+  const memberIds = [...members].sort((a, b) => nodeLabel(a).localeCompare(nodeLabel(b)));
+  const topicIds = [...topicNeighbors].sort((a, b) => nodeLabel(a).localeCompare(nodeLabel(b)));
+
+  ring(memberIds, 230, pos);
+  ring(topicIds, 430, pos);
+  return pos;
+}
+
+function ring(ids, r, pos) {
+  const n = ids.length;
+  ids.forEach((id, i) => {
+    const angle = n > 0 ? (i / n) * Math.PI * 2 - Math.PI / 2 : 0;
+    pos[id] = { x: Math.cos(angle) * r, y: Math.sin(angle) * r };
+  });
 }
 
 /* ------------------------------------------------------------- render */
@@ -386,8 +346,8 @@ function computeLayout(nodes, edges) {
 function render() {
   edgesLayer.innerHTML = '';
   nodesLayer.innerHTML = '';
-  state.nodeEls = {};
   state.edgeEls = [];
+  state.nodeEls = {};
 
   for (const edge of state.edges) {
     const a = state.pos[edge.source];
@@ -395,45 +355,75 @@ function render() {
     if (!a || !b) continue;
     const style = EDGE_STYLE[edge.kind] || EDGE_STYLE.filed;
     const line = el('line', {
-      x1: a.x,
-      y1: a.y,
-      x2: b.x,
-      y2: b.y,
-      stroke: style.color,
-      'stroke-width': style.width,
+      x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+      stroke: style.color, 'stroke-width': style.width,
       class: 'edge edge-' + edge.kind,
     });
     if (style.dash) line.setAttribute('stroke-dasharray', style.dash);
     if (style.arrow) line.setAttribute('marker-end', 'url(#arrow-' + edge.kind + ')');
     edgesLayer.appendChild(line);
-    state.edgeEls.push({ el: line, source: edge.source, target: edge.target, kind: edge.kind });
+    state.edgeEls.push({ el: line, kind: edge.kind, source: edge.source, target: edge.target });
   }
 
   for (const node of state.nodes) {
     const p = state.pos[node.id];
     if (!p) continue;
     const g = el('g', {
-      class:
-        'node ' + node.kind + (node.current === false ? ' superseded' : ''),
+      class: 'node ' + node.kind + (node.current === false ? ' superseded' : ''),
       transform: 'translate(' + p.x + ',' + p.y + ')',
     });
     g.setAttribute('data-id', node.id);
-    const r = radius(node);
-    // `<title>` should be the first child so browsers use it as the tooltip.
     const title = el('title');
     title.textContent = node.label || node.id;
     g.appendChild(title);
-    g.appendChild(el('circle', { r: r, fill: nodeColor(node) }));
-    const text = el('text', { x: r + 5, y: 1 });
+    g.appendChild(el('circle', { r: radius(node), fill: nodeColor(node) }));
+    const text = el('text', { x: radius(node) + 5, y: 1 });
     text.textContent = truncate(node.label || node.id, 34);
     g.appendChild(text);
+    g.addEventListener('pointerenter', () => setHover(node.id));
+    g.addEventListener('pointerleave', () => setHover(null));
     nodesLayer.appendChild(g);
     state.nodeEls[node.id] = g;
   }
 
-  applyFilters();
+  applyFilter();
   if (state.selected && state.nodeEls[state.selected]) {
     state.nodeEls[state.selected].classList.add('selected');
+  }
+}
+
+function setHover(id) {
+  if (state.hover === id) return;
+  state.hover = id;
+  if (!id) return applyFilter(); // filter re-applies dim/emphasis
+  const neighbors = new Set([id]);
+  for (const edge of state.edgeEls) {
+    if (edge.source === id) neighbors.add(edge.target);
+    if (edge.target === id) neighbors.add(edge.source);
+  }
+  for (const [nodeId, g] of Object.entries(state.nodeEls)) {
+    g.classList.toggle('dim', !neighbors.has(nodeId));
+  }
+  for (const edge of state.edgeEls) {
+    edge.el.classList.toggle('dim', edge.source !== id && edge.target !== id);
+  }
+}
+
+function applyFilter() {
+  const query = state.query;
+  for (const node of state.nodes) {
+    const g = state.nodeEls[node.id];
+    if (!g) continue;
+    const match = !query ||
+      (node.label || '').toLowerCase().includes(query) ||
+      node.id.toLowerCase().includes(query);
+    g.classList.toggle('filtered-out', !match);
+  }
+  for (const edge of state.edgeEls) {
+    const out =
+      state.nodeEls[edge.source] && state.nodeEls[edge.source].classList.contains('filtered-out') ||
+      state.nodeEls[edge.target] && state.nodeEls[edge.target].classList.contains('filtered-out');
+    edge.el.classList.toggle('filtered-out', out);
   }
 }
 
@@ -453,86 +443,302 @@ function updateEdge(edge) {
   edge.el.setAttribute('y2', b.y);
 }
 
-function applyFilters() {
-  const query = state.query.trim().toLowerCase();
-  for (const node of state.nodes) {
-    const g = state.nodeEls[node.id];
-    if (!g) continue;
-    const kindOk = state.filters[node.kind] !== false;
-    const textOk =
-      !query ||
-      (node.label || '').toLowerCase().includes(query) ||
-      node.id.toLowerCase().includes(query);
-    g.classList.toggle('hidden', !kindOk);
-    g.classList.toggle('dimmed', kindOk && !textOk);
-  }
-  for (const edge of state.edgeEls) {
-    const sourceKind = state.nodeById[edge.source] && state.nodeById[edge.source].kind;
-    const targetKind = state.nodeById[edge.target] && state.nodeById[edge.target].kind;
-    const hide =
-      state.filters[sourceKind] === false || state.filters[targetKind] === false;
-    edge.el.style.display = hide ? 'none' : '';
+/* ------------------------------------------------------------- chrome */
+
+function updateCrumbs() {
+  crumbsEl.innerHTML = '';
+  const add = (label, onClick, leaf) => {
+    if (crumbsEl.childElementCount) {
+      const sep = document.createElement('span');
+      sep.className = 'sep'; sep.textContent = '/';
+      crumbsEl.appendChild(sep);
+    }
+    const c = document.createElement('span');
+    c.className = 'crumb' + (leaf ? ' leaf' : '');
+    c.textContent = label;
+    if (onClick) c.addEventListener('click', onClick);
+    crumbsEl.appendChild(c);
+  };
+  add('bonsai', () => { backTo('landing'); });
+  if (state.trunk) {
+    const trunkLabel = state.trunk;
+    if (state.view === 'trunk') {
+      add(trunkLabel, null, true);
+    } else {
+      add(trunkLabel, () => openTrunk(state.trunk));
+      if (state.focus) add(nodeLabel(state.focus), null, true);
+    }
   }
 }
 
-function updateStats() {
-  const counts = {};
-  for (const node of state.nodes) counts[node.kind] = (counts[node.kind] || 0) + 1;
-  const parts = [];
-  for (const kind of ['topic', 'artifact', 'belief', 'fact', 'missing']) {
-    if (!counts[kind]) continue;
-    parts.push(counts[kind] + ' ' + kind + (counts[kind] === 1 ? '' : 's'));
+function updateStats(scope) {
+  if (scope === 'topics') {
+    statsEl.textContent = state.nodes.length + ' topics · trunk ' + state.trunk;
+  } else {
+    const members = state.edges.filter((e) => e.kind === 'filed' && e.source === state.focus).length;
+    statsEl.textContent = members + ' members · ' + state.trunk;
   }
-  const trunk = state.trunk ? ' · trunk ' + state.trunk : '';
-  const policy = state.policy ? ' · ' + state.policy : '';
-  statsEl.textContent = parts.join(' · ') + trunk + policy;
+}
+
+function updateHint(scope) {
+  hintEl.textContent = scope === 'topics'
+    ? 'Click a topic to see what is filed under it.'
+    : 'Click a node to read it. Drag to pan, scroll to zoom.';
+}
+
+function backTo(view) {
+  if (view === 'landing') { loadTrunks(); return; }
+  if (view === 'trunk') { openTrunk(state.trunk); return; }
+}
+
+function goBack() {
+  if (state.view === 'local') openTrunk(state.trunk);
+  else if (state.view === 'trunk') loadTrunks();
+}
+
+/* ------------------------------------------------------------- selection */
+
+async function selectNode(id) {
+  const node = state.nodeById[id];
+  if (!node) return;
+
+  // Topics navigate: re-center the local graph on them.
+  if (node.kind === 'topic' && state.view === 'trunk') {
+    return openTopic(id);
+  }
+  if (node.kind === 'topic' && state.view === 'local' && id !== state.focus) {
+    return openTopic(id);
+  }
+
+  state.selected = id;
+  for (const [nodeId, g] of Object.entries(state.nodeEls)) {
+    g.classList.toggle('selected', nodeId === id);
+  }
+  await renderDetail(node);
+}
+
+async function renderDetail(node) {
+  const token = ++state.contentToken;
+  detailEl.classList.remove('empty');
+
+  const badges = [
+    '<span class="badge kind-' + escapeHtml(node.kind) + '">' + escapeHtml(node.kind) + '</span>',
+  ];
+  if (node.artifact_kind) badges.push('<span class="badge">' + escapeHtml(node.artifact_kind) + '</span>');
+  if (node.fact_kind) badges.push('<span class="badge">' + escapeHtml(node.fact_kind) + '</span>');
+  if (node.standing) badges.push('<span class="badge">' + escapeHtml(node.standing) + '</span>');
+  if (node.current === false) badges.push('<span class="badge stale">superseded</span>');
+  if (node.missing) badges.push('<span class="badge">missing</span>');
+
+  let body = '';
+  if (node.kind === 'topic') body = renderTopicDetail(node);
+  else if (node.kind === 'fact') body = renderFactDetail(node);
+  else if (node.kind === 'missing') body = '<p class="markdown">(unresolved reference — not live in this fold)</p>';
+  else body = '<div class="markdown" id="content-box">loading…</div>';
+
+  detailEl.innerHTML =
+    '<h2>' + escapeHtml(node.label || node.id) + '</h2>' +
+    '<div class="sub">' + escapeHtml(node.id) + '</div>' +
+    '<div class="badges">' + badges.join('') + '</div>' +
+    body;
+
+  wireDetailLinks();
+
+  if (node.kind === 'artifact' || node.kind === 'belief') {
+    try {
+      const text = await fetchContent(node.digest);
+      if (token !== state.contentToken) return;
+      const box = document.getElementById('content-box');
+      if (box) box.innerHTML = renderMarkdown(text);
+    } catch (err) {
+      if (token !== state.contentToken) return;
+      const box = document.getElementById('content-box');
+      if (box) box.textContent = 'error: ' + err.message;
+    }
+  }
+}
+
+function renderTopicDetail(node) {
+  const parts = [];
+  const members = state.edges.filter((e) => e.kind === 'filed' && e.source === node.id);
+  const subtopics = state.edges.filter((e) => e.kind === 'subtopic' && e.source === node.id);
+  const seeAlso = state.edges.filter((e) => e.kind === 'see_also' && (e.source === node.id || e.target === node.id));
+
+  if (subtopics.length) {
+    parts.push('<div class="section-title">Subtopics</div><ul class="member-list">');
+    for (const e of subtopics) {
+      parts.push(memberRow(e.target));
+    }
+    parts.push('</ul>');
+  }
+  if (members.length) {
+    parts.push('<div class="section-title">Members</div><ul class="member-list">');
+    for (const e of members) parts.push(memberRow(e.target));
+    parts.push('</ul>');
+  }
+  if (seeAlso.length) {
+    parts.push('<div class="section-title">See also</div><ul class="member-list">');
+    for (const e of seeAlso) {
+      const other = e.source === node.id ? e.target : e.source;
+      parts.push(memberRow(other));
+    }
+    parts.push('</ul>');
+  }
+  if (!subtopics.length && !members.length && !seeAlso.length) {
+    parts.push('<p class="markdown">(no members filed under this topic)</p>');
+  }
+  return parts.join('');
+}
+
+function memberRow(id) {
+  const n = state.nodeById[id];
+  const label = n ? n.label || n.id : id;
+  const color = n ? nodeColor(n) : KIND_COLOR.missing;
+  const meta = n && n.kind !== 'topic' ? n.kind : '';
+  const clickable = n ? 'data-goto="' + escapeHtml(id) + '"' : '';
+  return '<li><span class="dot" style="background:' + color + '"></span>' +
+    '<span class="link" ' + clickable + '>' + escapeHtml(label) + '</span>' +
+    (meta ? '<span class="meta">' + escapeHtml(meta) + '</span>' : '') +
+    '</li>';
+}
+
+function renderFactDetail(node) {
+  return '<div class="fact-body">' +
+    '<span class="claim">' + escapeHtml(node.claim || '') + '</span> = ' +
+    escapeHtml(JSON.stringify(node.value)) +
+    (node.reason_text ? '<div class="reason">reason: ' + escapeHtml(node.reason_text) + '</div>' : '') +
+    '</div>';
+}
+
+function wireDetailLinks() {
+  for (const link of detailEl.querySelectorAll('[data-goto]')) {
+    link.addEventListener('click', () => {
+      const target = link.getAttribute('data-goto');
+      selectNode(target);
+    });
+  }
+}
+
+async function fetchContent(digest) {
+  const url = '/api/content?trunk=' + encodeURIComponent(state.trunk) +
+    '&digest=' + encodeURIComponent(digest);
+  const res = await fetch(url);
+  if (!res.ok) {
+    let message = 'content unavailable (' + res.status + ')';
+    try { const body = await res.json(); if (body.error) message = body.error; } catch (e) { /* ignore */ }
+    throw new Error(message);
+  }
+  return await res.text();
+}
+
+/* ------------------------------------------------------------- markdown */
+
+function renderMarkdown(src) {
+  const lines = String(src).split('\n');
+  const out = [];
+  let i = 0;
+  let listOpen = null;
+  let para = [];
+
+  const flushList = () => { if (listOpen) { out.push('</' + listOpen + '>'); listOpen = null; } };
+  const flushPara = () => { if (para.length) { out.push('<p>' + para.join(' ') + '</p>'); para = []; } };
+
+  while (i < lines.length) {
+    const raw = lines[i];
+    const line = raw.replace(/\s+$/, '');
+    const trimmed = line.trim();
+
+    // fenced code block
+    if (/^```/.test(trimmed)) {
+      flushList(); flushPara();
+      const code = [];
+      i++;
+      while (i < lines.length && !/^```/.test(lines[i].trim())) { code.push(lines[i]); i++; }
+      i++; // closing fence
+      out.push('<pre><code>' + escapeHtml(code.join('\n')) + '</code></pre>');
+      continue;
+    }
+    // heading
+    const heading = line.match(/^(#{1,6})\s+(.*)$/);
+    if (heading) {
+      flushList(); flushPara();
+      const level = heading[1].length;
+      out.push('<h' + level + '>' + inline(heading[2]) + '</h' + level + '>');
+      i++; continue;
+    }
+    // horizontal rule
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      flushList(); flushPara();
+      out.push('<hr>'); i++; continue;
+    }
+    // blockquote
+    if (/^>\s?/.test(line)) {
+      flushList(); flushPara();
+      const quote = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) {
+        quote.push(lines[i].replace(/^>\s?/, '')); i++;
+      }
+      out.push('<blockquote>' + renderMarkdown(quote.join('\n')) + '</blockquote>');
+      continue;
+    }
+    // unordered list
+    if (/^[-*+]\s+/.test(line)) {
+      if (listOpen !== 'ul') { flushList(); flushPara(); out.push('<ul>'); listOpen = 'ul'; }
+      out.push('<li>' + inline(line.replace(/^[-*+]\s+/, '')) + '</li>');
+      i++; continue;
+    }
+    // ordered list
+    if (/^\d+[.)]\s+/.test(line)) {
+      if (listOpen !== 'ol') { flushList(); flushPara(); out.push('<ol>'); listOpen = 'ol'; }
+      out.push('<li>' + inline(line.replace(/^\d+[.)]\s+/, '')) + '</li>');
+      i++; continue;
+    }
+    // blank line ends a paragraph / list
+    if (trimmed === '') { flushList(); flushPara(); i++; continue; }
+
+    flushList();
+    para.push(inline(line));
+    i++;
+  }
+  flushList(); flushPara();
+  return out.join('\n');
+}
+
+function inline(s) {
+  let t = escapeHtml(s);
+  t = t.replace(/`([^`]+)`/g, '<code>$1</code>');
+  t = t.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  t = t.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+  t = t.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+  t = t.replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, '$1<em>$2</em>');
+  t = t.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, text, url) =>
+    /^https?:\/\//i.test(url)
+      ? '<a href="' + url + '" target="_blank" rel="noopener">' + text + '</a>'
+      : text);
+  return t;
 }
 
 /* ------------------------------------------------------------- view transform */
 
 function applyTransform() {
-  viewport.setAttribute(
-    'transform',
-    'translate(' + state.tx + ',' + state.ty + ') scale(' + state.k + ')'
-  );
+  viewport.setAttribute('transform', 'translate(' + state.tx + ',' + state.ty + ') scale(' + state.k + ')');
 }
 
 function fitView() {
-  if (!state.nodes.length) {
-    state.k = 1;
-    state.tx = 0;
-    state.ty = 0;
-    applyTransform();
-    return;
-  }
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
+  if (!state.nodes.length) { state.k = 1; state.tx = 0; state.ty = 0; applyTransform(); return; }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const node of state.nodes) {
     const p = state.pos[node.id];
-    minX = Math.min(minX, p.x);
-    maxX = Math.max(maxX, p.x);
-    minY = Math.min(minY, p.y);
-    maxY = Math.max(maxY, p.y);
+    if (!p) continue;
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
   }
-  const pad = 60;
-  minX -= pad;
-  minY -= pad;
-  maxX += pad;
-  maxY += pad;
+  const pad = 70;
+  minX -= pad; minY -= pad; maxX += pad; maxY += pad;
   const rect = svg.getBoundingClientRect();
-  const w = Math.max(1, rect.width);
-  const h = Math.max(1, rect.height);
-  if (w < 10 || h < 10) {
-    state.k = 1;
-    state.tx = 0;
-    state.ty = 0;
-    applyTransform();
-    return;
-  }
+  const w = Math.max(1, rect.width), h = Math.max(1, rect.height);
   const k = Math.min(w / (maxX - minX), h / (maxY - minY));
-  state.k = clamp(k, 0.1, 2.5);
+  state.k = clamp(k, 0.15, 1.5);
   state.tx = (w - (maxX - minX) * state.k) / 2 - minX * state.k;
   state.ty = (h - (maxY - minY) * state.k) / 2 - minY * state.k;
   applyTransform();
@@ -548,6 +754,8 @@ function screenToWorld(clientX, clientY) {
 
 /* ------------------------------------------------------------- interaction */
 
+let drag = null;
+
 function wireCanvas() {
   svg.addEventListener('pointerdown', (ev) => {
     if (ev.button !== 0) return;
@@ -557,31 +765,12 @@ function wireCanvas() {
       const p = state.pos[id];
       if (!p) return;
       const world = screenToWorld(ev.clientX, ev.clientY);
-      drag = {
-        type: 'node',
-        id,
-        ox: world.x,
-        oy: world.y,
-        x0: p.x,
-        y0: p.y,
-        moved: false,
-      };
+      drag = { type: 'node', id, ox: world.x, oy: world.y, x0: p.x, y0: p.y, moved: false };
     } else {
-      drag = {
-        type: 'pan',
-        ox: ev.clientX,
-        oy: ev.clientY,
-        tx0: state.tx,
-        ty0: state.ty,
-        moved: false,
-      };
+      drag = { type: 'pan', ox: ev.clientX, oy: ev.clientY, tx0: state.tx, ty0: state.ty, moved: false };
       canvasWrap.classList.add('panning');
     }
-    try {
-      svg.setPointerCapture(ev.pointerId);
-    } catch (e) {
-      /* ignore */
-    }
+    try { svg.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
     ev.preventDefault();
   });
 
@@ -616,175 +805,25 @@ function wireCanvas() {
     const id = drag.id;
     drag = null;
     canvasWrap.classList.remove('panning');
-    try {
-      svg.releasePointerCapture(ev.pointerId);
-    } catch (e) {
-      /* ignore */
-    }
+    try { svg.releasePointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
     if (wasNode && !moved) selectNode(id);
   };
   svg.addEventListener('pointerup', endDrag);
   svg.addEventListener('pointercancel', endDrag);
 
-  svg.addEventListener(
-    'wheel',
-    (ev) => {
-      ev.preventDefault();
-      const rect = svg.getBoundingClientRect();
-      const mx = ev.clientX - rect.left;
-      const my = ev.clientY - rect.top;
-      const factor = Math.exp(-ev.deltaY * 0.0015);
-      const k0 = state.k;
-      const k = clamp(k0 * factor, 0.1, 6);
-      state.tx = mx - (mx - state.tx) * (k / k0);
-      state.ty = my - (my - state.ty) * (k / k0);
-      state.k = k;
-      applyTransform();
-    },
-    { passive: false }
-  );
-}
-
-function focusNode(id) {
-  const p = state.pos[id];
-  if (!p) return;
-  const rect = svg.getBoundingClientRect();
-  state.tx = rect.width / 2 - p.x * state.k;
-  state.ty = rect.height / 2 - p.y * state.k;
-  applyTransform();
-}
-
-/* ------------------------------------------------------------- detail panel */
-
-async function selectNode(id) {
-  state.selected = id;
-  for (const [nodeId, g] of Object.entries(state.nodeEls)) {
-    g.classList.toggle('selected', nodeId === id);
-  }
-  const node = state.nodeById[id];
-  if (!node) return;
-  await renderDetail(node);
-}
-
-function metaRows(node) {
-  const rows = [['id', node.id]];
-  if (node.seq != null) rows.push(['seq', String(node.seq)]);
-  if (node.author) rows.push(['author', node.author]);
-  if (node.kind === 'topic') {
-    if (node.name && node.name !== node.label) rows.push(['name', node.name]);
-    if (node.subtopics && node.subtopics.length) rows.push(['subtopics', node.subtopics.join(', ')]);
-    if (node.see_also && node.see_also.length) rows.push(['see also', node.see_also.join(', ')]);
-  } else if (node.kind === 'artifact') {
-    if (node.source_uri) rows.push(['source', node.source_uri]);
-    if (node.mime) rows.push(['mime', node.mime]);
-  } else if (node.kind === 'belief') {
-    if (node.standing) rows.push(['standing', node.standing]);
-    if (node.scarred_by) rows.push(['scarred by', node.scarred_by]);
-  } else if (node.kind === 'fact') {
-    if (node.claim) rows.push(['claim', node.claim]);
-    if (node.value != null) rows.push(['value', JSON.stringify(node.value)]);
-    if (node.reason_text) rows.push(['reason', node.reason_text]);
-  }
-  return rows;
-}
-
-async function renderDetail(node) {
-  const token = ++state.contentToken;
-  detailEl.classList.remove('empty');
-
-  const parts = [];
-  parts.push('<h2>' + escapeHtml(node.label || node.id) + '</h2>');
-  parts.push('<div class="badges">');
-  parts.push('<span class="badge kind-' + escapeHtml(node.kind) + '">' + escapeHtml(node.kind) + '</span>');
-  if (node.artifact_kind) parts.push('<span class="badge">' + escapeHtml(node.artifact_kind) + '</span>');
-  if (node.fact_kind) parts.push('<span class="badge">' + escapeHtml(node.fact_kind) + '</span>');
-  if (node.standing) parts.push('<span class="badge">' + escapeHtml(node.standing) + '</span>');
-  if (node.current === false) parts.push('<span class="badge stale">superseded</span>');
-  if (node.sensitivity) parts.push('<span class="badge">sensitive: ' + escapeHtml(node.sensitivity) + '</span>');
-  if (node.missing) parts.push('<span class="badge">missing</span>');
-  parts.push('</div>');
-
-  parts.push('<dl>');
-  for (const [key, value] of metaRows(node)) {
-    parts.push('<dt>' + escapeHtml(key) + '</dt><dd>' + escapeHtml(value) + '</dd>');
-  }
-  parts.push('</dl>');
-
-  const incident = state.edges.filter(
-    (e) => e.source === node.id || e.target === node.id
-  );
-  if (incident.length) {
-    parts.push('<h3>Connections</h3><ul class="edge-list">');
-    for (const edge of incident) {
-      const outgoing = edge.source === node.id;
-      const otherId = outgoing ? edge.target : edge.source;
-      const than = state.nodeById[otherId];
-      const label = than ? than.label || than.id : otherId;
-      parts.push(
-        '<li><span class="rel">' + escapeHtml(edge.kind) + '</span>' +
-          '<span class="arrow">' + (outgoing ? '→' : '←') + '</span>' +
-          '<a data-goto="' + escapeHtml(otherId) + '">' + escapeHtml(label) + '</a></li>'
-      );
-    }
-    parts.push('</ul>');
-  }
-
-  parts.push('<h3>Content</h3>');
-  let body;
-  if (node.kind === 'fact') {
-    body = node.claim + ' = ' + JSON.stringify(node.value);
-    if (node.reason_text) body += '\n\nreason: ' + node.reason_text;
-  } else if (node.kind === 'topic') {
-    body = '(topic node — see Connections)';
-  } else if (node.kind === 'missing') {
-    body = '(unresolved reference — the target is not live in this fold)';
-  } else {
-    body = 'loading…';
-  }
-  parts.push('<pre id="content-box">' + escapeHtml(body) + '</pre>');
-
-  detailEl.innerHTML = parts.join('');
-
-  for (const link of detailEl.querySelectorAll('a[data-goto]')) {
-    link.addEventListener('click', () => {
-      const target = link.getAttribute('data-goto');
-      selectNode(target);
-      focusNode(target);
-    });
-  }
-
-  if (node.kind === 'artifact' || node.kind === 'belief') {
-    try {
-      const text = await fetchContent(node.digest);
-      if (token !== state.contentToken) return; // a newer selection won
-      const box = document.getElementById('content-box');
-      if (box) box.textContent = text;
-    } catch (err) {
-      if (token !== state.contentToken) return;
-      const box = document.getElementById('content-box');
-      if (box) box.textContent = 'error: ' + err.message;
-    }
-  }
-}
-
-async function fetchContent(digest) {
-  const url =
-    '/api/content?trunk=' +
-    encodeURIComponent(state.trunk) +
-    '&digest=' +
-    encodeURIComponent(digest);
-  const res = await fetch(url);
-  if (!res.ok) {
-    let message = 'content unavailable (' + res.status + ')';
-    try {
-      const body = await res.json();
-      if (body.error) message = body.error;
-    } catch (e) {
-      /* ignore */
-    }
-    throw new Error(message);
-  }
-  return await res.text();
+  svg.addEventListener('wheel', (ev) => {
+    ev.preventDefault();
+    const rect = svg.getBoundingClientRect();
+    const mx = ev.clientX - rect.left;
+    const my = ev.clientY - rect.top;
+    const factor = Math.exp(-ev.deltaY * 0.0015);
+    const k0 = state.k;
+    const k = clamp(k0 * factor, 0.1, 6);
+    state.tx = mx - (mx - state.tx) * (k / k0);
+    state.ty = my - (my - state.ty) * (k / k0);
+    state.k = k;
+    applyTransform();
+  }, { passive: false });
 }
 
 function showError(message) {
