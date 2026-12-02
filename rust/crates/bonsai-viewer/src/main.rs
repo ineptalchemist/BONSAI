@@ -316,9 +316,12 @@ fn handle(mut stream: TcpStream, state: &State) {
 
     // DNS-rebinding defense: a rebinding page makes its own hostname the
     // browser's `Host`, so only accept our loopback names. A same-origin
-    // request from the viewer's own page sends one of these.
-    if let Some(host) = header_value(&request, "host") {
-        if !host_allowed(&host) {
+    // request from the viewer's own page sends one of these. A missing `Host`
+    // is rejected too: this is the only rebinding defense, so it must not
+    // fail open.
+    match header_value(&request, "host") {
+        Some(host) if host_allowed(&host) => {}
+        _ => {
             respond(
                 &mut stream,
                 "421 Misdirected Request",
@@ -457,7 +460,7 @@ fn hex_value(byte: u8) -> Option<u8> {
 
 fn respond(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) {
     let header = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(header.as_bytes());

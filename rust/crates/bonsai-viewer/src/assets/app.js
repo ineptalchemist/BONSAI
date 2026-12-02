@@ -96,6 +96,15 @@ function truncate(value, limit) {
   return s.length > limit ? s.slice(0, limit - 1) + '…' : s;
 }
 
+/// A label that stays unique within the current view: colliding labels get a
+/// short id suffix (the topic id tail, or an 8-char digest prefix).
+function displayLabel(node, labelCounts) {
+  const base = node.label || node.id;
+  if ((labelCounts[base] || 0) <= 1) return base;
+  const tail = node.id.replace(/^[a-z]+:/, '');
+  return base + ' · ' + (node.kind === 'topic' ? tail : tail.slice(0, 8));
+}
+
 function nodeColor(node) {
   if (node.kind === 'topic') return KIND_COLOR.topic;
   if (node.kind === 'artifact') return ARTIFACT_COLOR[node.artifact_kind] || KIND_COLOR.artifact;
@@ -365,6 +374,13 @@ function render() {
     state.edgeEls.push({ el: line, kind: edge.kind, source: edge.source, target: edge.target });
   }
 
+  // Disambiguate labels only when they collide in this view.
+  const labelCounts = {};
+  for (const n of state.nodes) {
+    const l = n.label || n.id;
+    labelCounts[l] = (labelCounts[l] || 0) + 1;
+  }
+
   for (const node of state.nodes) {
     const p = state.pos[node.id];
     if (!p) continue;
@@ -374,11 +390,11 @@ function render() {
     });
     g.setAttribute('data-id', node.id);
     const title = el('title');
-    title.textContent = node.label || node.id;
+    title.textContent = node.kind === 'artifact' && node.source_uri ? node.source_uri : (node.label || node.id);
     g.appendChild(title);
     g.appendChild(el('circle', { r: radius(node), fill: nodeColor(node) }));
     const text = el('text', { x: radius(node) + 5, y: 1 });
-    text.textContent = truncate(node.label || node.id, 34);
+    text.textContent = truncate(displayLabel(node, labelCounts), 34);
     g.appendChild(text);
     g.addEventListener('pointerenter', () => setHover(node.id));
     g.addEventListener('pointerleave', () => setHover(null));
@@ -395,7 +411,13 @@ function render() {
 function setHover(id) {
   if (state.hover === id) return;
   state.hover = id;
-  if (!id) return applyFilter(); // filter re-applies dim/emphasis
+  if (!id) {
+    // Leaving a node: clear the focus dimming (the kind/filter dimming is a
+    // separate class, so this does not disturb an active text filter).
+    for (const g of Object.values(state.nodeEls)) g.classList.remove('dim');
+    for (const edge of state.edgeEls) edge.el.classList.remove('dim');
+    return;
+  }
   const neighbors = new Set([id]);
   for (const edge of state.edgeEls) {
     if (edge.source === id) neighbors.add(edge.target);
@@ -596,8 +618,9 @@ function memberRow(id) {
   const color = n ? nodeColor(n) : KIND_COLOR.missing;
   const meta = n && n.kind !== 'topic' ? n.kind : '';
   const clickable = n ? 'data-goto="' + escapeHtml(id) + '"' : '';
+  const tip = n && n.source_uri ? ' title="' + escapeHtml(n.source_uri) + '"' : '';
   return '<li><span class="dot" style="background:' + color + '"></span>' +
-    '<span class="link" ' + clickable + '>' + escapeHtml(label) + '</span>' +
+    '<span class="link" ' + clickable + tip + '>' + escapeHtml(label) + '</span>' +
     (meta ? '<span class="meta">' + escapeHtml(meta) + '</span>' : '') +
     '</li>';
 }
