@@ -348,7 +348,7 @@ fn fold_from_json(doc: &Value) -> Result<Fold, ()> {
     }
     // Derive the lineage this document implies (live edges only — withdrawn
     // arrivals are not serialized), then recompute `current` with the same
-    // reachability + URI-latest rule the live fold uses (D101).
+    // reachability + URI-latest rule the live fold uses (D102).
     let mut lineage: HashMap<String, Vec<String>> = HashMap::new();
     for (digest, artifact) in &artifacts {
         if let Some(sup) = &artifact.supersedes {

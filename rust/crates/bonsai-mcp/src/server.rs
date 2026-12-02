@@ -1325,10 +1325,38 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Standing groundings whose cited target has drifted from its current head — the re-grounding worklist. Each row carries claim/claim_kind/target/target_uri/current_heads/disposition (`re-cite`, `fact-replaced`, `historical`, `target-dead`) and the link or fact event to withdraw. Derived; nothing stored. `trunk` defaults to BONSAI_TRUNK unless passed."
+        description = "Standing groundings whose cited target has drifted from its current head, or whose vault file has been deleted — the re-grounding worklist. Each row carries claim/claim_kind/target/target_uri/current_heads/disposition (`re-cite`, `fact-replaced`, `historical`, `target-dead`, `belief-superseded`, `no-citable-head`, `file-gone`) and the link or fact event to withdraw. Derived; nothing stored. `trunk` defaults to BONSAI_TRUNK unless passed."
     )]
     fn stale_evidence(&self, Parameters(p): Parameters<StaleEvidenceParams>) -> String {
-        match self.with_contract(p.trunk.as_deref(), |c| ok(c.stale_evidence())) {
+        let name = match self.trunk_name(p.trunk.as_deref()) {
+            Ok(n) => n,
+            Err(e) => return err(e),
+        };
+        match self.with_contract(Some(&name), |c| {
+            let mut v = c.stale_evidence();
+            // Deleted vault files: only otherwise-current targets (a drifted
+            // target already has a stale row).
+            let gone = bonsai::ops::gone_rows(c.log(), &c.fold(None), &name);
+            if !gone.is_empty() {
+                if let Some(rows) = v.get_mut("rows").and_then(Value::as_array_mut) {
+                    rows.extend(gone);
+                    rows.sort_by(|a, b| {
+                        let ak = (
+                            a["claim_kind"].as_str().unwrap_or(""),
+                            a["claim"].as_str().unwrap_or(""),
+                            a["target"].as_str().unwrap_or(""),
+                        );
+                        let bk = (
+                            b["claim_kind"].as_str().unwrap_or(""),
+                            b["claim"].as_str().unwrap_or(""),
+                            b["target"].as_str().unwrap_or(""),
+                        );
+                        ak.cmp(&bk)
+                    });
+                }
+            }
+            ok(v)
+        }) {
             Ok(s) => s,
             Err(e) => err(e),
         }

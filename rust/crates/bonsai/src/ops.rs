@@ -4,14 +4,14 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use bonsai_substrate::events::FactKind;
+use bonsai_substrate::events::{EventType, FactKind};
 use bonsai_substrate::identity::sha256_hex;
 use bonsai_substrate::log::AppendResult;
 use bonsai_substrate::trunk::{path_for_uri, TrunkRegistry};
 use serde_json::{json, Value};
 
 use crate::error::CliError;
-use crate::query::{guess_mime, latest_arrivals};
+use crate::query::{guess_mime, latest_arrivals, live_arrivals_by_uri};
 use crate::Contract;
 
 /// Mirror every tracked source that has drifted from the disk, as the
@@ -43,6 +43,11 @@ pub struct RefreshReport {
     /// uris skipped because the content matched a credential shape; the batch
     /// still commits for the rest.
     pub skipped_secrets: Vec<(String, &'static str)>,
+    /// uris whose file matches an older stored version: a rollback, which
+    /// needs a withdraw first (`bonsai rewind <uri>`); nothing committed.
+    pub rollbacks: Vec<String>,
+    /// uris with more than one live version (a pre-existing fork).
+    pub forks: Vec<String>,
 }
 
 /// The refresh core over an explicit uri set: map each uri to disk, arrive on
@@ -58,6 +63,7 @@ fn refresh_uris(
     let mut contract = Contract::open(root);
     let folded = contract.fold(None);
     let latest = latest_arrivals(contract.log());
+    let live = live_arrivals_by_uri(contract.log());
 
     let mut ordered: Vec<&String> = uris.iter().collect();
     ordered.sort();
@@ -78,8 +84,19 @@ fn refresh_uris(
             continue;
         }
         let digest = sha256_hex(&data);
+        let arrivals = live.get(uri);
+        if arrivals.map(|a| a.len()).unwrap_or(0) > 1 {
+            report.forks.push(uri.clone());
+        }
         let head = latest.get(uri).cloned();
         if head.as_deref() == Some(digest.as_str()) {
+            continue;
+        }
+        // The file matches an older stored version: recording it as a forward
+        // supersede would close a live cycle. Report it; `bonsai rewind`
+        // performs the withdraw-then-arrive.
+        if head.is_some() && arrivals.is_some_and(|a| a.iter().any(|(_, d)| d == &digest)) {
+            report.rollbacks.push(uri.clone());
             continue;
         }
         let inherited = head
@@ -535,6 +552,16 @@ pub fn watch_pass(
     for (uri, shape) in &report.skipped_secrets {
         lines.push(format!("SKIPPED {uri}: matches {shape} — not ingested"));
     }
+    for uri in &report.rollbacks {
+        lines.push(format!(
+            "ROLLBACK {uri}: the file matches an older version; `bonsai rewind {uri}` records it"
+        ));
+    }
+    for uri in &report.forks {
+        lines.push(format!(
+            "FORK {uri}: multiple live versions; `bonsai rewind {uri}` after checking the file"
+        ));
+    }
     for uri in &selection.deselected {
         lines.push(format!("deselected {uri}: no longer selected; `bonsai untrack` to remove"));
     }
@@ -920,7 +947,7 @@ fn slugify(text: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
-/// Best-effort freshness of an artifact's vault file against its ingest (D101).
+/// Best-effort freshness of an artifact's vault file against its ingest (D102).
 /// Warn-only: the read path never writes, and the watcher remains the single
 /// ingestion authority. States: `current`, `vault-newer`, `vault-missing`,
 /// `untracked`, `no-roots`, `unknown` (registry unreadable).
@@ -994,5 +1021,206 @@ pub fn freshness(folded: &bonsai_projection::fold::Fold, trunk: &str, uri: &str)
         "uri": uri,
         "path": path.display().to_string(),
         "ingested_seq": head.map(|a| a.seq),
+    })
+}
+
+/// Rows for standing groundings whose vault file no longer exists (D102).
+/// Only targets that are otherwise *current* are reported — a drifted target
+/// already has a stale row. Derived, warn-only; no writes.
+pub fn gone_rows(
+    log: &bonsai_substrate::log::Log,
+    folded: &bonsai_projection::fold::Fold,
+    trunk: &str,
+) -> Vec<Value> {
+    let Ok(registry) = TrunkRegistry::load(None) else {
+        return Vec::new();
+    };
+    let roots = registry.roots_for(trunk);
+    if roots.is_empty() {
+        return Vec::new();
+    }
+    let mut cache: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    let mut is_gone = |uri: &str| -> bool {
+        if let Some(v) = cache.get(uri) {
+            return *v;
+        }
+        let gone = match path_for_uri(uri, &roots) {
+            Some(p) => !p.is_file(),
+            None => false,
+        };
+        cache.insert(uri.to_string(), gone);
+        gone
+    };
+    let fact_claims: HashSet<&str> = folded.facts.values().map(|f| f.claim_id.as_str()).collect();
+    let mut rows: Vec<Value> = Vec::new();
+
+    let mut push = |claim: &str,
+                    claim_kind: &str,
+                    target: &str,
+                    seq: u64,
+                    fact_kind: Option<&str>,
+                    rows: &mut Vec<Value>| {
+        let Some(artifact) = folded.artifacts.get(target) else {
+            return;
+        };
+        if !artifact.current {
+            return; // drift rows already cover a non-current target
+        }
+        let Some(uri) = artifact.source_uri.clone() else {
+            return;
+        };
+        if !is_gone(&uri) {
+            return;
+        }
+        let heads: Vec<String> = bonsai_projection::fold::artifact_heads(folded, target)
+            .into_iter()
+            .filter(|d| {
+                folded
+                    .artifacts
+                    .get(d)
+                    .map(|a| a.current)
+                    .unwrap_or(false)
+            })
+            .collect();
+        let mut row = json!({
+            "claim": claim,
+            "claim_kind": claim_kind,
+            "target": target,
+            "target_kind": "artifact",
+            "target_uri": uri,
+            "current_heads": heads,
+            "conflicts": [],
+            "disposition": "file-gone",
+            "event": log.event_at(seq).map(|e| e.hash).unwrap_or_default(),
+            "seq": seq,
+        });
+        if let Some(k) = fact_kind {
+            row["fact_kind"] = json!(k);
+        }
+        rows.push(row);
+    };
+
+    for link in &folded.links {
+        let claim_kind = if folded.beliefs.contains_key(&link.claim) {
+            "belief"
+        } else if fact_claims.contains(link.claim.as_str()) {
+            "fact"
+        } else {
+            continue;
+        };
+        push(
+            &link.claim,
+            claim_kind,
+            &link.target.hash,
+            link.seq,
+            None,
+            &mut rows,
+        );
+    }
+    for fact in folded.facts.values() {
+        let Some(cites) = &fact.cites else {
+            continue;
+        };
+        for span in cites {
+            push(
+                &fact.claim_id,
+                "fact",
+                &span.hash,
+                fact.seq,
+                Some(fact.kind.as_str()),
+                &mut rows,
+            );
+        }
+    }
+    rows.sort_by(|a, b| {
+        let ak = (
+            a["claim_kind"].as_str().unwrap_or(""),
+            a["claim"].as_str().unwrap_or(""),
+            a["target"].as_str().unwrap_or(""),
+        );
+        let bk = (
+            b["claim_kind"].as_str().unwrap_or(""),
+            b["claim"].as_str().unwrap_or(""),
+            b["target"].as_str().unwrap_or(""),
+        );
+        ak.cmp(&bk)
+    });
+    rows
+}
+
+/// What one `rewind` did.
+#[derive(Debug)]
+pub struct RewindReport {
+    pub uri: String,
+    pub digest: String,
+    pub withdrawn: Vec<String>,
+}
+
+/// Make a URI's live state match the file on disk when the file is an older
+/// *stored* version (a rollback) or the URI has forked versions: withdraw every
+/// live arrival whose digest is not the file's. History is preserved (withdraw
+/// is monotonic); a human/root act — the watcher detects, the human decides.
+pub fn rewind(
+    root: &Path,
+    trunk: Option<&str>,
+    author: &str,
+    uri: &str,
+) -> Result<RewindReport, CliError> {
+    let registry = TrunkRegistry::load(None).map_err(|e| CliError(e.to_string()))?;
+    let trunk_name = trunk
+        .map(str::to_string)
+        .or_else(|| std::env::var("BONSAI_TRUNK").ok())
+        .or_else(|| registry.current.clone())
+        .unwrap_or_default();
+    let roots = registry.roots_for(&trunk_name);
+    let path = path_for_uri(uri, &roots)
+        .ok_or_else(|| CliError(format!("no registered root maps {uri:?}")))?;
+    if !path.is_file() {
+        return Err(CliError(format!("{uri} is not a file on disk")));
+    }
+    let data = std::fs::read(&path).map_err(|e| CliError(e.to_string()))?;
+    let digest = sha256_hex(&data);
+    let mut contract = Contract::open(root);
+    let live = live_arrivals_by_uri(contract.log());
+    let arrivals = live
+        .get(uri)
+        .cloned()
+        .ok_or_else(|| CliError(format!("no live version for {uri:?}")))?;
+    if !arrivals.iter().any(|(_, d)| d == &digest) {
+        return Err(CliError(format!(
+            "the file's content is not a live stored version of {uri:?}; run `bonsai refresh` to record it"
+        )));
+    }
+    let mut withdrawn: Vec<String> = Vec::new();
+    for (_, stale) in &arrivals {
+        if stale == &digest {
+            continue;
+        }
+        loop {
+            let dead = contract.log().withdrawn();
+            let event = contract.log().events().into_iter().find(|e| {
+                e.event_type == EventType::ArtifactArrived
+                    && e.payload.get("sha256").and_then(Value::as_str) == Some(stale.as_str())
+                    && !dead.contains(&e.hash)
+            });
+            let Some(event) = event else { break };
+            match contract.append(
+                &json!({"type": "withdraw", "payload": {"target": event.hash, "reason": "replaced"}}),
+                author,
+            ) {
+                AppendResult::Accept(_) => withdrawn.push(event.hash),
+                AppendResult::Reject(rej) => {
+                    return Err(CliError(format!(
+                        "withdraw refused for {uri}: {}",
+                        rej.reason.as_str()
+                    )))
+                }
+            }
+        }
+    }
+    Ok(RewindReport {
+        uri: uri.to_string(),
+        digest,
+        withdrawn,
     })
 }

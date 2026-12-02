@@ -1,4 +1,4 @@
-//! Evidence-currency projection (D101): standing groundings whose target is no
+//! Evidence-currency projection (D102): standing groundings whose target is no
 //! longer the current head of its lineage. Derived from the log + fold — nothing
 //! stored. A cite made while the target was current stands forever (the log is
 //! monotonic); this projection surfaces those that have since drifted, plus the

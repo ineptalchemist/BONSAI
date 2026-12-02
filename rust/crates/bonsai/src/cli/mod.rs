@@ -191,6 +191,11 @@ pub enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    Rewind {
+        /// A tracked source URI whose file is an older stored version (or a
+        /// forked URI): withdraw every live version except the file's.
+        uri: String,
+    },
     Export {
         #[arg(long)]
         out: Option<String>,
@@ -710,6 +715,7 @@ fn dispatch(cli: Cli) -> Result<i32, CliError> {
             text.as_deref(),
         )),
         Refresh { dry_run } => Ok(write::cmd_refresh(root, trunk, author, dry_run)),
+        Rewind { uri } => Ok(write::cmd_rewind(root, trunk, author, &uri)),
         Export { out } => Ok(read::cmd_export(root, trunk, out.as_deref())),
         Approve {
             proposal,

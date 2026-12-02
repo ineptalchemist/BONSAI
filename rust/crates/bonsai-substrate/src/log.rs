@@ -452,7 +452,7 @@ impl Log {
                             ),
                         ));
                     }
-                    // Lineage integrity (D101): the target must name real
+                    // Lineage integrity (D102): the target must name real
                     // content (the approvals workflow legitimately supersedes
                     // a digest that exists as a queued proposal but has not
                     // landed yet, so liveness is not required — CAS presence
@@ -509,7 +509,7 @@ impl Log {
                             format!("cite span out of range: {}", py_repr_value(pointer)),
                         ));
                     }
-                    // Evidence currency (D101): facts cite current versions.
+                    // Evidence currency (D102): facts cite current versions.
                     if let Some(reason) = self.stale_target_reason(hash) {
                         return Some((RejectReason::CiteTargetStale, reason));
                     }
@@ -546,7 +546,7 @@ impl Log {
                         format!("link target span out of range: {}", py_repr_value(target)),
                     ));
                 }
-                // Evidence currency (D101): a cite must name a current version
+                // Evidence currency (D102): a cite must name a current version
                 // unless it is deliberately historical — D63's "a claim about
                 // an old version" pattern, marked with a reason.
                 let historical = payload

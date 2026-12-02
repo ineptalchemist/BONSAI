@@ -1602,10 +1602,13 @@ pub fn cmd_refresh(
             .map(|((_, _), f)| f.claim.clone())
             .collect();
         let latest = latest_arrivals(contract.log());
+        let live = live_arrivals_by_uri(contract.log());
 
         let mut would: Vec<(String, Value)> = Vec::new();
         let mut current = 0usize;
         let mut unrefreshable: Vec<(String, String)> = Vec::new();
+        let mut rollbacks: Vec<String> = Vec::new();
+        let mut forks: Vec<String> = Vec::new();
         for uri in {
             let mut v: Vec<&String> = tracked.iter().collect();
             v.sort();
@@ -1623,9 +1626,19 @@ pub fn cmd_refresh(
             }
             let data = std::fs::read(&path).map_err(|e| CliError(e.to_string()))?;
             let digest = sha256_hex(&data);
+            let arrivals = live.get(uri);
+            if arrivals.map(|a| a.len()).unwrap_or(0) > 1 {
+                forks.push(uri.clone());
+            }
             let head = latest.get(uri).cloned();
             if head.as_deref() == Some(digest.as_str()) {
                 current += 1;
+                continue;
+            }
+            // A file matching an older stored version is a rollback: recording
+            // it forward would close a live cycle. `rewind` performs it.
+            if head.is_some() && arrivals.is_some_and(|a| a.iter().any(|(_, d)| d == &digest)) {
+                rollbacks.push(uri.clone());
                 continue;
             }
             let inherited = head
@@ -1660,6 +1673,12 @@ pub fn cmd_refresh(
         }
         for (uri, _) in &would {
             println!("  {:<12} {uri}", "behind");
+        }
+        for uri in &rollbacks {
+            println!("  {:<12} {uri}", "rollback");
+        }
+        for uri in &forks {
+            println!("  {:<12} {uri}", "fork");
         }
 
         if dry_run {
@@ -1705,10 +1724,18 @@ pub fn cmd_refresh(
             }
         }
         println!(
-            "{} refreshed, {current} current, {} unrefreshable",
+            "{} refreshed, {current} current, {} unrefreshable, {} rollback(s), {} fork(s)",
             would.len(),
-            unrefreshable.len()
+            unrefreshable.len(),
+            rollbacks.len(),
+            forks.len()
         );
+        if !rollbacks.is_empty() {
+            println!("a rollback needs `bonsai rewind <uri>`: the file matches an older stored version");
+        }
+        if !forks.is_empty() {
+            println!("a fork needs `bonsai rewind <uri>` after checking the file; multiple versions are live");
+        }
         Ok(EXIT_OK)
     })() {
         Ok(code) => code,
@@ -2921,4 +2948,29 @@ fn approve_batch(
     } else {
         EXIT_REFUSED
     })
+}
+
+pub fn cmd_rewind(
+    root: Option<&str>,
+    trunk: Option<&str>,
+    author_: Option<&str>,
+    uri: &str,
+) -> i32 {
+    match (|| -> Result<_, CliError> {
+        let author = author(author_)?.to_string();
+        let r = store_root(root, trunk)?;
+        let report = crate::ops::rewind(&r, trunk, &author, uri)?;
+        println!(
+            "rewound {uri} to {} ({} version(s) withdrawn)",
+            &report.digest[..12.min(report.digest.len())],
+            report.withdrawn.len()
+        );
+        Ok(EXIT_OK)
+    })() {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e}");
+            super::common::EXIT_USAGE
+        }
+    }
 }

@@ -1,4 +1,4 @@
-//! Fold-side currency (D101): `Artifact.current` must encode the same rule the
+//! Fold-side currency (D102): `Artifact.current` must encode the same rule the
 //! substrate gate enforces — live, no live descendant in the historical
 //! lineage, and the latest live arrival of the source URI.
 

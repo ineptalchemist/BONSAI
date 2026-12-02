@@ -1,4 +1,4 @@
-//! Evidence-currency gate rules (D101). The cite gate requires the target to be
+//! Evidence-currency gate rules (D102). The cite gate requires the target to be
 //! the current head of its lineage: a new `link` (supports/contradicts) or a
 //! fact `cites` pointer may not name a superseded version unless the link is
 //! deliberately `historical` with a reason. Lineage edges persist across

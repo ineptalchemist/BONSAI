@@ -134,7 +134,7 @@ pub struct Fold {
     pub superseded_by: HashMap<String, Vec<String>>,
     /// Historical lineage over ALL arrival events (superseded digest ->
     /// superseding digests), withdrawn arrivals included — the currency rule
-    /// (D101) walks this, so a withdrawn middle arrival cannot resurrect an
+    /// (D102) walks this, so a withdrawn middle arrival cannot resurrect an
     /// ancestor as current. Not serialized into `fold_to_json`.
     pub lineage: HashMap<String, Vec<String>>,
     /// Source URI -> its latest live arrival (max seq, digest). Derived; not
@@ -647,7 +647,7 @@ pub fn fold(log: &Log, seq: Option<u64>) -> Fold {
         }
     }
 
-    // Currency (D101): live-reachability over the historical lineage (all
+    // Currency (D102): live-reachability over the historical lineage (all
     // arrival events, withdrawn included), plus the URI-latest rule for forks a
     // no-supersede re-arrival can create. Must match the substrate gate's
     // stale_target_reason exactly.

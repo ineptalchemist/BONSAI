@@ -738,6 +738,50 @@ fn freshness_probe_maps_the_ingest_root() {
 }
 
 #[test]
+fn gone_notes_reach_the_worklist() {
+    let cfg = temp_trunk();
+    let vault = cfg.parent().unwrap().join("vault");
+    fs::create_dir_all(&vault).unwrap();
+    fs::write(vault.join("gone.md"), b"note body").unwrap();
+    let registry_path = cfg.join("bonsai").join("trunks.json");
+    let mut registry: Value =
+        serde_json::from_str(&fs::read_to_string(&registry_path).unwrap()).unwrap();
+    registry["roots"] = json!({ "t1": { "vault": vault.display().to_string() } });
+    fs::write(&registry_path, registry.to_string()).unwrap();
+
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+    let a = c.call(
+        "arrive",
+        json!({ "content": "note body", "kind": "note", "source_uri": "vault/gone.md" }),
+    );
+    let d = a["result"]["digest"].as_str().unwrap().to_string();
+    let b = c.call("believe", json!({ "text": "grounded in the note" }));
+    let belief = b["result"]["digest"].as_str().unwrap().to_string();
+    assert_eq!(
+        c.call("cite", json!({ "claim": belief, "target": d }))["result"]["accepted"],
+        true
+    );
+    // File present: not a gone row.
+    assert!(c.call("stale_evidence", json!({}))["result"]["rows"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    // Deleted: surfaced as file-gone, not silently substantiated.
+    fs::remove_file(vault.join("gone.md")).unwrap();
+    let rows = c.call("stale_evidence", json!({}))["result"]["rows"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["disposition"], "file-gone");
+    assert_eq!(rows[0]["claim"], belief);
+    assert_eq!(rows[0]["target"], d);
+    assert_eq!(rows[0]["target_uri"], "vault/gone.md");
+}
+
+#[test]
 fn registry_reloads_when_a_trunk_is_planted() {
     let cfg = temp_trunk();
     let mut c = Client::new(&cfg, "human");
