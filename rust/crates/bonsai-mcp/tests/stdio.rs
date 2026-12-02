@@ -535,6 +535,92 @@ fn preflight_matches_the_write_verdict() {
 }
 
 #[test]
+fn preflight_lints_representation() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    // Key=value prose written as a belief: accepted, but linted to `fact`.
+    let b = c.call(
+        "preflight",
+        json!({ "tool": "believe", "args": { "text": "opencode.version = 2.4.3" } }),
+    );
+    assert_eq!(b["result"]["accepted"], true, "{b}");
+    let hints = b["result"]["hints"].as_array().unwrap();
+    assert!(
+        hints.iter().any(|h| h.as_str().unwrap().contains("key=value")),
+        "hints: {hints:?}"
+    );
+
+    // A clean prose belief carries no hint.
+    let clean = c.call(
+        "preflight",
+        json!({ "tool": "believe", "args": { "text": "context management splits across two layers" } }),
+    );
+    assert_eq!(clean["result"]["hints"].as_array().unwrap().len(), 0);
+
+    // A fact claim that is not `domain.aspect` is linted.
+    let f = c.call(
+        "preflight",
+        json!({
+            "tool": "fact",
+            "args": { "kind": "value", "claim": "OpenCodeVersion", "value": "2.4.3", "cites": [] },
+        }),
+    );
+    let fhints = f["result"]["hints"].as_array().unwrap();
+    assert!(
+        fhints.iter().any(|h| h.as_str().unwrap().contains("domain.aspect")),
+        "hints: {fhints:?}"
+    );
+
+    // A value fact without cites is linted (alongside the gate refusal).
+    let v = c.call(
+        "preflight",
+        json!({ "tool": "fact", "args": { "kind": "value", "claim": "opencode.version", "value": "2.4.3" } }),
+    );
+    assert_eq!(v["result"]["accepted"], false);
+    let vhints = v["result"]["hints"].as_array().unwrap();
+    assert!(
+        vhints.iter().any(|h| h.as_str().unwrap().contains("cite")),
+        "hints: {vhints:?}"
+    );
+}
+
+#[test]
+fn recent_activity_bonsai_type_vocabulary() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    c.call("arrive", json!({ "content": "a doc", "kind": "note", "source_uri": "d/a.md" }));
+    c.call("topic", json!({ "id": "t" }));
+    c.call("believe", json!({ "text": "a claim" }));
+    c.call("fact", json!({ "kind": "choice", "claim": "t.choice", "value": "x", "reason": "r" }));
+
+    // A bonsai-native type filter returns only that type.
+    let ra = c.call("recent_activity", json!({ "since": "2000-01-01", "types": ["artifact"] }));
+    let items = ra["result"]["items"].as_array().unwrap();
+    assert!(!items.is_empty());
+    assert!(items.iter().all(|i| i["type"] == "artifact"), "items: {items:?}");
+
+    let rf = c.call("recent_activity", json!({ "since": "2000-01-01", "types": ["fact"] }));
+    let fitems = rf["result"]["items"].as_array().unwrap();
+    assert!(!fitems.is_empty());
+    assert!(fitems.iter().all(|i| i["type"] == "fact"), "items: {fitems:?}");
+
+    // Counts use bonsai's vocabulary, not Basic Memory's.
+    let counts = ra["result"]["counts"].clone();
+    assert!(counts.get("artifacts").is_some(), "counts: {counts}");
+    assert!(counts.get("entities").is_none(), "counts: {counts}");
+    assert!(counts.get("observations").is_none(), "counts: {counts}");
+
+    // The old Basic Memory names are rejected.
+    let old = c.call("recent_activity", json!({ "since": "2000-01-01", "types": ["entity"] }));
+    assert_eq!(old["ok"], false);
+    assert!(old["error"].as_str().unwrap().contains("unknown type"));
+}
+
+#[test]
 fn cite_currency_historical_and_uri_targets() {
     let cfg = temp_trunk();
     let mut c = Client::new(&cfg, "human");

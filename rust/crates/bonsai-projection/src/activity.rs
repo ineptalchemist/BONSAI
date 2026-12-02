@@ -22,7 +22,9 @@ pub struct ActivityOpts {
     pub since: String,
     /// Window end (ISO); defaults to now.
     pub until: Option<String>,
-    /// Buckets: `entity`, `observation`, `relation`. Empty = entity + observation.
+    /// Types: `artifact`, `topic`, `belief`, `fact`, `edge`, `link`, or `relation`
+    /// (edges + links + membership/track/name facts). Empty = content (artifacts,
+    /// topics, beliefs, value/choice facts); structural facts are opt-in.
     pub types: Vec<String>,
     /// Filter events by author.
     pub author: Option<String>,
@@ -35,7 +37,7 @@ impl Default for ActivityOpts {
         Self {
             since: "7d".to_string(),
             until: None,
-            types: vec!["entity".to_string(), "observation".to_string()],
+            types: vec![],
             author: None,
             limit: 50,
         }
@@ -102,7 +104,7 @@ impl Acc {
 /// collapsed by entity and sorted newest-first; `limit` bounds the item list.
 pub fn recent_activity(log: &Log, folded: &Fold, opts: &ActivityOpts) -> Result<Value, String> {
     let (since, until) = parse_since_bounds(&opts.since, opts.until.as_deref())?;
-    let selected = selected_buckets(&opts.types)?;
+    let selected = selected_types(&opts.types)?;
 
     let mut groups: BTreeMap<String, Acc> = BTreeMap::new();
     let mut events = 0u64;
@@ -145,21 +147,32 @@ pub fn recent_activity(log: &Log, folded: &Fold, opts: &ActivityOpts) -> Result<
             .push(&event);
     }
 
-    let mut entities = 0u64;
-    let mut observations = 0u64;
+    let mut artifacts = 0u64;
+    let mut topics = 0u64;
+    let mut beliefs = 0u64;
+    let mut facts = 0u64;
+    let mut edges = 0u64;
+    let mut links = 0u64;
     let mut relations = 0u64;
     let mut withdrawals = 0u64;
     let mut authority = 0u64;
     for acc in groups.values() {
         match acc.item_type {
+            "artifact" => artifacts += 1,
+            "topic" => topics += 1,
+            "belief" => beliefs += 1,
+            "fact" => facts += 1,
+            "edge" => edges += 1,
+            "link" => links += 1,
             "withdraw" => withdrawals += 1,
             "authority" => authority += 1,
-            _ => match bucket_of(acc.item_type, &acc.payload) {
-                Some(Bucket::Entity) => entities += 1,
-                Some(Bucket::Observation) => observations += 1,
-                Some(Bucket::Relation) => relations += 1,
-                None => {}
-            },
+            _ => {}
+        }
+        if matches!(acc.item_type, "edge" | "link")
+            || (acc.item_type == "fact"
+                && bucket_of(acc.item_type, &acc.payload) == Some(Bucket::Relation))
+        {
+            relations += 1;
         }
     }
 
@@ -167,9 +180,10 @@ pub fn recent_activity(log: &Log, folded: &Fold, opts: &ActivityOpts) -> Result<
         .values()
         .filter(|acc| match acc.item_type {
             "withdraw" | "authority" => true,
-            _ => bucket_of(acc.item_type, &acc.payload)
-                .map(|b| selected.contains(&b))
-                .unwrap_or(false),
+            _ => selected.item_types.contains(acc.item_type)
+                || bucket_of(acc.item_type, &acc.payload)
+                    .map(|b| selected.buckets.contains(&b))
+                    .unwrap_or(false),
         })
         .map(|acc| item_json(log, folded, acc))
         .collect();
@@ -197,8 +211,12 @@ pub fn recent_activity(log: &Log, folded: &Fold, opts: &ActivityOpts) -> Result<
         "counts": {
             "events": events,
             "items": items.len(),
-            "entities": entities,
-            "observations": observations,
+            "artifacts": artifacts,
+            "topics": topics,
+            "beliefs": beliefs,
+            "facts": facts,
+            "edges": edges,
+            "links": links,
             "relations": relations,
             "withdrawals": withdrawals,
             "authority": authority,
@@ -210,32 +228,55 @@ pub fn recent_activity(log: &Log, folded: &Fold, opts: &ActivityOpts) -> Result<
     }))
 }
 
-fn selected_buckets(types: &[String]) -> Result<BTreeSet<Bucket>, String> {
-    let mut set = BTreeSet::new();
+/// A resolved `types` filter: bonsai-native item types plus the `relation`
+/// structural bucket. An item passes if it matches either level.
+#[derive(Debug, Default)]
+struct TypeSelection {
+    buckets: BTreeSet<Bucket>,
+    item_types: BTreeSet<String>,
+}
+
+fn selected_types(types: &[String]) -> Result<TypeSelection, String> {
+    let mut sel = TypeSelection::default();
     if types.is_empty() {
-        set.insert(Bucket::Entity);
-        set.insert(Bucket::Observation);
-        return Ok(set);
+        // Default: content only — artifacts, topics, beliefs, and value/choice
+        // facts. Membership/track/name facts, edges, and links are structural
+        // volume and opt-in.
+        sel.buckets.insert(Bucket::Entity);
+        sel.buckets.insert(Bucket::Observation);
+        return Ok(sel);
     }
     for t in types {
         match t.as_str() {
-            "entity" => {
-                set.insert(Bucket::Entity);
-            }
-            "observation" => {
-                set.insert(Bucket::Observation);
-            }
             "relation" => {
-                set.insert(Bucket::Relation);
+                sel.buckets.insert(Bucket::Relation);
+            }
+            "artifact" => {
+                sel.item_types.insert("artifact".to_string());
+            }
+            "topic" => {
+                sel.item_types.insert("topic".to_string());
+            }
+            "belief" => {
+                sel.item_types.insert("belief".to_string());
+            }
+            "fact" => {
+                sel.item_types.insert("fact".to_string());
+            }
+            "edge" => {
+                sel.item_types.insert("edge".to_string());
+            }
+            "link" => {
+                sel.item_types.insert("link".to_string());
             }
             other => {
                 return Err(format!(
-                    "unknown type {other:?}; use entity, observation, relation"
+                    "unknown type {other:?}; use artifact, topic, belief, fact, edge, link, relation"
                 ))
             }
         }
     }
-    Ok(set)
+    Ok(sel)
 }
 
 /// The collapse key and item type for an event, or `None` for counted-only events.
@@ -700,5 +741,30 @@ mod tests {
             until == format_utc(before) || until == format_utc(after),
             "until {until:?} is not the current time"
         );
+    }
+
+    #[test]
+    fn type_selection_vocabulary() {
+        // Empty = content default: entity + observation buckets, no relation.
+        let d = selected_types(&[]).unwrap();
+        assert!(d.buckets.contains(&Bucket::Entity));
+        assert!(d.buckets.contains(&Bucket::Observation));
+        assert!(!d.buckets.contains(&Bucket::Relation));
+        assert!(d.item_types.is_empty());
+
+        // Bonsai-native types select the matching item type, not a bucket.
+        let f = selected_types(&["artifact".to_string(), "fact".to_string()]).unwrap();
+        assert!(f.item_types.contains("artifact"));
+        assert!(f.item_types.contains("fact"));
+        assert!(f.buckets.is_empty());
+
+        // `relation` is the structural bucket.
+        let r = selected_types(&["relation".to_string()]).unwrap();
+        assert!(r.buckets.contains(&Bucket::Relation));
+        assert!(r.item_types.is_empty());
+
+        // The old Basic Memory names are gone.
+        assert!(selected_types(&["entity".to_string()]).is_err());
+        assert!(selected_types(&["observation".to_string()]).is_err());
     }
 }

@@ -282,8 +282,9 @@ struct RecentActivityParams {
     trunk: Option<String>,
     /// Window start: "7d"/"24h"/"30m", "today", "yesterday", or an ISO date/datetime.
     since: Option<String>,
-    /// Buckets: entity, observation, relation (default: entity + observation).
-    /// `relation` covers edges, evidence links, and membership/track/name facts.
+    /// Filter by type: artifact, topic, belief, fact, edge, link, or relation
+    /// (edges + links + membership/track/name facts). Default: content only
+    /// (artifacts, topics, beliefs, value/choice facts).
     types: Option<Vec<String>>,
     /// Filter events by author (e.g. human, agent).
     author: Option<String>,
@@ -890,6 +891,83 @@ fn refusal_json(reason: &str, detail: String) -> String {
         "detail": detail,
         "proposal": Value::Null,
     }))
+}
+
+/// `believe` prose that is really key=value: a line `domain.aspect = value`
+/// with a dotted, lowercase key. A strong signal the agent should use `fact`.
+fn looks_like_key_value(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim();
+        let Some(eq) = line.find('=') else {
+            return false;
+        };
+        let key = line[..eq].trim();
+        let val = line[eq + 1..].trim();
+        !key.is_empty()
+            && !val.is_empty()
+            && !val.starts_with('=')
+            && !val.starts_with('>')
+            && key.contains('.')
+            && key.split('.').all(|seg| {
+                !seg.is_empty()
+                    && seg
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            })
+    })
+}
+
+/// A valid `domain.aspect` fact claim: dot-separated, lowercase, hyphens within
+/// a token (e.g. `n8n.db.backend`, `vidpipe.cut-min-gap`).
+fn valid_fact_claim(claim: &str) -> bool {
+    !claim.is_empty()
+        && claim.contains('.')
+        && claim.split('.').all(|seg| {
+            !seg.is_empty()
+                && seg
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        })
+}
+
+/// Advisory representation hints (never a gate): a cheap kind-check that catches
+/// the common misrepresentation before a write queues.
+fn lint_hints(tool: &str, args: &Value) -> Vec<String> {
+    let mut hints = Vec::new();
+    match tool {
+        "believe" => {
+            if let Some(text) = args.get("text").and_then(Value::as_str) {
+                if looks_like_key_value(text) {
+                    hints.push(
+                        "this reads as key=value prose — if it is keyed state, use `fact` (`value` for observed, `choice` for chosen) instead of `believe`"
+                            .to_string(),
+                    );
+                }
+            }
+        }
+        "fact" => {
+            if let Some(claim) = args.get("claim").and_then(Value::as_str) {
+                if !valid_fact_claim(claim) {
+                    hints.push(
+                        "fact claim should be `domain.aspect` (dot-separated, lowercase, hyphens within a token), e.g. `opencode.version`"
+                            .to_string(),
+                    );
+                }
+            }
+            let cites_missing = match args.get("cites") {
+                Some(c) => c.as_array().is_none_or(|a| a.is_empty()),
+                None => true,
+            };
+            if args.get("kind").and_then(Value::as_str) == Some("value") && cites_missing {
+                hints.push(
+                    "a `value` fact needs a cite — a whole-document cite (target = the source digest) is fine unless the claim is contested"
+                        .to_string(),
+                );
+            }
+        }
+        _ => {}
+    }
+    hints
 }
 
 #[tool_router]
@@ -1506,7 +1584,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Recent activity over the log tail — a derived projection, nothing stored. Collapses events in a window to one row per entity, newest first: artifacts and topics (`entity`), beliefs and value/choice facts (`observation`), edges/evidence links/membership (`relation`, opt-in). Withdrawals and authority changes (policy, sensitivity) are always included. `counts` reflect the whole window; `types` and `limit` only filter `items`. `trunk:\"all\"` (the default) spans every Trunk; `since` takes 7d/24h/today/yesterday or an ISO date. `created_at` is arrival time and is not part of the hash chain, so the window is advisory; `seq` remains the authoritative order."
+        description = "Recent activity over the log tail — a derived projection, nothing stored. Collapses window events to one row per item, newest first, each typed in bonsai's vocabulary: `artifact`, `topic`, `belief`, `fact`, `edge`, `link`. `types` filters by those names, plus `relation` (edges + links + membership/track/name facts); the default is content only (artifacts, topics, beliefs, value/choice facts) — structural facts are opt-in. Withdrawals and authority changes (policy, sensitivity) are always included. `counts` reflect the whole window; `types` and `limit` only filter `items`. `trunk:\"all\"` (the default) spans every Trunk; `since` takes 7d/24h/today/yesterday or an ISO date. `created_at` is arrival time and is not part of the hash chain, so the window is advisory; `seq` remains the authoritative order."
     )]
     fn recent_activity(&self, Parameters(p): Parameters<RecentActivityParams>) -> String {
         let trunks = if p.trunk.is_none() || Self::is_all(p.trunk.as_deref()) {
@@ -1520,10 +1598,7 @@ impl BonsaiServer {
         let opts = ActivityOpts {
             since: p.since.clone().unwrap_or_else(|| "7d".into()),
             until: None,
-            types: p
-                .types
-                .clone()
-                .unwrap_or_else(|| vec!["entity".into(), "observation".into()]),
+            types: p.types.clone().unwrap_or_default(),
             author: p.author.clone(),
             limit: p.limit.map(|l| l.clamp(1, 200) as usize).unwrap_or(50),
         };
@@ -1970,19 +2045,32 @@ impl BonsaiServer {
                 Ok(prep) => prep,
                 Err(e) => return err(e),
             };
+            let hints = lint_hints(&p.tool, &p.args);
             if prep.schema_gated {
                 if let Some((reason, detail)) = self.schema_refusal(&name, c) {
-                    return refusal_json(&reason, detail);
+                    return ok(json!({
+                        "accepted": false,
+                        "rejected": true,
+                        "reason": reason,
+                        "detail": detail,
+                        "proposal": Value::Null,
+                        "hints": hints,
+                    }));
                 }
             }
             match c.preflight(&prep.event, &self.author) {
-                None => ok(json!({ "accepted": true, "would_append": prep.event["type"] })),
+                None => ok(json!({
+                    "accepted": true,
+                    "would_append": prep.event["type"],
+                    "hints": hints,
+                })),
                 Some(r) => ok(json!({
                     "accepted": false,
                     "rejected": true,
                     "reason": r.reason.as_str(),
                     "detail": r.detail,
                     "proposal": r.proposal,
+                    "hints": hints,
                 })),
             }
         }) {
@@ -1994,6 +2082,6 @@ impl BonsaiServer {
 
 #[::rmcp::tool_handler(
     name = "bonsai-mcp",
-    instructions = "Bonsai is the local-first knowledge store — independent Trunks (research, projects, system, personal, agents), each its own CAS + log. Start with `orient` for the authority preset, the governing schema (how to conceive of and interact with the scope), the convention audit, and the topic map — or `schema` for a single scope. Always pass `trunk` explicitly: it defaults to BONSAI_TRUNK (currently `agents`), so a bare read returns only that Trunk; use `trunk:\"all\"` to search across Trunks. The one exception is `recent_activity` (what changed since a time): it defaults to every Trunk; use it after `orient` to catch up. `view` resolves a digest, source URI, or topic name; `view <topic>` also lists its filed members. `show` accepts the same handles (digest, source URI, or unique prefix) and reads the bytes. `search` marks each hit `current` so a superseded version is visible. `links` answers who grounds what (evidence in and out); `history` lists a document's versions; `verify` is a chain/content health check; `stale_evidence` lists standing groundings whose cited target has drifted from its current head; `view`/`show` add a warn-only `freshness` field for notes mirrored from the vault. A cite must name the current head of a document — a superseded version is refused (`cite-target-stale`); pass `historical` with `reason_text` to cite an old version deliberately. Writes are gate-mediated — a refusal is a successful result carrying `accepted:false` (plus a `proposal` hash when queued for approval), never a protocol error; `preflight` runs the same gate check on a prospective write without appending it. Read a Trunk's `_root` schema before writing to it: agent writes to a Trunk with a `_root` schema are refused (`schema-unread`, then `schema-stale` after the schema changes) until a single-Trunk `schema` or `orient` read of that Trunk records the current head — a cross-Trunk `trunk:\"all\"` row is a map, not the schema. Schema-kind arrivals and `withdraw` are exempt."
+    instructions = "Bonsai is the local-first knowledge store — independent Trunks (research, projects, system, personal, agents), each its own CAS + log. Start with `orient` for the authority preset, the governing schema (how to conceive of and interact with the scope), the convention audit, and the topic map — or `schema` for a single scope. Always pass `trunk` explicitly: it defaults to BONSAI_TRUNK (currently `agents`), so a bare read returns only that Trunk; use `trunk:\"all\"` to search across Trunks. The one exception is `recent_activity` (what changed since a time): it defaults to every Trunk; use it after `orient` to catch up. `view` resolves a digest, source URI, or topic name; `view <topic>` also lists its filed members. `show` accepts the same handles (digest, source URI, or unique prefix) and reads the bytes. `search` marks each hit `current` so a superseded version is visible. `links` answers who grounds what (evidence in and out); `history` lists a document's versions; `verify` is a chain/content health check; `stale_evidence` lists standing groundings whose cited target has drifted from its current head; `view`/`show` add a warn-only `freshness` field for notes mirrored from the vault. A cite must name the current head of a document — a superseded version is refused (`cite-target-stale`); pass `historical` with `reason_text` to cite an old version deliberately. Writes are gate-mediated — a refusal is a successful result carrying `accepted:false` (plus a `proposal` hash when queued for approval), never a protocol error; `preflight` runs the same gate check on a prospective write without appending it. Read a Trunk's `_root` schema before writing to it: agent writes to a Trunk with a `_root` schema are refused (`schema-unread`, then `schema-stale` after the schema changes) until a single-Trunk `schema` or `orient` read of that Trunk records the current head — a cross-Trunk `trunk:\"all\"` row is a map, not the schema. Schema-kind arrivals and `withdraw` are exempt. When recording knowledge, pick the form and cite per `~/bonsai/docs/agent-guide.md` (`Which form?`, fact keys `domain.aspect`, whole-document cite by default — a span only for contested or research claims); reuse an existing fact key before writing a new one."
 )]
 impl ::rmcp::ServerHandler for BonsaiServer {}

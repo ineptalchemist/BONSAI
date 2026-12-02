@@ -42,6 +42,19 @@ belief with one.
 4. **Does it already exist?** `search` / `view` first; a dry-run re-`sync`
    (`0 new, 0 changed`) is the cheap proof.
 
+Choosing a form is three questions, in order:
+
+1. **Document or assertion?** A document is bytes someone wrote (a note, a spec,
+   a decision record, guidance) — `arrive` it, or `sync` a tree. An assertion is
+   a claim or a key-value about the world — go to 2.
+2. **Key=value or sentence?** Key=value → `fact` (then 3). A sentence →
+   `believe` if it is falsifiable; otherwise `arrive --kind note` (commentary).
+3. **Observed or chosen?** (facts only) Observed — the evidence dictates it (a
+   version, a path, a flag) → `value`, and cite it. Chosen — we decided it (a
+   tool, a model, an approach) → `choice`, and give the reason.
+
+The table maps the common cases:
+
 | You have | Form |
 |---|---|
 | a document | artifact: `sync` (tree) or `arrive` (one file) |
@@ -51,6 +64,26 @@ belief with one.
 | membership/filing | `link` (never a hand-built membership fact) |
 | grouping | `topic` + `subtopic` / `see-also` |
 | an open design question | a topic under `forks`; close it with a filed `decision` |
+
+## Fact keys
+
+Name a fact key `domain.aspect` — dot-separated, lowercase, hyphens within a
+token (`n8n.db.backend`, `vidpipe.cut-min-gap`). The `domain` is the component
+or area the fact describes; the `aspect` is the property. Predictable keys group
+under `search --in fact` and read as a registry.
+
+**Reuse before you write**: `search --in fact` for the key first — a second key
+for the same thing is a defect, not a synonym. Each Trunk's `_root` schema lists
+its common domains (non-exhaustive); keys already in use include
+`system.trunk-purpose`, `boot.loader`, `decision.db`.
+
+## Cite cheaply by default
+
+A `value` fact needs a cite, but not a span. Cite the whole live document
+(`cite <claim> <digest>` with no offset/length) when the claim rests on the
+document broadly; reserve a precise span for a research claim or a contested
+fact. Standing sources — `AGENTS.md` and `SYSTEM_AT_A_GLANCE.md` in `system` —
+are the usual targets.
 
 ## Authority: what your write will do
 
