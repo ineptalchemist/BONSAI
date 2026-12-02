@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>bonsai · knowledge graph</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header id="topbar">
+    <span class="brand">bonsai <span class="dot">·</span> knowledge graph</span>
+    <label class="field">
+      <span class="field-label">trunk</span>
+      <select id="trunk-select"></select>
+    </label>
+    <label class="field grow">
+      <span class="field-label">filter</span>
+      <input id="search" type="search" placeholder="filter by label or id…" autocomplete="off" spellcheck="false">
+    </label>
+    <span id="stats" class="stats"></span>
+  </header>
+
+  <div id="legendbar">
+    <div id="legend" class="legend"></div>
+    <div id="kindfilters" class="kindfilters"></div>
+  </div>
+
+  <main id="stage">
+    <div id="canvas-wrap">
+      <svg id="graph" xmlns="http://www.w3.org/2000/svg">
+        <defs id="defs"></defs>
+        <g id="viewport">
+          <g id="edges"></g>
+          <g id="nodes"></g>
+        </g>
+      </svg>
+      <div id="hint" class="hint">Click a node to inspect it. Scroll to zoom, drag to pan.</div>
+    </div>
+    <aside id="detail" class="detail empty">
+      <p class="placeholder">Select a node to see its content, evidence, and lineage.</p>
+    </aside>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

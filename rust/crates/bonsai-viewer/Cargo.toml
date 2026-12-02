@@ -1,0 +1,18 @@
+# bonsai-viewer: a read-only, local HTTP viewer over the full bonsai knowledge
+# graph. A thin binary over the `bonsai` facade (like bonsai-watch / bonsai-mcp):
+# it serves an embedded single-page app plus a tiny JSON API, and never writes.
+
+[package]
+name = "bonsai-viewer"
+description = "read-only interactive knowledge-graph viewer (embedded web UI + JSON API)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "bonsai-viewer"
+path = "src/main.rs"
+
+[dependencies]
+bonsai = { path = "../bonsai" }
+serde_json = { version = "1.0", features = ["preserve_order"] }

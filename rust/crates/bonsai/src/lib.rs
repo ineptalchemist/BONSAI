@@ -12,6 +12,9 @@ use bonsai_projection::checkpoint::fold_to_json;
 use bonsai_projection::checkpoint::{save_checkpoint, verify_checkpoint};
 use bonsai_projection::conventions::{check as check_proj, check_topic as check_topic_proj};
 use bonsai_projection::fold::{fold, Fold, Link};
+use bonsai_projection::kgraph::knowledge_graph as knowledge_graph_proj;
+use bonsai_projection::kgraph::topic_graph as topic_graph_proj;
+pub use bonsai_projection::kgraph::{local_graph, store_counts};
 use bonsai_projection::schema::{
     effective_schema as effective_schema_proj, schema_filings as schema_filings_proj,
     schema_for as schema_for_proj, store_schema as store_schema_proj,
@@ -44,6 +47,17 @@ impl Contract {
         Contract::new(root.join("log.db"), Cas::local(root.join("cas")))
     }
 
+    /// Open an existing store read-only: no DDL, no permission changes, no
+    /// write lock. A GET through this handle has no filesystem side effects and
+    /// never blocks a writer. Errors when the store cannot be opened read-only.
+    pub fn open_readonly(root: impl AsRef<Path>) -> Result<Contract, String> {
+        let root = root.as_ref();
+        let cas = Cas::local(root.join("cas"));
+        let log = Log::open_readonly(root.join("log.db"), cas.clone())
+            .map_err(|e| format!("cannot open {} read-only: {e}", root.display()))?;
+        Ok(Contract { cas, log })
+    }
+
     /// The blob's length in bytes, when the digest is present.
     pub fn blob_size(&self, digest: &str) -> Option<usize> {
         self.resolve(digest).map(|b| b.len())
@@ -67,6 +81,52 @@ impl Contract {
     /// The fold as JSON-native data — the checkpoint's own rendering.
     pub fn fold_json(&self, seq: Option<u64>) -> Value {
         fold_to_json(&self.fold(seq))
+    }
+
+    /// The full knowledge graph as graph-native JSON: typed `nodes` (topics,
+    /// artifacts, beliefs, facts) and typed `edges` (subtopic, see-also, filed,
+    /// supports, contradicts, supersedes, cites). Deterministic for one fold.
+    /// Belief labels are enriched with the first line of their text — the fold
+    /// carries only digests — read from the CAS.
+    pub fn knowledge_graph(&self, seq: Option<u64>, full: bool) -> Value {
+        let folded = self.fold(seq);
+        let mut graph = knowledge_graph_proj(&folded, full);
+        let limit = if full { 120 } else { 48 };
+        if let Some(nodes) = graph.get_mut("nodes").and_then(Value::as_array_mut) {
+            for node in nodes.iter_mut() {
+                if node.get("kind").and_then(Value::as_str) != Some("belief") {
+                    continue;
+                }
+                let Some(digest) = node.get("digest").and_then(Value::as_str) else {
+                    continue;
+                };
+                let digest = digest.to_string();
+                if let Some(bytes) = self.resolve(&digest) {
+                    let text = String::from_utf8_lossy(&bytes);
+                    let first = text
+                        .lines()
+                        .map(str::trim)
+                        .find(|line| !line.is_empty())
+                        .unwrap_or("");
+                    if !first.is_empty() {
+                        let label: String = first.chars().take(limit).collect();
+                        if let Some(object) = node.as_object_mut() {
+                            object.insert("label".into(), Value::String(label));
+                        }
+                    }
+                }
+            }
+        }
+        graph
+    }
+
+    /// The topic DAG alone — the trunk-level graph view: topics are nodes
+    /// carrying `members` counts by kind, `subtopic` and `see_also` are the
+    /// only edges. Deterministic for one fold. Members are reached with
+    /// [`local_graph`] over this or the full [`Contract::knowledge_graph`].
+    pub fn topic_graph(&self, seq: Option<u64>, full: bool) -> Value {
+        let folded = self.fold(seq);
+        topic_graph_proj(&folded, full)
     }
 
     /// The head event's hash, or None on an empty log.

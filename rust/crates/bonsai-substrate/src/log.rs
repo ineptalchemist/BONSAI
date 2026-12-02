@@ -209,16 +209,30 @@ impl Log {
             let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
         }
         let conn = Connection::open(&path).expect("open log database");
-        // Writers (CLI, MCP server, and now the watcher) contend on this one
-        // file; without a busy window a transient lock panics the writer.
-        let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
-        // Writers (CLI, MCP server, the watcher) contend on this one file;
+        // Writers (CLI, MCP server, and the watcher) contend on this one file;
         // without a busy window a transient lock panics the writer.
         let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
         #[cfg(unix)]
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
         conn.execute_batch(DDL).expect("run DDL");
+        Log::from_conn(cas, anchor_path, conn)
+    }
 
+    /// Open an existing store read-only: no directory creation, no permission
+    /// changes, no DDL, and no write lock. Read-only consumers (the viewer) use
+    /// this so a GET has no filesystem side effects and never blocks a writer.
+    pub fn open_readonly(path: impl AsRef<Path>, cas: Cas) -> Result<Log, rusqlite::Error> {
+        let path = path.as_ref().to_path_buf();
+        let anchor_path = PathBuf::from(format!("{}.head", path.display()));
+        let conn = Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
+        Ok(Log::from_conn(cas, anchor_path, conn))
+    }
+
+    fn from_conn(cas: Cas, anchor_path: PathBuf, conn: Connection) -> Log {
         let mut log = Log {
             cas,
             anchor_path,

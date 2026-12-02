@@ -11,6 +11,7 @@ members = [
     "crates/bonsai",
     "crates/bonsai-watch",
     "crates/bonsai-mcp",
+    "crates/bonsai-viewer",
 ]
 
 [workspace.package]

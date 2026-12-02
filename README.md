@@ -157,6 +157,7 @@ substrate <- projection <- retrieval <- bonsai
 | `src/schema.rs` | derives a topic's schema document from its filings (lineage-head aware) |
 | `src/conventions.rs` | the read-only schema-convention and lineage audit behind `check` |
 | `src/graph.rs` | the topic DAG rendered as Mermaid or Graphviz DOT |
+| `src/kgraph.rs` | the full knowledge graph (topics, artifacts, beliefs, facts) as typed nodes + edges |
 | `src/forks.rs` | the derived open/closed design-fork view (D89) |
 | `src/batch.rs` | batch-approval plan-token logic |
 | **`rust/crates/bonsai-retrieval/`** | terms in, candidates out |
@@ -171,6 +172,7 @@ substrate <- projection <- retrieval <- bonsai
 | `src/pyjson.rs` | Python-compatible JSON output formatting (byte-parity) |
 | `src/main.rs` | the `bonsai` binary |
 | **`rust/crates/bonsai-watch/`** | the event-driven note-mirror watcher (`bonsai-watch`) |
+| **`rust/crates/bonsai-viewer/`** | the read-only interactive knowledge-graph viewer (`bonsai-viewer`): an embedded single-page app + tiny JSON API over the facade |
 | **`opencode/`** | optional OpenCode TUI plugin: review and approve the queue in-terminal (outside the workspace, no build step) |
 
 ## CLI
@@ -199,6 +201,8 @@ bonsai fold                            # the picture for eyes; --json for machin
 bonsai graph                           # the topic DAG as Mermaid (Obsidian renders it)
 bonsai graph --format dot              # Graphviz DOT, for `dot -Tsvg`
 bonsai graph --format tree             # plain-text tree, no renderer needed
+bonsai-viewer --trunk projects --open  # interactive web view of the full knowledge graph
+bonsai-viewer --root ./.bonsai         # or point at a store directly; loopback only
 bonsai --author human fact boot.loader choice systemd-boot --reason "UEFI-only, no config regen"
 bonsai forks                           # open/closed design questions, derived from `forks`
 bonsai log --tail 20

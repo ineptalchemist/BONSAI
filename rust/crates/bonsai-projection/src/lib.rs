@@ -12,6 +12,7 @@ pub mod conventions;
 pub mod fold;
 pub mod forks;
 pub mod graph;
+pub mod kgraph;
 pub mod schema;
 pub mod stale;
 
