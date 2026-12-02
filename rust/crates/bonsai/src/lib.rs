@@ -280,6 +280,16 @@ impl Contract {
             ""
         };
         let (stale, current_heads) = link_staleness(folded, link);
+        let historical = self
+            .log()
+            .event_at(link.seq)
+            .map(|e| {
+                e.payload
+                    .get("historical")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false);
         serde_json::json!({
             "claim": link.claim,
             "relation": link.relation.as_str(),
@@ -287,6 +297,7 @@ impl Contract {
             "target_kind": link.target_kind.map(|k| k.as_str()),
             "target_type": if target_type.is_empty() { Value::Null } else { Value::String(target_type.to_string()) },
             "stale": stale,
+            "historical": historical,
             "current_heads": current_heads,
             "excerpt": self.span_text(&link.target, 120),
             "author": link.author,

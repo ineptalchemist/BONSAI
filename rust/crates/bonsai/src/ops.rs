@@ -949,6 +949,21 @@ pub fn freshness(contract: &Contract, trunk: &str, uri: &str) -> Value {
             "path": path.display().to_string(),
         });
     }
+    // A read path must not return arbitrary bytes: cap pathologically large
+    // files, and refuse a symlink that escapes the vault (canonical resolution
+    // must still end with the URI's vault-relative path).
+    if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > 64 * 1024 * 1024 {
+        return json!({
+            "state": "unknown",
+            "uri": uri,
+            "detail": "file exceeds the 64 MiB freshness cap",
+        });
+    }
+    let rest = uri.split_once('/').map(|(_, r)| r).unwrap_or("");
+    match std::fs::canonicalize(&path) {
+        Ok(canon) if !rest.is_empty() && canon.ends_with(std::path::Path::new(rest)) => {}
+        _ => return json!({ "state": "untracked", "uri": uri }),
+    }
     let Ok(bytes) = std::fs::read(&path) else {
         return json!({
             "state": "unknown",

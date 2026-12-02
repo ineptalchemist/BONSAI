@@ -610,6 +610,12 @@ fn stale_evidence_lists_drifted_cites() {
     let link = c.call("cite", json!({ "claim": belief, "target": d1 }));
     assert_eq!(link["result"]["accepted"], true);
     let link_event = link["result"]["hash"].as_str().unwrap().to_string();
+    // A value fact grounded in the same version (embedded cite).
+    let f = c.call(
+        "fact",
+        json!({ "kind": "value", "claim": "k.v", "value": "observed", "cites": [d1] }),
+    );
+    assert_eq!(f["result"]["accepted"], true, "{f}");
 
     // No drift yet.
     assert!(c.call("stale_evidence", json!({}))["result"]["rows"]
@@ -617,40 +623,66 @@ fn stale_evidence_lists_drifted_cites() {
         .unwrap()
         .is_empty());
 
-    // The note advances: the standing cite drifts, and the new head is listed.
+    // The note advances: both groundings drift.
     let v2 = c.call(
         "arrive",
         json!({ "content": "new body", "kind": "note", "source_uri": "docs/e.md" }),
     );
     let d2 = v2["result"]["digest"].as_str().unwrap().to_string();
+    // A deliberate historical cite adds a third row that is shown, not actioned.
+    let hist = c.call(
+        "cite",
+        json!({ "claim": belief, "target": d1, "historical": true, "reason_text": "old wording" }),
+    );
+    assert_eq!(hist["result"]["accepted"], true, "{hist}");
+
     let rows = c.call("stale_evidence", json!({}))["result"]["rows"]
         .as_array()
         .unwrap()
         .clone();
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0]["claim"], belief);
-    assert_eq!(rows[0]["claim_kind"], "belief");
-    assert_eq!(rows[0]["target"], d1);
-    assert_eq!(rows[0]["current_heads"], json!([d2]));
-    assert_eq!(rows[0]["disposition"], "re-cite");
-    assert_eq!(rows[0]["event"], link_event);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    let link_row = rows
+        .iter()
+        .find(|r| r["claim_kind"] == "belief" && r["disposition"] == "re-cite")
+        .expect("belief link row");
+    assert_eq!(link_row["claim"], belief);
+    assert_eq!(link_row["target"], d1);
+    assert_eq!(link_row["current_heads"], json!([d2]));
+    assert_eq!(link_row["event"], link_event);
+    let hist_row = rows
+        .iter()
+        .find(|r| r["disposition"] == "historical")
+        .expect("historical row");
+    assert_eq!(hist_row["target"], d1);
+    let fact_row = rows
+        .iter()
+        .find(|r| r["claim_kind"] == "fact")
+        .expect("fact row");
+    assert_eq!(fact_row["disposition"], "fact-replaced");
+    assert_eq!(fact_row["current_heads"], json!([d2]));
 
-    // The `links` view annotates the same fact.
+    // The `links` view annotates both the stale and the historical link.
     let l = c.call("links", json!({ "reference": belief }));
     let outgoing = l["result"]["outgoing"].as_array().unwrap();
-    assert_eq!(outgoing.len(), 1, "{l}");
-    assert_eq!(outgoing[0]["stale"], true);
-    assert_eq!(outgoing[0]["current_heads"], json!([d2]));
+    assert_eq!(outgoing.len(), 2, "{l}");
+    let plain = outgoing.iter().find(|o| o["historical"] == false).expect("plain");
+    assert_eq!(plain["stale"], true);
+    assert_eq!(plain["current_heads"], json!([d2]));
+    let marked = outgoing.iter().find(|o| o["historical"] == true).expect("historical");
+    assert_eq!(marked["stale"], true);
 
-    // Withdrawing the cite resolves the row.
+    // Withdrawing the accidental cite resolves its row; the fact and the
+    // historical cite remain.
     assert_eq!(
         c.call("withdraw", json!({ "target": link_event, "reason": "replaced" }))["result"]["accepted"],
         true
     );
-    assert!(c.call("stale_evidence", json!({}))["result"]["rows"]
+    let rows = c.call("stale_evidence", json!({}))["result"]["rows"]
         .as_array()
         .unwrap()
-        .is_empty());
+        .clone();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows.iter().all(|r| r["disposition"] != "re-cite"));
 }
 
 #[test]

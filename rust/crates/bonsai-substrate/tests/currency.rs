@@ -175,8 +175,7 @@ fn supersedes_must_name_real_content_and_not_cycle() {
 }
 
 #[test]
-fn same_uri_fork_is_caught_by_latest_arrival() {
-    let (mut log, cas) = open("fork");
+fn same_uri_fork_is_caught_by_latest_arrival() {    let (mut log, cas) = open("fork");
     let claim = belief(&mut log, &cas, "fork claim");
     let v1 = arrive(&mut log, &cas, "fork one", Some("vault/fork.md"));
     // A re-arrival without lineage: v1 stays edge-wise "current" but is an
@@ -216,7 +215,7 @@ fn withdrawing_the_successor_restores_the_head() {
     let (mut log, cas) = open("restore");
     let claim = belief(&mut log, &cas, "restore claim");
     let d1 = arrive(&mut log, &cas, "only version", None);
-    let d2 = arrive_linking(&mut log, &cas, "second version", &d1, None);
+    let _d2 = arrive_linking(&mut log, &cas, "second version", &d1, None);
     let d2_event = log.head().expect("head").hash;
 
     assert_eq!(
@@ -229,4 +228,58 @@ fn withdrawing_the_successor_restores_the_head() {
     ));
     // The successor is withdrawn, so d1 is the head again.
     accept(cite(&mut log, &cas, &claim, &d1, json!({})));
+}
+
+#[test]
+fn a_digest_rearrived_under_a_uri_takes_the_latest_uri() {
+    let (mut log, cas) = open("uri-merge");
+    let claim = belief(&mut log, &cas, "uri merge claim");
+    let d = cas.put(b"same bytes, two uris");
+    // First arrival under one URI, then a re-arrival of the identical digest
+    // under another.
+    accept(log.append(
+        &json!({"type": "artifact-arrived", "payload": {"sha256": d, "source_uri": "vault/a.md"}}),
+        "human",
+    ));
+    accept(log.append(
+        &json!({"type": "artifact-arrived", "payload": {"sha256": d, "source_uri": "vault/b.md"}}),
+        "human",
+    ));
+    // A different, later digest now owns vault/b.md; d is its older arrival.
+    let _later = arrive(&mut log, &cas, "later b", Some("vault/b.md"));
+    // Deterministic: the latest arrival carrying a URI (vault/b.md) governs.
+    assert_eq!(
+        reject(cite(&mut log, &cas, &claim, &d, json!({}))),
+        RejectReason::CiteTargetStale
+    );
+}
+
+#[test]
+fn a_proposal_approved_after_drift_is_refused_at_replay() {
+    // The approval flow replays the proposal's embedded event through the gate
+    // as the human. If the target drifted while the cite sat in the queue, the
+    // replay is refused — the documented force-re-ground.
+    let (mut log, cas) = open("approval-replay");
+    let v1 = arrive(&mut log, &cas, "proposed target", None);
+    let claim = belief(&mut log, &cas, "proposed claim");
+    let len = cas.get(&v1).unwrap().len();
+    let event = json!({"type": "link", "payload": {
+        "claim": claim,
+        "target": {"hash": v1, "offset": 0, "length": len},
+        "relation": "supports",
+    }});
+    match log.append(&event, "agent") {
+        AppendResult::Reject(rej) => {
+            assert_eq!(rej.reason, RejectReason::ApprovalRequired);
+            assert!(rej.proposal.is_some());
+        }
+        AppendResult::Accept(_) => panic!("an agent cite must be proposed"),
+    }
+    // The note advances while the cite is queued.
+    let _v2 = arrive_linking(&mut log, &cas, "advanced", &v1, None);
+    // The human replays the embedded event (what `approve` does).
+    assert_eq!(
+        reject(log.append(&event, "human")),
+        RejectReason::CiteTargetStale
+    );
 }

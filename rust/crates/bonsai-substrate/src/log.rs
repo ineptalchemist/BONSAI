@@ -1087,16 +1087,21 @@ impl Log {
         latest_digest
     }
 
-    /// The digest's source URI, read from one of its live arrivals.
+    /// The digest's source URI: the latest live arrival that carries one
+    /// (deterministic — a digest re-arrived under a new URI takes the latest,
+    /// matching the fold's merge).
     fn artifact_source_uri(&self, digest: &str) -> Option<String> {
+        let mut best: Option<(u64, String)> = None;
         for hash in self.artifacts.get(digest)? {
             if let Some(e) = self.get_by_hash(hash) {
                 if let Some(uri) = e.payload.get("source_uri").and_then(Value::as_str) {
-                    return Some(uri.to_string());
+                    if best.as_ref().map(|(seq, _)| e.seq > *seq).unwrap_or(true) {
+                        best = Some((e.seq, uri.to_string()));
+                    }
                 }
             }
         }
-        None
+        best.map(|(_, uri)| uri)
     }
 
     /// Live digests reachable from ``digest`` along the historical lineage

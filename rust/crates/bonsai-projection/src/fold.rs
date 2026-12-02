@@ -461,6 +461,11 @@ pub fn fold(log: &Log, seq: Option<u64>) -> Fold {
                     if payload.get("supersedes").is_some() {
                         existing.supersedes = payload.get("supersedes").and_then(Value::as_str).map(str::to_string);
                     }
+                    // A re-arrival carrying a source_uri updates it (latest
+                    // wins), matching the gate's currency rule.
+                    if let Some(uri) = payload.get("source_uri").and_then(Value::as_str) {
+                        existing.source_uri = Some(uri.to_string());
+                    }
                 } else {
                     artifacts.insert(digest.clone(), Artifact {
                         digest,
