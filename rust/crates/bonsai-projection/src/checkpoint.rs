@@ -542,6 +542,25 @@ fn fold_from_json(doc: &Value) -> Result<Fold, ()> {
         succ.dedup();
     }
 
+    // Latest live arrival per URI. The serialized fold carries each artifact's
+    // first live arrival seq, so this is an approximation for the loaded fold's
+    // display helpers (the live fold's `uri_latest` is exact).
+    let mut uri_latest: HashMap<String, (u64, String)> = HashMap::new();
+    for (digest, artifact) in &artifacts {
+        if let Some(uri) = &artifact.source_uri {
+            match uri_latest.entry(uri.clone()) {
+                std::collections::hash_map::Entry::Occupied(mut e) => {
+                    if artifact.seq > e.get().0 {
+                        e.insert((artifact.seq, digest.clone()));
+                    }
+                }
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert((artifact.seq, digest.clone()));
+                }
+            }
+        }
+    }
+
     Ok(Fold {
         seq,
         topics,
@@ -555,6 +574,7 @@ fn fold_from_json(doc: &Value) -> Result<Fold, ()> {
         misc,
         superseded_by,
         lineage,
+        uri_latest,
         scars,
         provenance,
         batch_counts,

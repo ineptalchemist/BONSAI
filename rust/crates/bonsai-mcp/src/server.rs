@@ -520,14 +520,24 @@ fn cite_spec(c: &Contract, spec: &str) -> Result<Value, String> {
 /// current head. Fork → error listing the heads; no filename-suffix matching,
 /// so an agent cannot silently cite the wrong note that shares a suffix.
 fn resolve_cite_target(c: &mut Contract, spec: &str) -> Result<String, String> {
-    if spec.len() == 64 && spec.bytes().all(|b| b.is_ascii_hexdigit()) {
+    // Digests are lowercase 64-hex; anything else is treated as a source URI.
+    if spec.len() == 64
+        && spec
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
         return Ok(spec.to_string());
     }
     let folded = c.fold(None);
     let live = live_arrivals_by_uri(c.log());
     if !live.contains_key(spec) {
+        let shown = if spec.chars().count() > 80 {
+            format!("{}…", spec.chars().take(80).collect::<String>())
+        } else {
+            spec.to_string()
+        };
         return Err(format!(
-            "cite target must be an artifact digest or an exact source URI (no suffix matching); no live artifact matches {spec:?}"
+            "cite target must be a lowercase artifact digest or an exact source URI (no suffix matching); no live artifact matches {shown:?}"
         ));
     }
     head_digest(&folded, &live, spec).map_err(|e| e.to_string())
@@ -1167,7 +1177,7 @@ impl BonsaiServer {
                 .get(&digest)
                 .and_then(|a| a.source_uri.clone())
             {
-                out["freshness"] = bonsai::ops::freshness(c, &name, &uri);
+                out["freshness"] = bonsai::ops::freshness(&folded, &name, &uri);
             }
             ok(out)
         }) {
@@ -1216,7 +1226,7 @@ impl BonsaiServer {
                                 .get(&digest)
                                 .and_then(|a| a.source_uri.clone())
                             {
-                                out["freshness"] = bonsai::ops::freshness(c, &name, &uri);
+                                out["freshness"] = bonsai::ops::freshness(&folded, &name, &uri);
                             }
                             ok(out)
                         }
@@ -1688,7 +1698,15 @@ impl BonsaiServer {
 
     fn prepare_cite(&self, c: &mut Contract, p: &CiteParams) -> Result<Prepared, String> {
         let historical = p.historical.unwrap_or(false);
-        if p.reason_text.is_some() && !historical {
+        let reason_ok = p
+            .reason_text
+            .as_deref()
+            .map(|r| !r.trim().is_empty())
+            .unwrap_or(false);
+        if historical && !reason_ok {
+            return Err("historical: true requires a non-empty reason_text".to_string());
+        }
+        if !historical && p.reason_text.is_some() {
             return Err("reason_text is only valid with historical: true".to_string());
         }
         let target = resolve_cite_target(c, &p.target)?;

@@ -930,7 +930,7 @@ fn slugify(text: &str) -> String {
 /// current by construction. Hashes the file unconditionally: mtimes are
 /// preserved by Syncthing and rewritten by editors, so they cannot be trusted
 /// as a freshness signal.
-pub fn freshness(contract: &Contract, trunk: &str, uri: &str) -> Value {
+pub fn freshness(folded: &bonsai_projection::fold::Fold, trunk: &str, uri: &str) -> Value {
     let registry = match TrunkRegistry::load(None) {
         Ok(r) => r,
         Err(_) => return json!({ "state": "unknown" }),
@@ -959,10 +959,18 @@ pub fn freshness(contract: &Contract, trunk: &str, uri: &str) -> Value {
             "detail": "file exceeds the 64 MiB freshness cap",
         });
     }
-    let rest = uri.split_once('/').map(|(_, r)| r).unwrap_or("");
-    match std::fs::canonicalize(&path) {
-        Ok(canon) if !rest.is_empty() && canon.ends_with(std::path::Path::new(rest)) => {}
-        _ => return json!({ "state": "untracked", "uri": uri }),
+    // Canonical containment: the resolved file must stay inside its registered
+    // root (a symlink may not escape the vault). Lexical `..` is already handled
+    // by `path_for_uri`, so compare canonical paths.
+    let label = uri.split_once('/').map(|(l, _)| l).unwrap_or("");
+    let Some(root) = roots.get(label) else {
+        return json!({ "state": "untracked", "uri": uri });
+    };
+    let (Ok(root_canon), Ok(canon)) = (std::fs::canonicalize(root), std::fs::canonicalize(&path)) else {
+        return json!({ "state": "untracked", "uri": uri });
+    };
+    if !canon.starts_with(&root_canon) {
+        return json!({ "state": "untracked", "uri": uri });
     }
     let Ok(bytes) = std::fs::read(&path) else {
         return json!({
@@ -972,7 +980,6 @@ pub fn freshness(contract: &Contract, trunk: &str, uri: &str) -> Value {
         });
     };
     let digest = sha256_hex(&bytes);
-    let folded = contract.fold(None);
     let head = folded
         .artifacts
         .values()

@@ -314,14 +314,13 @@ pub fn head_digest(
         lines.push("view/history show the versions".to_string());
         return Err(CliError(lines.join("\n")));
     }
-    let latest = arrivals.last().map(|(_, d)| d.clone()).unwrap();
-    if !folded.artifacts.contains_key(&latest) {
-        return Err(CliError(format!(
-            "no live artifact for source uri {}",
-            py_repr_str(uri)
-        )));
-    }
-    Ok(latest)
+    // No current head: the document is in a contradictory fork (e.g. a rollback
+    // that re-arrived old bytes over a newer version). Do not resolve to a
+    // version the gate would refuse; name the state instead.
+    Err(CliError(format!(
+        "no current version of {} — the document was rolled back or forked; pass a digest with `historical`, or withdraw the conflicting arrival",
+        py_repr_str(uri)
+    )))
 }
 
 pub fn resolve_item(

@@ -283,3 +283,69 @@ fn a_proposal_approved_after_drift_is_refused_at_replay() {
         RejectReason::CiteTargetStale
     );
 }
+
+#[test]
+fn a_rollback_through_a_withdrawn_successor_is_allowed() {
+    // d1 <- d2. Withdraw d2, then re-arrive d1 claiming to supersede d2: the
+    // only path d1 -> d2 runs through the now-dead d2, so there is no live
+    // cycle and the rollback is expressible.
+    let (mut log, cas) = open("rollback");
+    let claim = belief(&mut log, &cas, "rollback claim");
+    let d1 = arrive(&mut log, &cas, "gen one", None);
+    let d2 = arrive_linking(&mut log, &cas, "gen two", &d1, None);
+    let d2_event = log.head().expect("head").hash;
+    accept(log.append(
+        &json!({"type": "withdraw", "payload": {"target": d2_event, "reason": "false"}}),
+        "human",
+    ));
+    accept(log.append(
+        &json!({"type": "artifact-arrived", "payload": {"sha256": d1, "supersedes": d2}}),
+        "human",
+    ));
+    // d1 is current again (d2 is dead), so it is citable.
+    accept(cite(&mut log, &cas, &claim, &d1, json!({})));
+}
+
+#[test]
+fn a_non_evidence_fact_kind_with_a_stale_cite_is_refused() {
+    let (mut log, cas) = open("fact-kinds");
+    let d1 = arrive(&mut log, &cas, "first", None);
+    let _d2 = arrive_linking(&mut log, &cas, "second", &d1, None);
+    let len = cas.get(&d1).unwrap().len();
+    let r = log.append(
+        &json!({"type": "fact-added", "payload": {
+            "claim": "note.display-name", "kind": "name", "value": "x",
+            "cites": [{"hash": d1, "offset": 0, "length": len}],
+        }}),
+        "human",
+    );
+    assert_eq!(reject(r), RejectReason::CiteTargetStale);
+}
+
+#[test]
+fn the_refusal_detail_is_capped() {
+    let (mut log, cas) = open("cap");
+    let claim = belief(&mut log, &cas, "cap claim");
+    let d1 = arrive(&mut log, &cas, "gen zero", None);
+    let mut prev = d1.clone();
+    for i in 1..=5 {
+        prev = arrive_linking(&mut log, &cas, &format!("gen {i}"), &prev, None);
+    }
+    let r = log.append(
+        &json!({"type": "link", "payload": {
+            "claim": claim,
+            "target": {"hash": d1, "offset": 0, "length": cas.get(&d1).unwrap().len()},
+            "relation": "supports",
+        }}),
+        "human",
+    );
+    let detail = match r {
+        AppendResult::Reject(rej) => {
+            assert_eq!(rej.reason, RejectReason::CiteTargetStale);
+            rej.detail.unwrap_or_default()
+        }
+        AppendResult::Accept(_) => panic!("expected stale refusal"),
+    };
+    assert!(detail.contains("(+2 more)"), "detail: {detail}");
+    assert!(detail.len() < 600, "detail too long: {}", detail.len());
+}

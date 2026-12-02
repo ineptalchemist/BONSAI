@@ -4,25 +4,51 @@
 //! monotonic); this projection surfaces those that have since drifted, plus the
 //! deliberately historical cites (shown, never actioned).
 
+use std::collections::HashSet;
+
 use crate::fold::{artifact_heads, Fold, Link};
-use bonsai_substrate::events::FactKind;
 use bonsai_substrate::log::Log;
 use serde_json::{json, Value};
 
-/// Whether a link's target is stale, and the current head(s) when it is.
-/// Artifact targets: stale when their `current` flag is false (a live
-/// descendant exists or a later same-URI arrival does) or when they are dead
-/// (withdrawn, so absent from the fold). Belief targets: stale when the belief
-/// is no longer current (a contradicts against a superseded claim).
+/// Live successor belief digests for a superseded claim.
+fn belief_successors(folded: &Fold, digest: &str) -> Vec<String> {
+    let mut out: Vec<String> = folded
+        .beliefs
+        .values()
+        .filter(|b| b.supersedes.as_deref() == Some(digest) && b.current)
+        .map(|b| b.digest.clone())
+        .collect();
+    out.sort();
+    out
+}
+
+/// Whether a link's target is stale, and the *citable* head(s) when it is.
+/// Artifact targets: stale when `current` is false or the digest is dead
+/// (withdrawn). Heads are filtered to current artifacts, so a URI fork reports
+/// the fork's actual head rather than the stale version itself. Belief targets:
+/// stale when not current; heads are the live successors.
 pub fn link_staleness(folded: &Fold, link: &Link) -> (bool, Vec<String>) {
     if let Some(artifact) = folded.artifacts.get(&link.target.hash) {
         if artifact.current {
             return (false, Vec::new());
         }
-        return (true, artifact_heads(folded, &link.target.hash));
+        let citable: Vec<String> = artifact_heads(folded, &link.target.hash)
+            .into_iter()
+            .filter(|d| {
+                folded
+                    .artifacts
+                    .get(d)
+                    .map(|a| a.current)
+                    .unwrap_or(false)
+            })
+            .collect();
+        return (true, citable);
     }
     if let Some(belief) = folded.beliefs.get(&link.target.hash) {
-        return (!belief.current, Vec::new());
+        if belief.current {
+            return (false, Vec::new());
+        }
+        return (true, belief_successors(folded, &link.target.hash));
     }
     (true, Vec::new())
 }
@@ -32,11 +58,12 @@ pub fn link_staleness(folded: &Fold, link: &Link) -> (bool, Vec<String>) {
 /// groundings are the withdrawal's business, not this worklist's.
 pub fn stale_evidence(log: &Log, folded: &Fold) -> Value {
     let mut rows: Vec<Value> = Vec::new();
+    let fact_claims: HashSet<&str> = folded.facts.values().map(|f| f.claim_id.as_str()).collect();
 
     for link in &folded.links {
         let claim_kind = if folded.beliefs.contains_key(&link.claim) {
             "belief"
-        } else if folded.facts.values().any(|f| f.claim_id == link.claim) {
+        } else if fact_claims.contains(link.claim.as_str()) {
             "fact"
         } else {
             continue;
@@ -61,8 +88,40 @@ pub fn stale_evidence(log: &Log, folded: &Fold) -> Value {
             "historical"
         } else if !is_artifact && !is_belief {
             "target-dead"
+        } else if is_belief {
+            "belief-superseded"
+        } else if heads.is_empty() {
+            "no-citable-head"
         } else {
             "re-cite"
+        };
+        // A contradictory fork (no citable head): name the other non-current
+        // versions of the same URI, so the remedy (withdraw one arrival, or
+        // re-arrive through a fresh supersedes) is concrete.
+        let conflicts: Vec<String> = if disposition == "no-citable-head" {
+            match folded
+                .artifacts
+                .get(&link.target.hash)
+                .and_then(|a| a.source_uri.clone())
+            {
+                Some(uri) => {
+                    let mut c: Vec<String> = folded
+                        .artifacts
+                        .values()
+                        .filter(|a| {
+                            a.source_uri.as_deref() == Some(uri.as_str())
+                                && !a.current
+                                && a.digest != link.target.hash
+                        })
+                        .map(|a| a.digest.clone())
+                        .collect();
+                    c.sort();
+                    c
+                }
+                None => Vec::new(),
+            }
+        } else {
+            Vec::new()
         };
         rows.push(json!({
             "claim": link.claim,
@@ -74,18 +133,16 @@ pub fn stale_evidence(log: &Log, folded: &Fold) -> Value {
                 .get(&link.target.hash)
                 .and_then(|a| a.source_uri.clone()),
             "current_heads": heads,
+            "conflicts": conflicts,
             "disposition": disposition,
             "event": event.map(|e| e.hash).unwrap_or_default(),
             "seq": link.seq,
         }));
     }
 
-    // Facts carry their cites inline; re-grounding is `fact-replaced`, never a
-    // new link (and a changed observed value must be re-asserted, not re-cited).
+    // Facts carry their cites inline (any kind may carry one); re-grounding is
+    // `fact-replaced`, never a new link.
     for fact in folded.facts.values() {
-        if !matches!(fact.kind, FactKind::Value | FactKind::Choice) {
-            continue;
-        }
         let Some(cites) = &fact.cites else {
             continue;
         };
@@ -97,8 +154,17 @@ pub fn stale_evidence(log: &Log, folded: &Fold) -> Value {
             if !stale {
                 continue;
             }
-            let heads = if folded.artifacts.contains_key(&span.hash) {
+            let heads: Vec<String> = if folded.artifacts.contains_key(&span.hash) {
                 artifact_heads(folded, &span.hash)
+                    .into_iter()
+                    .filter(|d| {
+                        folded
+                            .artifacts
+                            .get(d)
+                            .map(|a| a.current)
+                            .unwrap_or(false)
+                    })
+                    .collect()
             } else {
                 Vec::new()
             };
@@ -112,6 +178,7 @@ pub fn stale_evidence(log: &Log, folded: &Fold) -> Value {
                     .get(&span.hash)
                     .and_then(|a| a.source_uri.clone()),
                 "current_heads": heads,
+                "citable": !heads.is_empty(),
                 "disposition": "fact-replaced",
                 "event": log.event_at(fact.seq).map(|e| e.hash).unwrap_or_default(),
                 "seq": fact.seq,

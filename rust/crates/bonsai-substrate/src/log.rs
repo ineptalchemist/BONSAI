@@ -456,11 +456,13 @@ impl Log {
                     // content (the approvals workflow legitimately supersedes
                     // a digest that exists as a queued proposal but has not
                     // landed yet, so liveness is not required — CAS presence
-                    // is), and the edge must not close a cycle.
-                    let (lineage, label) = if event_type == EventType::ArtifactArrived {
-                        (&self.artifact_lineage, "artifact")
+                    // is), and the edge must not close a cycle among live
+                    // digestes (an edge through a withdrawn intermediate is
+                    // harmless and is allowed).
+                    let (live, lineage, label) = if event_type == EventType::ArtifactArrived {
+                        (&self.artifacts, &self.artifact_lineage, "artifact")
                     } else {
-                        (&self.belief_lineage, "belief")
+                        (&self.beliefs, &self.belief_lineage, "belief")
                     };
                     if !self.cas.has(supersedes) {
                         return Some((
@@ -471,7 +473,7 @@ impl Log {
                             ),
                         ));
                     }
-                    if Self::lineage_reaches(lineage, digest, supersedes) {
+                    if Self::lineage_reaches(lineage, live, digest, supersedes) {
                         return Some((
                             RejectReason::SupersedesCycle,
                             format!(
@@ -489,27 +491,27 @@ impl Log {
                 }
             }
             EventType::FactAdded | EventType::FactReplaced => {
-                let kind = FactKind::from_str(payload.get("kind").and_then(Value::as_str).unwrap_or(""))
-                    .expect("fact kind validated");
-                if matches!(kind, FactKind::Value | FactKind::Choice) {
-                    for pointer in payload.get("cites").and_then(Value::as_array).map(|a| a.as_slice()).unwrap_or(&[]) {
-                        let hash = pointer.get("hash").and_then(Value::as_str).unwrap_or("");
-                        if !self.artifacts.contains_key(hash) {
-                            return Some((
-                                RejectReason::CitesUnresolvable,
-                                format!("cite target is not a live artifact: {hash}"),
-                            ));
-                        }
-                        if !self.span_in_bounds(pointer) {
-                            return Some((
-                                RejectReason::CitesUnresolvable,
-                                format!("cite span out of range: {}", py_repr_value(pointer)),
-                            ));
-                        }
-                        // Evidence currency (D101): facts cite current versions.
-                        if let Some(reason) = self.stale_target_reason(hash) {
-                            return Some((RejectReason::CiteTargetStale, reason));
-                        }
+                // Any fact kind may carry cites (the CLI attaches them for any
+                // --kind); the grounding is validated and currency-checked
+                // regardless of kind, so a stale cite cannot hide behind a
+                // non-evidence kind.
+                for pointer in payload.get("cites").and_then(Value::as_array).map(|a| a.as_slice()).unwrap_or(&[]) {
+                    let hash = pointer.get("hash").and_then(Value::as_str).unwrap_or("");
+                    if !self.artifacts.contains_key(hash) {
+                        return Some((
+                            RejectReason::CitesUnresolvable,
+                            format!("cite target is not a live artifact: {hash}"),
+                        ));
+                    }
+                    if !self.span_in_bounds(pointer) {
+                        return Some((
+                            RejectReason::CitesUnresolvable,
+                            format!("cite span out of range: {}", py_repr_value(pointer)),
+                        ));
+                    }
+                    // Evidence currency (D101): facts cite current versions.
+                    if let Some(reason) = self.stale_target_reason(hash) {
+                        return Some((RejectReason::CiteTargetStale, reason));
                     }
                 }
             }
@@ -1132,10 +1134,14 @@ impl Log {
     fn stale_target_reason(&self, digest: &str) -> Option<String> {
         let descendants = self.live_descendants(digest);
         if !descendants.is_empty() {
+            // Cap the detail: it is embedded verbatim in the chained refusal.
+            let mut listed = descendants.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+            if descendants.len() > 3 {
+                listed.push_str(&format!(" …(+{} more)", descendants.len() - 3));
+            }
             return Some(format!(
                 "cite target {} is superseded by {}; resolve the current head, re-read, then re-cite (or mark the cite historical with a reason)",
-                digest,
-                descendants.join(", ")
+                digest, listed
             ));
         }
         if let Some(uri) = self.artifact_source_uri(digest) {
@@ -1151,17 +1157,19 @@ impl Log {
         None
     }
 
-    /// Whether ``from`` already reaches ``to`` along lineage edges, so adding
-    /// ``to -> from`` would close a cycle.
-    fn lineage_reaches(lineage: &Ledger, from: &str, to: &str) -> bool {
+    /// Whether ``from`` reaches ``to`` through **live** digests along lineage
+    /// edges, so adding ``to -> from`` would close a live cycle. Dead
+    /// intermediates are not traversed: they cannot be cited, and a withdrawn
+    /// successor's edge must not block a rollback (see the currency tests).
+    fn lineage_reaches(lineage: &Ledger, live: &Ledger, from: &str, to: &str) -> bool {
         let mut seen: HashSet<String> = HashSet::from([from.to_string()]);
         let mut stack = vec![from.to_string()];
         while let Some(node) = stack.pop() {
             for succ in lineage.get(&node).into_iter().flatten() {
-                if succ == to {
+                if succ == to && live.contains_key(succ) {
                     return true;
                 }
-                if seen.insert(succ.clone()) {
+                if live.contains_key(succ) && seen.insert(succ.clone()) {
                     stack.push(succ.clone());
                 }
             }

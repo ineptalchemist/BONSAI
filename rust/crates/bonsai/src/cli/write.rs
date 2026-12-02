@@ -744,8 +744,12 @@ pub fn cmd_cite(
         let relation = relation.unwrap_or("supports");
         let mut payload = serde_json::json!({"claim": claim, "target": {"hash": target, "offset": offset, "length": length}, "relation": relation});
         if historical {
+            let reason = text.unwrap_or("").trim();
+            if reason.is_empty() {
+                return Err(CliError("--historical requires a non-empty --text reason".into()));
+            }
             payload["historical"] = serde_json::json!(true);
-            payload["reasonText"] = serde_json::json!(text.unwrap_or_default());
+            payload["reasonText"] = serde_json::json!(reason);
         } else if text.is_some() {
             return Err(CliError("--text is only valid with --historical".into()));
         }

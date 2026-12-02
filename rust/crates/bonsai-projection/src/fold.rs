@@ -137,6 +137,9 @@ pub struct Fold {
     /// (D101) walks this, so a withdrawn middle arrival cannot resurrect an
     /// ancestor as current. Not serialized into `fold_to_json`.
     pub lineage: HashMap<String, Vec<String>>,
+    /// Source URI -> its latest live arrival (max seq, digest). Derived; not
+    /// serialized. Resolves a fork's actionable head.
+    pub uri_latest: HashMap<String, (u64, String)>,
     pub scars: Vec<Scar>,
     pub provenance: HashMap<String, Provenance>,
     pub batch_counts: HashMap<String, u64>,
@@ -242,8 +245,18 @@ pub fn artifact_heads(folded: &Fold, digest: &str) -> Vec<String> {
         .collect();
     heads.sort();
     if heads.is_empty() {
-        // No live current head (a dead lineage): fall back to every live node,
-        // then to the whole reachable component.
+        // A URI fork has no supersedes edge, so the actionable head is the
+        // URI's latest live arrival when that one is current.
+        if let Some(uri) = folded.artifacts.get(digest).and_then(|a| a.source_uri.clone()) {
+            if let Some((_, latest)) = folded.uri_latest.get(&uri) {
+                if folded.artifacts.get(latest).map(|a| a.current).unwrap_or(false) {
+                    return vec![latest.clone()];
+                }
+            }
+        }
+        // No current head (a contradictory fork or a dead lineage): fall back
+        // to the live nodes for display. Callers that need a *citable* head
+        // filter these out.
         let mut live: Vec<String> = reachable
             .iter()
             .filter(|node| folded.artifacts.contains_key(*node))
@@ -634,16 +647,6 @@ pub fn fold(log: &Log, seq: Option<u64>) -> Fold {
         }
     }
 
-    let mut superseded_by: HashMap<String, Vec<String>> = HashMap::new();
-    for (digest, artifact) in &artifacts {
-        if let Some(sup) = &artifact.supersedes {
-            superseded_by.entry(sup.clone()).or_default().push(digest.clone());
-        }
-    }
-    for successors in superseded_by.values_mut() {
-        successors.sort();
-    }
-
     // Currency (D101): live-reachability over the historical lineage (all
     // arrival events, withdrawn included), plus the URI-latest rule for forks a
     // no-supersede re-arrival can create. Must match the substrate gate's
@@ -665,6 +668,10 @@ pub fn fold(log: &Log, seq: Option<u64>) -> Fold {
         succ.sort();
         succ.dedup();
     }
+    // Consumers of superseded_by (lineage_component, misc classification) use
+    // the same historical graph as the currency rule, so a withdrawn middle
+    // arrival cannot split a lineage between the two views.
+    let superseded_by: HashMap<String, Vec<String>> = lineage.clone();
     // Latest live arrival per source URI (max seq over live arrival events).
     let mut uri_latest: HashMap<String, (u64, String)> = HashMap::new();
     for event in &live {
@@ -893,6 +900,7 @@ pub fn fold(log: &Log, seq: Option<u64>) -> Fold {
         misc,
         superseded_by,
         lineage,
+        uri_latest,
         scars,
         provenance,
         batch_counts,

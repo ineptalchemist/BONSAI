@@ -575,8 +575,8 @@ fn cite_currency_historical_and_uri_targets() {
     );
     assert_eq!(hist["result"]["accepted"], true, "{hist}");
     let noreason = c.call("cite", json!({ "claim": belief, "target": d1, "historical": true }));
-    assert_eq!(noreason["result"]["accepted"], false);
-    assert_eq!(noreason["result"]["reason"], "invalid-payload");
+    assert_eq!(noreason["ok"], false);
+    assert!(noreason["error"].as_str().unwrap().contains("reason_text"));
 
     // A source URI resolves to the current head; suffixes are not accepted.
     let by_uri = c.call("cite", json!({ "claim": belief, "target": "docs/n.md" }));
@@ -584,6 +584,12 @@ fn cite_currency_historical_and_uri_targets() {
     let suffix = c.call("cite", json!({ "claim": belief, "target": "n.md" }));
     assert_eq!(suffix["ok"], false);
     assert!(suffix["error"].as_str().unwrap().contains("exact source URI"));
+
+    // Digests are lowercase; an uppercase hex string is treated as a URI and
+    // fails resolution rather than dying later as an unresolvable target.
+    let upper = c.call("cite", json!({ "claim": belief, "target": d1.to_uppercase() }));
+    assert_eq!(upper["ok"], false);
+    assert!(upper["error"].as_str().unwrap().contains("lowercase"));
 
     // preflight reports the same verdict without appending.
     let pf = c.call(
@@ -719,6 +725,16 @@ fn freshness_probe_maps_the_ingest_root() {
     fs::remove_file(vault.join("notes/f.md")).unwrap();
     let v = c.call("view", json!({ "reference": "vault/notes/f.md" }));
     assert_eq!(v["result"]["freshness"]["state"], "vault-missing", "{v}");
+
+    // A symlink escaping the vault root is never read: untracked, not a leak.
+    std::os::unix::fs::symlink("/etc/passwd", vault.join("notes/link.md")).unwrap();
+    let a = c.call(
+        "arrive",
+        json!({ "content": "link placeholder", "kind": "note", "source_uri": "vault/notes/link.md" }),
+    );
+    assert_eq!(a["result"]["accepted"], true);
+    let v = c.call("view", json!({ "reference": "vault/notes/link.md" }));
+    assert_eq!(v["result"]["freshness"]["state"], "untracked", "{v}");
 }
 
 #[test]
