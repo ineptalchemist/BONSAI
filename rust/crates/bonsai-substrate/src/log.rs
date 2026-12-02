@@ -119,6 +119,12 @@ pub struct Log {
     approved_events: HashSet<String>,
     artifact_superseded_by: Ledger,
     belief_superseded_by: Ledger,
+    /// Lineage edges over ALL arrival events (superseded digest -> superseding
+    /// digests), withdrawn arrivals included: lineage is historical fact, so
+    /// withdrawing a middle-of-chain arrival cannot resurrect an ancient
+    /// version as current.
+    artifact_lineage: Ledger,
+    belief_lineage: Ledger,
     scarred_events: HashSet<String>,
     scarred_content: Ledger,
     scarred_keys: HashMap<Vec<String>, HashSet<String>>,
@@ -228,6 +234,8 @@ impl Log {
             approved_events: HashSet::new(),
             artifact_superseded_by: Ledger::new(),
             belief_superseded_by: Ledger::new(),
+            artifact_lineage: Ledger::new(),
+            belief_lineage: Ledger::new(),
             scarred_events: HashSet::new(),
             scarred_content: Ledger::new(),
             scarred_keys: HashMap::new(),
@@ -444,6 +452,35 @@ impl Log {
                             ),
                         ));
                     }
+                    // Lineage integrity (D101): the target must name real
+                    // content (the approvals workflow legitimately supersedes
+                    // a digest that exists as a queued proposal but has not
+                    // landed yet, so liveness is not required — CAS presence
+                    // is), and the edge must not close a cycle.
+                    let (lineage, label) = if event_type == EventType::ArtifactArrived {
+                        (&self.artifact_lineage, "artifact")
+                    } else {
+                        (&self.belief_lineage, "belief")
+                    };
+                    if !self.cas.has(supersedes) {
+                        return Some((
+                            RejectReason::SupersedesTargetMissing,
+                            format!(
+                                "supersedes must name a {label} content digest present in the CAS (not an event hash or a typo): {}",
+                                &supersedes[..12.min(supersedes.len())]
+                            ),
+                        ));
+                    }
+                    if Self::lineage_reaches(lineage, digest, supersedes) {
+                        return Some((
+                            RejectReason::SupersedesCycle,
+                            format!(
+                                "supersedes would close a lineage cycle: {} -> {}",
+                                &digest[..12.min(digest.len())],
+                                &supersedes[..12.min(supersedes.len())]
+                            ),
+                        ));
+                    }
                 }
                 if event_type == EventType::BeliefAdded {
                     if let Some(r) = self.scar_check(payload) {
@@ -468,6 +505,10 @@ impl Log {
                                 RejectReason::CitesUnresolvable,
                                 format!("cite span out of range: {}", py_repr_value(pointer)),
                             ));
+                        }
+                        // Evidence currency (D101): facts cite current versions.
+                        if let Some(reason) = self.stale_target_reason(hash) {
+                            return Some((RejectReason::CiteTargetStale, reason));
                         }
                     }
                 }
@@ -502,6 +543,18 @@ impl Log {
                         RejectReason::TargetUnresolvable,
                         format!("link target span out of range: {}", py_repr_value(target)),
                     ));
+                }
+                // Evidence currency (D101): a cite must name a current version
+                // unless it is deliberately historical — D63's "a claim about
+                // an old version" pattern, marked with a reason.
+                let historical = payload
+                    .get("historical")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if !historical && self.artifacts.contains_key(target_hash) {
+                    if let Some(reason) = self.stale_target_reason(target_hash) {
+                        return Some((RejectReason::CiteTargetStale, reason));
+                    }
                 }
             }
             EventType::Edge => {
@@ -1034,6 +1087,83 @@ impl Log {
         latest_digest
     }
 
+    /// The digest's source URI, read from one of its live arrivals.
+    fn artifact_source_uri(&self, digest: &str) -> Option<String> {
+        for hash in self.artifacts.get(digest)? {
+            if let Some(e) = self.get_by_hash(hash) {
+                if let Some(uri) = e.payload.get("source_uri").and_then(Value::as_str) {
+                    return Some(uri.to_string());
+                }
+            }
+        }
+        None
+    }
+
+    /// Live digests reachable from ``digest`` along the historical lineage
+    /// (withdrawn arrivals included), excluding itself.
+    fn live_descendants(&self, digest: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::from([digest.to_string()]);
+        let mut stack = vec![digest.to_string()];
+        while let Some(node) = stack.pop() {
+            for succ in self.artifact_lineage.get(&node).into_iter().flatten() {
+                if seen.insert(succ.clone()) {
+                    if self.artifacts.contains_key(succ) {
+                        out.push(succ.clone());
+                    }
+                    stack.push(succ.clone());
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Why an artifact digest is not citable as current evidence, or None when
+    /// it is current: a live digest with no live descendant (via the historical
+    /// lineage) and the latest live arrival of its source URI. Liveness is
+    /// assumed checked already.
+    fn stale_target_reason(&self, digest: &str) -> Option<String> {
+        let descendants = self.live_descendants(digest);
+        if !descendants.is_empty() {
+            return Some(format!(
+                "cite target {} is superseded by {}; resolve the current head, re-read, then re-cite (or mark the cite historical with a reason)",
+                digest,
+                descendants.join(", ")
+            ));
+        }
+        if let Some(uri) = self.artifact_source_uri(digest) {
+            if let Some(latest) = self.latest_arrival_digest(&uri) {
+                if latest != digest {
+                    return Some(format!(
+                        "cite target {} is not the latest version of {} (latest live arrival: {}); re-read the current version, then re-cite",
+                        digest, uri, latest
+                    ));
+                }
+            }
+        }
+        None
+    }
+
+    /// Whether ``from`` already reaches ``to`` along lineage edges, so adding
+    /// ``to -> from`` would close a cycle.
+    fn lineage_reaches(lineage: &Ledger, from: &str, to: &str) -> bool {
+        let mut seen: HashSet<String> = HashSet::from([from.to_string()]);
+        let mut stack = vec![from.to_string()];
+        while let Some(node) = stack.pop() {
+            for succ in lineage.get(&node).into_iter().flatten() {
+                if succ == to {
+                    return true;
+                }
+                if seen.insert(succ.clone()) {
+                    stack.push(succ.clone());
+                }
+            }
+        }
+        false
+    }
+
     fn document_kind(&self, uri: &str) -> Option<String> {
         let digest = self.latest_arrival_digest(uri)?;
         let dead = self.withdrawn();
@@ -1223,6 +1353,8 @@ impl Log {
         self.approved_events.clear();
         self.artifact_superseded_by.clear();
         self.belief_superseded_by.clear();
+        self.artifact_lineage.clear();
+        self.belief_lineage.clear();
         self.scarred_events.clear();
         self.scarred_content.clear();
         self.scarred_keys.clear();
@@ -1243,22 +1375,32 @@ impl Log {
         match event.event_type {
             EventType::ArtifactArrived => {
                 let digest = payload["sha256"].as_str().unwrap_or("").to_string();
-                self.artifacts.entry(digest).or_default().insert(event.hash.clone());
+                self.artifacts.entry(digest.clone()).or_default().insert(event.hash.clone());
                 if let Some(supersedes) = payload.get("supersedes").and_then(Value::as_str) {
                     self.artifact_superseded_by
                         .entry(supersedes.to_string())
                         .or_default()
                         .insert(event.hash.clone());
+                    // Lineage is historical: this edge is never removed, so a
+                    // withdrawn middle arrival cannot resurrect an ancestor.
+                    self.artifact_lineage
+                        .entry(supersedes.to_string())
+                        .or_default()
+                        .insert(digest);
                 }
             }
             EventType::BeliefAdded => {
                 let digest = payload["sha256"].as_str().unwrap_or("").to_string();
-                self.beliefs.entry(digest).or_default().insert(event.hash.clone());
+                self.beliefs.entry(digest.clone()).or_default().insert(event.hash.clone());
                 if let Some(supersedes) = payload.get("supersedes").and_then(Value::as_str) {
                     self.belief_superseded_by
                         .entry(supersedes.to_string())
                         .or_default()
                         .insert(event.hash.clone());
+                    self.belief_lineage
+                        .entry(supersedes.to_string())
+                        .or_default()
+                        .insert(digest);
                 }
             }
             EventType::FactAdded | EventType::FactReplaced => {

@@ -919,3 +919,58 @@ fn slugify(text: &str) -> String {
     }
     out.trim_matches('-').to_string()
 }
+
+/// Best-effort freshness of an artifact's vault file against its ingest (D101).
+/// Warn-only: the read path never writes, and the watcher remains the single
+/// ingestion authority. States: `current`, `vault-newer`, `vault-missing`,
+/// `untracked`, `no-roots`, `unknown` (registry unreadable).
+///
+/// Maps the artifact's `source_uri` through the Trunk's ingest `roots` (what
+/// `refresh` uses) — never the mirror, which is the regenerated export and is
+/// current by construction. Hashes the file unconditionally: mtimes are
+/// preserved by Syncthing and rewritten by editors, so they cannot be trusted
+/// as a freshness signal.
+pub fn freshness(contract: &Contract, trunk: &str, uri: &str) -> Value {
+    let registry = match TrunkRegistry::load(None) {
+        Ok(r) => r,
+        Err(_) => return json!({ "state": "unknown" }),
+    };
+    let roots = registry.roots_for(trunk);
+    if roots.is_empty() {
+        return json!({ "state": "no-roots" });
+    }
+    let Some(path) = path_for_uri(uri, &roots) else {
+        return json!({ "state": "untracked", "uri": uri });
+    };
+    if !path.is_file() {
+        return json!({
+            "state": "vault-missing",
+            "uri": uri,
+            "path": path.display().to_string(),
+        });
+    }
+    let Ok(bytes) = std::fs::read(&path) else {
+        return json!({
+            "state": "unknown",
+            "uri": uri,
+            "path": path.display().to_string(),
+        });
+    };
+    let digest = sha256_hex(&bytes);
+    let folded = contract.fold(None);
+    let head = folded
+        .artifacts
+        .values()
+        .find(|a| a.source_uri.as_deref() == Some(uri) && a.current);
+    let state = match head {
+        Some(a) if a.digest == digest => "current",
+        Some(_) => "vault-newer",
+        None => "untracked",
+    };
+    json!({
+        "state": state,
+        "uri": uri,
+        "path": path.display().to_string(),
+        "ingested_seq": head.map(|a| a.seq),
+    })
+}

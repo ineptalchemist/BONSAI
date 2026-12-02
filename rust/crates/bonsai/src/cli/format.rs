@@ -512,12 +512,15 @@ pub fn link_json(link: &Link, folded: &Fold, contract: &Contract) -> Value {
     } else {
         ""
     };
+    let (stale, current_heads) = bonsai_projection::stale::link_staleness(folded, link);
     json!({
         "claim": link.claim,
         "relation": link.relation.as_str(),
         "target": link.target.to_pointer(),
         "target_kind": link.target_kind.map(|k| k.as_str()),
         "target_type": if target_type.is_empty() { Value::Null } else { Value::String(target_type.to_string()) },
+        "stale": stale,
+        "current_heads": current_heads,
         "excerpt": span_text(contract, &link.target, 120),
         "author": link.author,
         "event_seq": link.seq,

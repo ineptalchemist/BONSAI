@@ -16,6 +16,7 @@ use bonsai_projection::schema::{
     effective_schema as effective_schema_proj, schema_filings as schema_filings_proj,
     schema_for as schema_for_proj, store_schema as store_schema_proj,
 };
+use bonsai_projection::stale::{link_staleness, stale_evidence as stale_evidence_proj};
 use bonsai_retrieval::recall::{recall as recall_records, Rated};
 use bonsai_retrieval::search::{search as search_records, Hit};
 use bonsai_substrate::cas::Cas;
@@ -23,7 +24,6 @@ use bonsai_substrate::events::EventType;
 use bonsai_substrate::identity::Span;
 use bonsai_substrate::log::Log;
 use serde_json::Value;
-
 /// The read/write split over a CAS and a Log.
 pub struct Contract {
     cas: Cas,
@@ -225,6 +225,13 @@ impl Contract {
         recent_activity_proj(&self.log, &self.fold(None), opts)
     }
 
+    /// Standing groundings whose cited target has drifted from its current
+    /// head — the re-grounding worklist (derived; nothing stored). Historical
+    /// cites are included, marked so they are not actioned.
+    pub fn stale_evidence(&self) -> Value {
+        stale_evidence_proj(&self.log, &self.fold(None))
+    }
+
     /// Outgoing and incoming evidence links anchored at a belief, artifact, or
     /// fact — the "who grounds what" question. Mirrors `bonsai links --json`;
     /// a topic has no link anchor (use ``view``).
@@ -272,12 +279,15 @@ impl Contract {
         } else {
             ""
         };
+        let (stale, current_heads) = link_staleness(folded, link);
         serde_json::json!({
             "claim": link.claim,
             "relation": link.relation.as_str(),
             "target": link.target.to_pointer(),
             "target_kind": link.target_kind.map(|k| k.as_str()),
             "target_type": if target_type.is_empty() { Value::Null } else { Value::String(target_type.to_string()) },
+            "stale": stale,
+            "current_heads": current_heads,
             "excerpt": self.span_text(&link.target, 120),
             "author": link.author,
             "event_seq": link.seq,

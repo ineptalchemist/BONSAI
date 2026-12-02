@@ -156,11 +156,11 @@ fn tools_list_and_write_read_roundtrip() {
         .unwrap()
         .clone();
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
-    assert_eq!(tools.len(), 22, "tools: {names:?}");
+    assert_eq!(tools.len(), 23, "tools: {names:?}");
     for want in [
         "arrive", "believe", "fact", "file", "cite", "edge", "withdraw", "search", "recall",
         "fold", "show", "view", "queue", "topic", "schema", "check", "orient", "recent_activity",
-        "links", "history", "verify", "preflight",
+        "links", "history", "verify", "preflight", "stale_evidence",
     ] {
         assert!(names.contains(&want), "missing tool {want}");
     }
@@ -532,6 +532,161 @@ fn preflight_matches_the_write_verdict() {
     // Neither the dry run nor the validation refusal queues a proposal.
     let queued = c.call("queue", json!({}));
     assert!(queued["result"]["proposals"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn cite_currency_historical_and_uri_targets() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    let v1 = c.call(
+        "arrive",
+        json!({ "content": "version one content", "kind": "note", "source_uri": "docs/n.md" }),
+    );
+    let d1 = v1["result"]["digest"].as_str().unwrap().to_string();
+    let b = c.call("believe", json!({ "text": "a claim about the doc" }));
+    let belief = b["result"]["digest"].as_str().unwrap().to_string();
+
+    // The head is citable.
+    assert_eq!(
+        c.call("cite", json!({ "claim": belief, "target": d1 }))["result"]["accepted"],
+        true
+    );
+
+    // Advance the note; the old version is refused, the new head is citable.
+    let v2 = c.call(
+        "arrive",
+        json!({ "content": "version two content", "kind": "note", "source_uri": "docs/n.md" }),
+    );
+    let d2 = v2["result"]["digest"].as_str().unwrap().to_string();
+    let stale = c.call("cite", json!({ "claim": belief, "target": d1 }));
+    assert_eq!(stale["result"]["accepted"], false, "{stale}");
+    assert_eq!(stale["result"]["reason"], "cite-target-stale");
+    assert_eq!(
+        c.call("cite", json!({ "claim": belief, "target": d2 }))["result"]["accepted"],
+        true
+    );
+
+    // A historical cite is the sanctioned path and must say why.
+    let hist = c.call(
+        "cite",
+        json!({ "claim": belief, "target": d1, "historical": true, "reason_text": "the claim is about the retired wording" }),
+    );
+    assert_eq!(hist["result"]["accepted"], true, "{hist}");
+    let noreason = c.call("cite", json!({ "claim": belief, "target": d1, "historical": true }));
+    assert_eq!(noreason["result"]["accepted"], false);
+    assert_eq!(noreason["result"]["reason"], "invalid-payload");
+
+    // A source URI resolves to the current head; suffixes are not accepted.
+    let by_uri = c.call("cite", json!({ "claim": belief, "target": "docs/n.md" }));
+    assert_eq!(by_uri["result"]["accepted"], true, "{by_uri}");
+    let suffix = c.call("cite", json!({ "claim": belief, "target": "n.md" }));
+    assert_eq!(suffix["ok"], false);
+    assert!(suffix["error"].as_str().unwrap().contains("exact source URI"));
+
+    // preflight reports the same verdict without appending.
+    let pf = c.call(
+        "preflight",
+        json!({ "tool": "cite", "args": { "claim": belief, "target": d1 } }),
+    );
+    assert_eq!(pf["result"]["accepted"], false);
+    assert_eq!(pf["result"]["reason"], "cite-target-stale");
+}
+
+#[test]
+fn stale_evidence_lists_drifted_cites() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    let v1 = c.call(
+        "arrive",
+        json!({ "content": "old body", "kind": "note", "source_uri": "docs/e.md" }),
+    );
+    let d1 = v1["result"]["digest"].as_str().unwrap().to_string();
+    let b = c.call("believe", json!({ "text": "claim" }));
+    let belief = b["result"]["digest"].as_str().unwrap().to_string();
+    let link = c.call("cite", json!({ "claim": belief, "target": d1 }));
+    assert_eq!(link["result"]["accepted"], true);
+    let link_event = link["result"]["hash"].as_str().unwrap().to_string();
+
+    // No drift yet.
+    assert!(c.call("stale_evidence", json!({}))["result"]["rows"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    // The note advances: the standing cite drifts, and the new head is listed.
+    let v2 = c.call(
+        "arrive",
+        json!({ "content": "new body", "kind": "note", "source_uri": "docs/e.md" }),
+    );
+    let d2 = v2["result"]["digest"].as_str().unwrap().to_string();
+    let rows = c.call("stale_evidence", json!({}))["result"]["rows"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["claim"], belief);
+    assert_eq!(rows[0]["claim_kind"], "belief");
+    assert_eq!(rows[0]["target"], d1);
+    assert_eq!(rows[0]["current_heads"], json!([d2]));
+    assert_eq!(rows[0]["disposition"], "re-cite");
+    assert_eq!(rows[0]["event"], link_event);
+
+    // The `links` view annotates the same fact.
+    let l = c.call("links", json!({ "reference": belief }));
+    let outgoing = l["result"]["outgoing"].as_array().unwrap();
+    assert_eq!(outgoing.len(), 1, "{l}");
+    assert_eq!(outgoing[0]["stale"], true);
+    assert_eq!(outgoing[0]["current_heads"], json!([d2]));
+
+    // Withdrawing the cite resolves the row.
+    assert_eq!(
+        c.call("withdraw", json!({ "target": link_event, "reason": "replaced" }))["result"]["accepted"],
+        true
+    );
+    assert!(c.call("stale_evidence", json!({}))["result"]["rows"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn freshness_probe_maps_the_ingest_root() {
+    let cfg = temp_trunk();
+    // Register the ingest root that `refresh`/`path_for_uri` use, and a vault file.
+    let vault = cfg.parent().unwrap().join("vault");
+    fs::create_dir_all(vault.join("notes")).unwrap();
+    fs::write(vault.join("notes/f.md"), b"file body one").unwrap();
+    let registry_path = cfg.join("bonsai").join("trunks.json");
+    let mut registry: Value =
+        serde_json::from_str(&fs::read_to_string(&registry_path).unwrap()).unwrap();
+    registry["roots"] = json!({ "t1": { "vault": vault.display().to_string() } });
+    fs::write(&registry_path, registry.to_string()).unwrap();
+
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    // Ingest exactly what the file holds: the read reports `current`.
+    let a = c.call(
+        "arrive",
+        json!({ "content": "file body one", "kind": "note", "source_uri": "vault/notes/f.md" }),
+    );
+    assert_eq!(a["result"]["accepted"], true);
+    let v = c.call("view", json!({ "reference": "vault/notes/f.md" }));
+    assert_eq!(v["result"]["freshness"]["state"], "current", "{v}");
+
+    // The file drifts ahead of the ingest: warn, never block.
+    fs::write(vault.join("notes/f.md"), b"file body two").unwrap();
+    let v = c.call("view", json!({ "reference": "vault/notes/f.md" }));
+    assert_eq!(v["result"]["freshness"]["state"], "vault-newer", "{v}");
+
+    // A deleted file is visible too.
+    fs::remove_file(vault.join("notes/f.md")).unwrap();
+    let v = c.call("view", json!({ "reference": "vault/notes/f.md" }));
+    assert_eq!(v["result"]["freshness"]["state"], "vault-missing", "{v}");
 }
 
 #[test]

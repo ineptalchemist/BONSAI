@@ -209,7 +209,24 @@ pub fn verify_checkpoint(data: &[u8], log: &Log) -> bool {
             }
         }
     }
-    crate::fold::fold(log, Some(seq)) == loaded
+    // Compare the serialized content with `current` normalized away: `current`
+    // is a derived flag (log-derived lineage, including withdrawn-arrival
+    // edges, is not serialized), so verification pins the fold's substance,
+    // not a derived rendering of it.
+    fn strip_current(v: &mut Value) {
+        if let Some(arts) = v.get_mut("artifacts").and_then(Value::as_object_mut) {
+            for (_, a) in arts.iter_mut() {
+                if let Some(o) = a.as_object_mut() {
+                    o.remove("current");
+                }
+            }
+        }
+    }
+    let mut expected = fold_to_json(&crate::fold::fold(log, Some(seq)));
+    let mut loaded_json = fold_to_json(&loaded);
+    strip_current(&mut expected);
+    strip_current(&mut loaded_json);
+    canonical_json(&expected).ok() == canonical_json(&loaded_json).ok()
 }
 
 /// Reconstruct a checkpoint's ``Fold``; raises (returns Err) on malformed data.
@@ -329,8 +346,64 @@ fn fold_from_json(doc: &Value) -> Result<Fold, ()> {
     for successors in superseded_by.values_mut() {
         successors.sort();
     }
+    // Derive the lineage this document implies (live edges only — withdrawn
+    // arrivals are not serialized), then recompute `current` with the same
+    // reachability + URI-latest rule the live fold uses (D101).
+    let mut lineage: HashMap<String, Vec<String>> = HashMap::new();
+    for (digest, artifact) in &artifacts {
+        if let Some(sup) = &artifact.supersedes {
+            lineage.entry(sup.clone()).or_default().push(digest.clone());
+        }
+    }
+    for succ in lineage.values_mut() {
+        succ.sort();
+        succ.dedup();
+    }
+    let mut uri_latest: HashMap<String, (u64, String)> = HashMap::new();
+    for (digest, artifact) in &artifacts {
+        if let Some(uri) = &artifact.source_uri {
+            match uri_latest.entry(uri.clone()) {
+                std::collections::hash_map::Entry::Occupied(mut e) => {
+                    if artifact.seq > e.get().0 {
+                        e.insert((artifact.seq, digest.clone()));
+                    }
+                }
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert((artifact.seq, digest.clone()));
+                }
+            }
+        }
+    }
+    let digests: std::collections::HashSet<String> = artifacts.keys().cloned().collect();
+    let mut live_descendants: HashMap<String, Vec<String>> = HashMap::new();
+    for digest in &digests {
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::from([digest.clone()]);
+        let mut stack = vec![digest.clone()];
+        let mut out = Vec::new();
+        while let Some(node) = stack.pop() {
+            for succ in lineage.get(&node).into_iter().flatten() {
+                if seen.insert(succ.clone()) {
+                    if digests.contains(succ) {
+                        out.push(succ.clone());
+                    }
+                    stack.push(succ.clone());
+                }
+            }
+        }
+        live_descendants.insert(digest.clone(), out);
+    }
     for (digest, artifact) in artifacts.iter_mut() {
-        artifact.current = !superseded_by.contains_key(digest);
+        let has_live_successor = live_descendants
+            .get(digest)
+            .map(|v| !v.is_empty())
+            .unwrap_or(false);
+        let uri_mismatch = artifact
+            .source_uri
+            .as_ref()
+            .and_then(|uri| uri_latest.get(uri))
+            .map(|(_, latest)| latest != digest)
+            .unwrap_or(false);
+        artifact.current = !has_live_successor && !uri_mismatch;
     }
 
     let mut beliefs = HashMap::new();
@@ -456,6 +529,19 @@ fn fold_from_json(doc: &Value) -> Result<Fold, ()> {
         })
         .collect::<Result<_, ()>>()?;
 
+    // Lineage is derived, not serialized: reconstruct the live edges from the
+    // fold's artifacts. (Withdrawn-arrival edges are only in the live fold.)
+    let mut lineage: HashMap<String, Vec<String>> = HashMap::new();
+    for (digest, artifact) in &artifacts {
+        if let Some(sup) = &artifact.supersedes {
+            lineage.entry(sup.clone()).or_default().push(digest.clone());
+        }
+    }
+    for succ in lineage.values_mut() {
+        succ.sort();
+        succ.dedup();
+    }
+
     Ok(Fold {
         seq,
         topics,
@@ -468,6 +554,7 @@ fn fold_from_json(doc: &Value) -> Result<Fold, ()> {
         sensitivity,
         misc,
         superseded_by,
+        lineage,
         scars,
         provenance,
         batch_counts,

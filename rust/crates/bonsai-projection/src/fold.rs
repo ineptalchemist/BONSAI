@@ -132,6 +132,11 @@ pub struct Fold {
     pub sensitivity: HashMap<String, Option<String>>,
     pub misc: Vec<String>,
     pub superseded_by: HashMap<String, Vec<String>>,
+    /// Historical lineage over ALL arrival events (superseded digest ->
+    /// superseding digests), withdrawn arrivals included — the currency rule
+    /// (D101) walks this, so a withdrawn middle arrival cannot resurrect an
+    /// ancestor as current. Not serialized into `fold_to_json`.
+    pub lineage: HashMap<String, Vec<String>>,
     pub scars: Vec<Scar>,
     pub provenance: HashMap<String, Provenance>,
     pub batch_counts: HashMap<String, u64>,
@@ -218,7 +223,7 @@ pub fn artifact_heads(folded: &Fold, digest: &str) -> Vec<String> {
     reachable.insert(digest.to_string());
     let mut frontier = vec![digest.to_string()];
     while let Some(node) = frontier.pop() {
-        for successor in folded.superseded_by.get(&node).cloned().unwrap_or_default() {
+        for successor in folded.lineage.get(&node).cloned().unwrap_or_default() {
             if reachable.insert(successor.clone()) {
                 frontier.push(successor);
             }
@@ -226,11 +231,28 @@ pub fn artifact_heads(folded: &Fold, digest: &str) -> Vec<String> {
     }
     let mut heads: Vec<String> = reachable
         .iter()
-        .filter(|node| !folded.superseded_by.contains_key(*node))
+        .filter(|node| {
+            folded
+                .artifacts
+                .get(*node)
+                .map(|a| a.current)
+                .unwrap_or(false)
+        })
         .cloned()
         .collect();
     heads.sort();
     if heads.is_empty() {
+        // No live current head (a dead lineage): fall back to every live node,
+        // then to the whole reachable component.
+        let mut live: Vec<String> = reachable
+            .iter()
+            .filter(|node| folded.artifacts.contains_key(*node))
+            .cloned()
+            .collect();
+        live.sort();
+        if !live.is_empty() {
+            return live;
+        }
         let mut all: Vec<String> = reachable.into_iter().collect();
         all.sort();
         all
@@ -616,8 +638,81 @@ pub fn fold(log: &Log, seq: Option<u64>) -> Fold {
     for successors in superseded_by.values_mut() {
         successors.sort();
     }
+
+    // Currency (D101): live-reachability over the historical lineage (all
+    // arrival events, withdrawn included), plus the URI-latest rule for forks a
+    // no-supersede re-arrival can create. Must match the substrate gate's
+    // stale_target_reason exactly.
+    let mut lineage: HashMap<String, Vec<String>> = HashMap::new();
+    for event in &events {
+        if event.event_type != EventType::ArtifactArrived {
+            continue;
+        }
+        let Some(sup) = event.payload.get("supersedes").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(digest) = event.payload.get("sha256").and_then(Value::as_str) else {
+            continue;
+        };
+        lineage.entry(sup.to_string()).or_default().push(digest.to_string());
+    }
+    for succ in lineage.values_mut() {
+        succ.sort();
+        succ.dedup();
+    }
+    // Latest live arrival per source URI (max seq over live arrival events).
+    let mut uri_latest: HashMap<String, (u64, String)> = HashMap::new();
+    for event in &live {
+        if event.event_type != EventType::ArtifactArrived {
+            continue;
+        }
+        let Some(uri) = event.payload.get("source_uri").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(digest) = event.payload.get("sha256").and_then(Value::as_str) else {
+            continue;
+        };
+        match uri_latest.entry(uri.to_string()) {
+            std::collections::hash_map::Entry::Occupied(mut e) => {
+                if event.seq > e.get().0 {
+                    e.insert((event.seq, digest.to_string()));
+                }
+            }
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert((event.seq, digest.to_string()));
+            }
+        }
+    }
+    let artifact_digests: HashSet<String> = artifacts.keys().cloned().collect();
+    let mut live_descendants: HashMap<String, Vec<String>> = HashMap::new();
+    for digest in &artifact_digests {
+        let mut seen: HashSet<String> = HashSet::from([digest.clone()]);
+        let mut stack = vec![digest.clone()];
+        let mut out = Vec::new();
+        while let Some(node) = stack.pop() {
+            for succ in lineage.get(&node).into_iter().flatten() {
+                if seen.insert(succ.clone()) {
+                    if artifact_digests.contains(succ) {
+                        out.push(succ.clone());
+                    }
+                    stack.push(succ.clone());
+                }
+            }
+        }
+        live_descendants.insert(digest.clone(), out);
+    }
     for (digest, artifact) in artifacts.iter_mut() {
-        artifact.current = !superseded_by.contains_key(digest);
+        let has_live_successor = live_descendants
+            .get(digest)
+            .map(|v| !v.is_empty())
+            .unwrap_or(false);
+        let uri_mismatch = artifact
+            .source_uri
+            .as_ref()
+            .and_then(|uri| uri_latest.get(uri))
+            .map(|(_, latest)| latest != digest)
+            .unwrap_or(false);
+        artifact.current = !has_live_successor && !uri_mismatch;
     }
 
     for (parent, child) in &subtopic_edges {
@@ -792,6 +887,7 @@ pub fn fold(log: &Log, seq: Option<u64>) -> Fold {
         sensitivity,
         misc,
         superseded_by,
+        lineage,
         scars,
         provenance,
         batch_counts,

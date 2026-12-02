@@ -732,6 +732,8 @@ pub fn cmd_cite(
     offset: Option<i64>,
     length: Option<i64>,
     relation: Option<&str>,
+    historical: bool,
+    text: Option<&str>,
 ) -> i32 {
     match (|| -> Result<_, CliError> {
         let author = author(author_)?.to_string();
@@ -740,7 +742,13 @@ pub fn cmd_cite(
         let offset = offset.unwrap_or(0);
         let length = length.unwrap_or(super::common::blob_size(&contract, target)? as i64 - offset);
         let relation = relation.unwrap_or("supports");
-        let payload = serde_json::json!({"claim": claim, "target": {"hash": target, "offset": offset, "length": length}, "relation": relation});
+        let mut payload = serde_json::json!({"claim": claim, "target": {"hash": target, "offset": offset, "length": length}, "relation": relation});
+        if historical {
+            payload["historical"] = serde_json::json!(true);
+            payload["reasonText"] = serde_json::json!(text.unwrap_or_default());
+        } else if text.is_some() {
+            return Err(CliError("--text is only valid with --historical".into()));
+        }
         Ok(write(
             &mut contract,
             &serde_json::json!({"type": "link", "payload": payload}),

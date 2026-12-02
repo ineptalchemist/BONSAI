@@ -96,6 +96,12 @@ pub enum Command {
         length: Option<i64>,
         #[arg(long, value_parser = ["supports", "contradicts"])]
         relation: Option<String>,
+        /// Cite a superseded version deliberately (requires --text).
+        #[arg(long)]
+        historical: bool,
+        /// Why a historical cite is legitimate (recorded as the link's reasonText).
+        #[arg(long)]
+        text: Option<String>,
     },
     Topic {
         id: String,
@@ -582,6 +588,8 @@ fn dispatch(cli: Cli) -> Result<i32, CliError> {
             offset,
             length,
             relation,
+            historical,
+            text,
         } => Ok(write::cmd_cite(
             root,
             trunk,
@@ -591,6 +599,8 @@ fn dispatch(cli: Cli) -> Result<i32, CliError> {
             offset,
             length,
             relation.as_deref(),
+            historical,
+            text.as_deref(),
         )),
         Topic { id, name } => Ok(write::cmd_topic(root, trunk, author, &id, name.as_deref())),
         Subtopic { parent, child } => Ok(write::cmd_subtopic(root, trunk, author, &parent, &child)),

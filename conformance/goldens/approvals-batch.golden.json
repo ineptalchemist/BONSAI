@@ -1,68 +1,70 @@
 {
   "checkpoint": {
-    "json": "{\"fold\":{\"artifacts\":{\"2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":5,\"size\":null,\"source_uri\":\"vault/b2.md\",\"supersedes\":null},\"3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":4,\"size\":null,\"source_uri\":\"vault/b1.md\",\"supersedes\":null},\"6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736\":{\"author\":\"human\",\"current\":false,\"kind\":null,\"mime\":null,\"seq\":12,\"size\":null,\"source_uri\":\"vault/stale.md\",\"supersedes\":null},\"fdc644aa80cf4bc343f62a08e8d5df94f7fb2b4387398b7587b18dbaca99194d\":{\"author\":\"human\",\"current\":true,\"kind\":null,\"mime\":null,\"seq\":11,\"size\":null,\"source_uri\":\"vault/stale.md\",\"supersedes\":\"6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736\"}},\"batch_counts\":{\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\":3},\"beliefs\":{\"8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60\":{\"author\":\"human\",\"current\":true,\"scarred_by\":null,\"seq\":6,\"standing\":\"hypothesis\",\"supersedes\":null}},\"facts\":[],\"links\":[],\"membership\":{},\"misc\":[\"2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f\",\"3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93\",\"6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736\",\"8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60\",\"fdc644aa80cf4bc343f62a08e8d5df94f7fb2b4387398b7587b18dbaca99194d\"],\"names\":{},\"provenance\":{\"artifact:2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f\":{\"approved_by\":\"human\",\"authority\":\"human\",\"batch\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"batch_size\":3,\"note\":null,\"origin\":\"agent\",\"proposal\":\"85cef9e0786652427dec85f984f63dc16112ea0734e702df4e04cd9da4205a84\",\"role\":\"approver\"},\"artifact:3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93\":{\"approved_by\":\"human\",\"authority\":\"human\",\"batch\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"batch_size\":3,\"note\":null,\"origin\":\"agent\",\"proposal\":\"1dc4bfbc7d88ae5245d478a489e6a2f2b841107fdbfa371f6e25c5b6eec50104\",\"role\":\"approver\"},\"artifact:6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"artifact:fdc644aa80cf4bc343f62a08e8d5df94f7fb2b4387398b7587b18dbaca99194d\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"belief:8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60\":{\"approved_by\":\"human\",\"authority\":\"human\",\"batch\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"batch_size\":3,\"note\":null,\"origin\":\"agent\",\"proposal\":\"52357eda4cb909cd5dd42c39083390cd2497f3ebeef4beafe73a38d8ba004ebd\",\"role\":\"approver\"}},\"scars\":[],\"sensitivity\":{},\"seq\":14,\"topics\":{}},\"head_hash\":\"d97c15bbbc813177bcbe9e3f7b7a5bc68607750b37acb85ce70e44ed29e65c7f\",\"seq\":14}",
-    "sha256": "9ec8fc207d3eb02d55d60567dff5bc83b6f499b7d9444c46ca1ff1d8177026f4"
+    "json": "{\"fold\":{\"artifacts\":{\"2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":5,\"size\":null,\"source_uri\":\"vault/b2.md\",\"supersedes\":null},\"3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93\":{\"author\":\"human\",\"current\":true,\"kind\":\"note\",\"mime\":null,\"seq\":4,\"size\":null,\"source_uri\":\"vault/b1.md\",\"supersedes\":null},\"6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736\":{\"author\":\"human\",\"current\":false,\"kind\":null,\"mime\":null,\"seq\":12,\"size\":null,\"source_uri\":\"vault/stale.md\",\"supersedes\":null},\"fdc644aa80cf4bc343f62a08e8d5df94f7fb2b4387398b7587b18dbaca99194d\":{\"author\":\"human\",\"current\":false,\"kind\":null,\"mime\":null,\"seq\":11,\"size\":null,\"source_uri\":\"vault/stale.md\",\"supersedes\":\"6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736\"}},\"batch_counts\":{\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\":3},\"beliefs\":{\"8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60\":{\"author\":\"human\",\"current\":true,\"scarred_by\":null,\"seq\":6,\"standing\":\"hypothesis\",\"supersedes\":null}},\"facts\":[],\"links\":[],\"membership\":{},\"misc\":[\"2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f\",\"3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93\",\"6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736\",\"8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60\",\"fdc644aa80cf4bc343f62a08e8d5df94f7fb2b4387398b7587b18dbaca99194d\"],\"names\":{},\"provenance\":{\"artifact:2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f\":{\"approved_by\":\"human\",\"authority\":\"human\",\"batch\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"batch_size\":3,\"note\":null,\"origin\":\"agent\",\"proposal\":\"85cef9e0786652427dec85f984f63dc16112ea0734e702df4e04cd9da4205a84\",\"role\":\"approver\"},\"artifact:3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93\":{\"approved_by\":\"human\",\"authority\":\"human\",\"batch\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"batch_size\":3,\"note\":null,\"origin\":\"agent\",\"proposal\":\"1dc4bfbc7d88ae5245d478a489e6a2f2b841107fdbfa371f6e25c5b6eec50104\",\"role\":\"approver\"},\"artifact:6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"artifact:fdc644aa80cf4bc343f62a08e8d5df94f7fb2b4387398b7587b18dbaca99194d\":{\"approved_by\":null,\"authority\":\"human\",\"batch\":null,\"batch_size\":null,\"note\":null,\"origin\":\"human\",\"proposal\":null,\"role\":null},\"belief:8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60\":{\"approved_by\":\"human\",\"authority\":\"human\",\"batch\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"batch_size\":3,\"note\":null,\"origin\":\"agent\",\"proposal\":\"52357eda4cb909cd5dd42c39083390cd2497f3ebeef4beafe73a38d8ba004ebd\",\"role\":\"approver\"}},\"scars\":[],\"sensitivity\":{},\"seq\":14,\"topics\":{}},\"head_hash\":\"d97c15bbbc813177bcbe9e3f7b7a5bc68607750b37acb85ce70e44ed29e65c7f\",\"seq\":14}",
+    "sha256": "38d32593ffbc3b03e27c4e1d6de7affcf35eeecb1968a57f18fd369ae86cbfe2"
   },
   "checkpoint_verifies": true,
   "fold": {
+    "seq": 14,
+    "topics": {},
+    "membership": {},
     "artifacts": {
       "2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f": {
-        "author": "human",
-        "current": true,
-        "kind": "note",
-        "mime": null,
-        "seq": 5,
         "size": null,
+        "mime": null,
         "source_uri": "vault/b2.md",
-        "supersedes": null
-      },
-      "3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93": {
-        "author": "human",
-        "current": true,
         "kind": "note",
-        "mime": null,
-        "seq": 4,
-        "size": null,
-        "source_uri": "vault/b1.md",
-        "supersedes": null
+        "author": "human",
+        "seq": 5,
+        "supersedes": null,
+        "current": true
       },
       "6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736": {
-        "author": "human",
-        "current": false,
-        "kind": null,
-        "mime": null,
-        "seq": 12,
         "size": null,
+        "mime": null,
         "source_uri": "vault/stale.md",
-        "supersedes": null
+        "kind": null,
+        "author": "human",
+        "seq": 12,
+        "supersedes": null,
+        "current": false
+      },
+      "3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93": {
+        "size": null,
+        "mime": null,
+        "source_uri": "vault/b1.md",
+        "kind": "note",
+        "author": "human",
+        "seq": 4,
+        "supersedes": null,
+        "current": true
       },
       "fdc644aa80cf4bc343f62a08e8d5df94f7fb2b4387398b7587b18dbaca99194d": {
-        "author": "human",
-        "current": true,
-        "kind": null,
-        "mime": null,
-        "seq": 11,
         "size": null,
+        "mime": null,
         "source_uri": "vault/stale.md",
-        "supersedes": "6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736"
+        "kind": null,
+        "author": "human",
+        "seq": 11,
+        "supersedes": "6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736",
+        "current": false
       }
-    },
-    "batch_counts": {
-      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": 3
     },
     "beliefs": {
       "8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60": {
         "author": "human",
-        "current": true,
-        "scarred_by": null,
         "seq": 6,
         "standing": "hypothesis",
-        "supersedes": null
+        "supersedes": null,
+        "current": true,
+        "scarred_by": null
       }
     },
-    "facts": [],
+    "scars": [],
     "links": [],
-    "membership": {},
+    "facts": [],
+    "names": {},
+    "sensitivity": {},
     "misc": [
       "2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f",
       "3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93",
@@ -70,63 +72,61 @@
       "8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60",
       "fdc644aa80cf4bc343f62a08e8d5df94f7fb2b4387398b7587b18dbaca99194d"
     ],
-    "names": {},
     "provenance": {
-      "artifact:2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f": {
-        "approved_by": "human",
-        "authority": "human",
-        "batch": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "batch_size": 3,
-        "note": null,
-        "origin": "agent",
-        "proposal": "85cef9e0786652427dec85f984f63dc16112ea0734e702df4e04cd9da4205a84",
-        "role": "approver"
-      },
-      "artifact:3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93": {
-        "approved_by": "human",
-        "authority": "human",
-        "batch": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "batch_size": 3,
-        "note": null,
-        "origin": "agent",
-        "proposal": "1dc4bfbc7d88ae5245d478a489e6a2f2b841107fdbfa371f6e25c5b6eec50104",
-        "role": "approver"
-      },
       "artifact:6519bd493c90b1337a009c34161c4f39f5f8ab8aa8250c57eb81ef868df3d736": {
-        "approved_by": null,
+        "origin": "human",
         "authority": "human",
+        "approved_by": null,
+        "proposal": null,
         "batch": null,
         "batch_size": null,
-        "note": null,
-        "origin": "human",
-        "proposal": null,
-        "role": null
+        "role": null,
+        "note": null
+      },
+      "artifact:2192ad9642cdfc3a5378e9996c0091350a0c5046d5f602cb76a5bb9739f1c98f": {
+        "origin": "agent",
+        "authority": "human",
+        "approved_by": "human",
+        "proposal": "85cef9e0786652427dec85f984f63dc16112ea0734e702df4e04cd9da4205a84",
+        "batch": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "batch_size": 3,
+        "role": "approver",
+        "note": null
       },
       "artifact:fdc644aa80cf4bc343f62a08e8d5df94f7fb2b4387398b7587b18dbaca99194d": {
-        "approved_by": null,
+        "origin": "human",
         "authority": "human",
+        "approved_by": null,
+        "proposal": null,
         "batch": null,
         "batch_size": null,
-        "note": null,
-        "origin": "human",
-        "proposal": null,
-        "role": null
+        "role": null,
+        "note": null
       },
-      "belief:8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60": {
-        "approved_by": "human",
+      "artifact:3b507d59b585df918a55fddaa68cef19fd7f80bc10113180f18878fe532c0d93": {
+        "origin": "agent",
         "authority": "human",
+        "approved_by": "human",
+        "proposal": "1dc4bfbc7d88ae5245d478a489e6a2f2b841107fdbfa371f6e25c5b6eec50104",
         "batch": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "batch_size": 3,
-        "note": null,
+        "role": "approver",
+        "note": null
+      },
+      "belief:8c47b955584f7cd1c062dd97bfe863970c106e7d34dbabe9d64c45e34e8c0c60": {
         "origin": "agent",
+        "authority": "human",
+        "approved_by": "human",
         "proposal": "52357eda4cb909cd5dd42c39083390cd2497f3ebeef4beafe73a38d8ba004ebd",
-        "role": "approver"
+        "batch": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "batch_size": 3,
+        "role": "approver",
+        "note": null
       }
     },
-    "scars": [],
-    "sensitivity": {},
-    "seq": 14,
-    "topics": {}
+    "batch_counts": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": 3
+    }
   },
   "head": "d97c15bbbc813177bcbe9e3f7b7a5bc68607750b37acb85ce70e44ed29e65c7f",
   "prefix_folds": [],

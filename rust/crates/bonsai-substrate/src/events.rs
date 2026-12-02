@@ -100,10 +100,13 @@ str_enum!(RejectReason {
     ContentMissing => "content-missing",
     ContentEmpty => "content-empty",
     SupersedesSelf => "supersedes-self",
+    SupersedesTargetMissing => "supersedes-target-missing",
+    SupersedesCycle => "supersedes-cycle",
     FactValueRequiresCites => "fact-value-requires-cites",
     FactKindRetired => "fact-kind-retired",
     FactChoiceRequiresReason => "fact-choice-requires-reason",
     CitesUnresolvable => "cites-unresolvable",
+    CiteTargetStale => "cite-target-stale",
     ClaimUnresolvable => "claim-unresolvable",
     TargetUnresolvable => "target-unresolvable",
     TopicMissing => "topic-missing",
@@ -436,6 +439,31 @@ fn validate_link(payload: &Value) -> Vec<ValidationError> {
         Some(v) => add_pointer_errors(&mut errors, v, "target"),
     }
     enum_field(payload, "relation", "supports, contradicts", |s| LinkRelation::from_str(s).is_some(), &mut errors, true);
+    // A historical cite is the deliberate citation of a superseded version
+    // (D63's pattern); it must say why. reasonText is only valid there.
+    let historical = match get(payload, "historical") {
+        None => false,
+        Some(Value::Bool(h)) => *h,
+        Some(_) => {
+            add(&mut errors, "historical must be a boolean");
+            false
+        }
+    };
+    if historical {
+        let blank = match payload.get("reasonText") {
+            Some(Value::String(s)) => s.trim().is_empty(),
+            _ => true,
+        };
+        if blank {
+            add_reason(
+                &mut errors,
+                "reasonText is required (non-empty) on a historical cite",
+                RejectReason::InvalidPayload,
+            );
+        }
+    } else if payload.get("reasonText").is_some() {
+        add(&mut errors, "reasonText is only valid on a historical cite");
+    }
     errors
 }
 

@@ -13,6 +13,7 @@ pub mod fold;
 pub mod forks;
 pub mod graph;
 pub mod schema;
+pub mod stale;
 
 pub use fold::{
     fold, Artifact, Belief, Fact, Fold, Link, Provenance, Scar, Topic,

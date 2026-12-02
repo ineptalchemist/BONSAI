@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use bonsai::query::{
-    approved_proposals, declined_proposals, embedded_event, embedded_payload, live_arrivals_by_uri,
-    proposals, resolve_item, resolve_ref, resolve_topic, Resolved,
+    approved_proposals, declined_proposals, embedded_event, embedded_payload, head_digest,
+    live_arrivals_by_uri, proposals, resolve_item, resolve_ref, resolve_topic, Resolved,
 };
 use bonsai::{
     membership_key, ActivityOpts, AppendResult, Contract, ContractFold, SearchHit, TrunkRegistry,
@@ -123,6 +123,12 @@ struct VerifyParams {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct StaleEvidenceParams {
+    /// A Trunk name (default: BONSAI_TRUNK).
+    trunk: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct QueueParams {
     /// Filter by proposed event type, e.g. belief-added, artifact-arrived.
     #[serde(rename = "type")]
@@ -154,7 +160,7 @@ struct ArriveParams {
     /// Stable source URI (e.g. "vault/bonsai/foo.md").
     source_uri: Option<String>,
     mime: Option<String>,
-    /// Artifact digest (or event hash) of the version this supersedes.
+    /// Content digest of the version this supersedes (not an event hash).
     supersedes: Option<String>,
     /// Do not auto-supersede a prior live artifact with the same source_uri.
     no_supersede: Option<bool>,
@@ -165,7 +171,7 @@ struct ArriveParams {
 struct BelieveParams {
     /// The falsifiable prose claim.
     text: String,
-    /// Event hash of the belief this supersedes.
+    /// Content digest of the belief this supersedes (not an event hash).
     supersedes: Option<String>,
     /// Event hash of a refuted belief this rescinds.
     rescinds: Option<String>,
@@ -201,12 +207,19 @@ struct FileParams {
 struct CiteParams {
     /// The claim id (belief/artifact/fact) being grounded.
     claim: String,
-    /// Artifact digest the span points into.
+    /// The evidence: an artifact digest, or an exact source URI resolved to
+    /// the current head (a fork is an error listing the heads).
     target: String,
     offset: Option<i64>,
     length: Option<i64>,
     /// "supports" (default) or "contradicts".
     relation: Option<String>,
+    /// Cite a superseded version deliberately — the "a claim about an old
+    /// version" pattern (D63). Requires `reason_text`; the gate refuses a
+    /// non-historical cite of a superseded version.
+    historical: Option<bool>,
+    /// Why a historical cite is legitimate (recorded as the link's reasonText).
+    reason_text: Option<String>,
     trunk: Option<String>,
 }
 
@@ -501,6 +514,23 @@ fn cite_spec(c: &Contract, spec: &str) -> Result<Value, String> {
         }
     };
     Ok(json!({ "hash": parts[0], "offset": offset, "length": length }))
+}
+
+/// Resolve a cite target: a 64-hex digest as-is, or an exact source URI to the
+/// current head. Fork → error listing the heads; no filename-suffix matching,
+/// so an agent cannot silently cite the wrong note that shares a suffix.
+fn resolve_cite_target(c: &mut Contract, spec: &str) -> Result<String, String> {
+    if spec.len() == 64 && spec.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(spec.to_string());
+    }
+    let folded = c.fold(None);
+    let live = live_arrivals_by_uri(c.log());
+    if !live.contains_key(spec) {
+        return Err(format!(
+            "cite target must be an artifact digest or an exact source URI (no suffix matching); no live artifact matches {spec:?}"
+        ));
+    }
+    head_digest(&folded, &live, spec).map_err(|e| e.to_string())
 }
 
 fn resolve_withdraw_target(c: &Contract, spec: &str) -> Result<String, String> {
@@ -1075,7 +1105,11 @@ impl BonsaiServer {
             None => 65536,
         };
         let span = p.offset.is_some() || p.length.is_some();
-        match self.with_contract(p.trunk.as_deref(), |c| {
+        let name = match self.trunk_name(p.trunk.as_deref()) {
+            Ok(n) => n,
+            Err(e) => return err(e),
+        };
+        match self.with_contract(Some(&name), |c| {
             let folded = c.fold(None);
             let digest = match resolve_ref(&folded, &p.digest, None, None, true) {
                 Ok(Resolved::Artifact { digest }) | Ok(Resolved::Belief { digest }) => digest,
@@ -1121,13 +1155,21 @@ impl BonsaiServer {
             };
             let text = String::from_utf8_lossy(&bytes);
             let shown = truncate_utf8(&text, cap);
-            ok(json!({
+            let mut out = json!({
                 "digest": digest,
                 "size": size,
                 "returned": shown.len(),
                 "truncated": shown.len() < text.len(),
                 "text": shown,
-            }))
+            });
+            if let Some(uri) = folded
+                .artifacts
+                .get(&digest)
+                .and_then(|a| a.source_uri.clone())
+            {
+                out["freshness"] = bonsai::ops::freshness(c, &name, &uri);
+            }
+            ok(out)
         }) {
             Ok(s) => s,
             Err(e) => err(e),
@@ -1138,7 +1180,11 @@ impl BonsaiServer {
         description = "Resolve a reference (digest, source URI, claim id, or topic id/name) to its current fold entry. Beliefs include their text; topics include their filed members (artifacts, beliefs, facts, unresolved) resolved to current heads."
     )]
     fn view(&self, Parameters(p): Parameters<ViewParams>) -> String {
-        match self.with_contract(p.trunk.as_deref(), |c| {
+        let name = match self.trunk_name(p.trunk.as_deref()) {
+            Ok(n) => n,
+            Err(e) => return err(e),
+        };
+        match self.with_contract(Some(&name), |c| {
             let folded = c.fold(None);
             let resolved = match resolve_ref(
                 &folded,
@@ -1163,7 +1209,17 @@ impl BonsaiServer {
                 }
                 Resolved::Artifact { digest } => {
                     match doc.get("artifacts").and_then(|a| a.get(digest.as_str())) {
-                        Some(v) => ok(json!({ "type": "artifact", "digest": digest, "entry": v })),
+                        Some(v) => {
+                            let mut out = json!({ "type": "artifact", "digest": digest, "entry": v });
+                            if let Some(uri) = folded
+                                .artifacts
+                                .get(&digest)
+                                .and_then(|a| a.source_uri.clone())
+                            {
+                                out["freshness"] = bonsai::ops::freshness(c, &name, &uri);
+                            }
+                            ok(out)
+                        }
                         None => err(format!("artifact {digest} not in the fold")),
                     }
                 }
@@ -1253,6 +1309,16 @@ impl BonsaiServer {
                 "head": c.head_hash(),
             }))
         }) {
+            Ok(s) => s,
+            Err(e) => err(e),
+        }
+    }
+
+    #[tool(
+        description = "Standing groundings whose cited target has drifted from its current head — the re-grounding worklist. Each row carries claim/claim_kind/target/target_uri/current_heads/disposition (`re-cite`, `fact-replaced`, `historical`, `target-dead`) and the link or fact event to withdraw. Derived; nothing stored. `trunk` defaults to BONSAI_TRUNK unless passed."
+    )]
+    fn stale_evidence(&self, Parameters(p): Parameters<StaleEvidenceParams>) -> String {
+        match self.with_contract(p.trunk.as_deref(), |c| ok(c.stale_evidence())) {
             Ok(s) => s,
             Err(e) => err(e),
         }
@@ -1621,20 +1687,29 @@ impl BonsaiServer {
     }
 
     fn prepare_cite(&self, c: &mut Contract, p: &CiteParams) -> Result<Prepared, String> {
+        let historical = p.historical.unwrap_or(false);
+        if p.reason_text.is_some() && !historical {
+            return Err("reason_text is only valid with historical: true".to_string());
+        }
+        let target = resolve_cite_target(c, &p.target)?;
         let offset = p.offset.unwrap_or(0);
         let length = match p.length {
             Some(l) => l,
-            None => match c.blob_size(&p.target) {
+            None => match c.blob_size(&target) {
                 Some(sz) => sz as i64 - offset,
-                None => return Err(format!("no blob {} in the CAS", p.target)),
+                None => return Err(format!("no blob {} in the CAS", target)),
             },
         };
         let relation = p.relation.clone().unwrap_or_else(|| "supports".to_string());
-        let payload = json!({
+        let mut payload = json!({
             "claim": p.claim,
-            "target": { "hash": p.target, "offset": offset, "length": length },
+            "target": { "hash": target, "offset": offset, "length": length },
             "relation": relation,
         });
+        if historical {
+            payload["historical"] = json!(true);
+            payload["reasonText"] = json!(p.reason_text.clone().unwrap_or_default());
+        }
         Ok(Prepared {
             event: json!({ "type": "link", "payload": payload }),
             extra: None,
@@ -1873,6 +1948,6 @@ impl BonsaiServer {
 
 #[::rmcp::tool_handler(
     name = "bonsai-mcp",
-    instructions = "Bonsai is the local-first knowledge store — independent Trunks (research, projects, system, personal, agents), each its own CAS + log. Start with `orient` for the authority preset, the governing schema (how to conceive of and interact with the scope), the convention audit, and the topic map — or `schema` for a single scope. Always pass `trunk` explicitly: it defaults to BONSAI_TRUNK (currently `agents`), so a bare read returns only that Trunk; use `trunk:\"all\"` to search across Trunks. The one exception is `recent_activity` (what changed since a time): it defaults to every Trunk; use it after `orient` to catch up. `view` resolves a digest, source URI, or topic name; `view <topic>` also lists its filed members. `show` accepts the same handles (digest, source URI, or unique prefix) and reads the bytes. `search` marks each hit `current` so a superseded version is visible. `links` answers who grounds what (evidence in and out); `history` lists a document's versions; `verify` is a chain/content health check. Writes are gate-mediated — a refusal is a successful result carrying `accepted:false` (plus a `proposal` hash when queued for approval), never a protocol error; `preflight` runs the same gate check on a prospective write without appending it. Read a Trunk's `_root` schema before writing to it: agent writes to a Trunk with a `_root` schema are refused (`schema-unread`, then `schema-stale` after the schema changes) until a single-Trunk `schema` or `orient` read of that Trunk records the current head — a cross-Trunk `trunk:\"all\"` row is a map, not the schema. Schema-kind arrivals and `withdraw` are exempt."
+    instructions = "Bonsai is the local-first knowledge store — independent Trunks (research, projects, system, personal, agents), each its own CAS + log. Start with `orient` for the authority preset, the governing schema (how to conceive of and interact with the scope), the convention audit, and the topic map — or `schema` for a single scope. Always pass `trunk` explicitly: it defaults to BONSAI_TRUNK (currently `agents`), so a bare read returns only that Trunk; use `trunk:\"all\"` to search across Trunks. The one exception is `recent_activity` (what changed since a time): it defaults to every Trunk; use it after `orient` to catch up. `view` resolves a digest, source URI, or topic name; `view <topic>` also lists its filed members. `show` accepts the same handles (digest, source URI, or unique prefix) and reads the bytes. `search` marks each hit `current` so a superseded version is visible. `links` answers who grounds what (evidence in and out); `history` lists a document's versions; `verify` is a chain/content health check; `stale_evidence` lists standing groundings whose cited target has drifted from its current head; `view`/`show` add a warn-only `freshness` field for notes mirrored from the vault. A cite must name the current head of a document — a superseded version is refused (`cite-target-stale`); pass `historical` with `reason_text` to cite an old version deliberately. Writes are gate-mediated — a refusal is a successful result carrying `accepted:false` (plus a `proposal` hash when queued for approval), never a protocol error; `preflight` runs the same gate check on a prospective write without appending it. Read a Trunk's `_root` schema before writing to it: agent writes to a Trunk with a `_root` schema are refused (`schema-unread`, then `schema-stale` after the schema changes) until a single-Trunk `schema` or `orient` read of that Trunk records the current head — a cross-Trunk `trunk:\"all\"` row is a map, not the schema. Schema-kind arrivals and `withdraw` are exempt."
 )]
 impl ::rmcp::ServerHandler for BonsaiServer {}
