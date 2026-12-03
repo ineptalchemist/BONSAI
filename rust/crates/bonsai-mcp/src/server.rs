@@ -63,6 +63,12 @@ struct RecallParams {
     kind: Option<Vec<String>>,
     /// Require all query terms (default: any term contributes).
     require_all: Option<bool>,
+    /// Include both current and superseded versions (default: current only).
+    /// Facts and topics have no currency concept and are always kept.
+    all: Option<bool>,
+    /// Return only superseded versions (default: current only).
+    /// Facts and topics have no currency concept and are always kept.
+    superseded: Option<bool>,
     limit: Option<i64>,
     trunk: Option<String>,
 }
@@ -1110,9 +1116,30 @@ impl BonsaiServer {
             usize::MAX
         };
         let mut out: Vec<Value> = Vec::new();
+        let want_current = if p.all.unwrap_or(false) {
+            None
+        } else if p.superseded.unwrap_or(false) {
+            Some(false)
+        } else {
+            Some(true)
+        };
         for name in trunks {
             let res = self.with_contract(Some(&name), |c| {
-                c.recall(&p.query, only.as_ref(), kinds.as_ref(), require_all)
+                let rated = c.recall(&p.query, only.as_ref(), kinds.as_ref(), require_all);
+                match want_current {
+                    None => rated,
+                    Some(want) => {
+                        let folded = c.fold(None);
+                        rated
+                            .into_iter()
+                            .filter(|r| {
+                                hit_current(&folded, &r.hit)
+                                    .map(|cur| cur == want)
+                                    .unwrap_or(true)
+                            })
+                            .collect()
+                    }
+                }
             });
             match res {
                 Ok(rated) => {

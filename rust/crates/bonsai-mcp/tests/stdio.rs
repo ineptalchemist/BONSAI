@@ -1523,6 +1523,22 @@ fn search_marks_currency_and_filters() {
     let sup_hits = sup["result"]["hits"].as_array().unwrap();
     assert!(sup_hits.iter().any(|h| h["digest"] == d1.as_str()));
     assert!(!sup_hits.iter().any(|h| h["digest"] == d2.as_str()));
+
+    // `recall` also defaults to current only, with `all` / `superseded` opt-ins.
+    let r_live = c.call("recall", json!({ "query": "needle" }));
+    let r_live_hits = r_live["result"]["hits"].as_array().unwrap();
+    assert!(!r_live_hits.iter().any(|h| h["hit"]["digest"] == d1.as_str()));
+    assert!(r_live_hits.iter().any(|h| h["hit"]["digest"] == d2.as_str()));
+
+    let r_all = c.call("recall", json!({ "query": "needle", "all": true }));
+    let r_all_hits = r_all["result"]["hits"].as_array().unwrap();
+    assert!(r_all_hits.iter().any(|h| h["hit"]["digest"] == d1.as_str()));
+    assert!(r_all_hits.iter().any(|h| h["hit"]["digest"] == d2.as_str()));
+
+    let r_sup = c.call("recall", json!({ "query": "needle", "superseded": true }));
+    let r_sup_hits = r_sup["result"]["hits"].as_array().unwrap();
+    assert!(r_sup_hits.iter().any(|h| h["hit"]["digest"] == d1.as_str()));
+    assert!(!r_sup_hits.iter().any(|h| h["hit"]["digest"] == d2.as_str()));
 }
 
 #[test]
