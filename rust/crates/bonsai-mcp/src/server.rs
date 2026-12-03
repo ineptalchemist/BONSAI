@@ -37,9 +37,12 @@ struct SearchParams {
     origin: Option<Vec<String>>,
     /// Only approved (true) / unapproved (false) writes.
     approved: Option<bool>,
-    /// Keep only current (live) heads (true) or only superseded versions (false).
+    /// Include both current and superseded versions (default: current only).
     /// Facts and topics have no currency concept and are always kept.
-    current: Option<bool>,
+    all: Option<bool>,
+    /// Return only superseded versions (default: current only).
+    /// Facts and topics have no currency concept and are always kept.
+    superseded: Option<bool>,
     /// "terms" (default, all tokens) or "phrase" (literal substring).
     #[serde(rename = "match")]
     match_: Option<String>,
@@ -1021,7 +1024,13 @@ impl BonsaiServer {
             usize::MAX
         };
         let mut out: Vec<Value> = Vec::new();
-        let want_current = p.current;
+        let want_current = if p.all.unwrap_or(false) {
+            None
+        } else if p.superseded.unwrap_or(false) {
+            Some(false)
+        } else {
+            Some(true)
+        };
         for name in trunks {
             let res = self.with_contract(Some(&name), |c| {
                 let hits = c.search(

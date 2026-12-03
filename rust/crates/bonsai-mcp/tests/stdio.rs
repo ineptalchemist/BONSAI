@@ -1501,20 +1501,28 @@ fn search_marks_currency_and_filters() {
     );
     let d2 = a2["result"]["digest"].as_str().unwrap().to_string();
 
-    let all = c.call("search", json!({ "query": "needle" }));
+    // Default: current only.
+    let live = c.call("search", json!({ "query": "needle" }));
+    let live_hits = live["result"]["hits"].as_array().unwrap();
+    assert!(
+        !live_hits.iter().any(|h| h["digest"] == d1.as_str()),
+        "superseded should be filtered by default"
+    );
+    assert!(live_hits.iter().any(|h| h["digest"] == d2.as_str()));
+
+    // `all: true` returns both current and superseded.
+    let all = c.call("search", json!({ "query": "needle", "all": true }));
     let hits = all["result"]["hits"].as_array().unwrap();
     let h1 = hits.iter().find(|h| h["digest"] == d1.as_str()).unwrap();
     let h2 = hits.iter().find(|h| h["digest"] == d2.as_str()).unwrap();
     assert_eq!(h1["current"], false);
     assert_eq!(h2["current"], true);
 
-    let live = c.call("search", json!({ "query": "needle", "current": true }));
-    let live_hits = live["result"]["hits"].as_array().unwrap();
-    assert!(
-        !live_hits.iter().any(|h| h["digest"] == d1.as_str()),
-        "superseded should be filtered"
-    );
-    assert!(live_hits.iter().any(|h| h["digest"] == d2.as_str()));
+    // `superseded: true` returns only superseded versions.
+    let sup = c.call("search", json!({ "query": "needle", "superseded": true }));
+    let sup_hits = sup["result"]["hits"].as_array().unwrap();
+    assert!(sup_hits.iter().any(|h| h["digest"] == d1.as_str()));
+    assert!(!sup_hits.iter().any(|h| h["digest"] == d2.as_str()));
 }
 
 #[test]
