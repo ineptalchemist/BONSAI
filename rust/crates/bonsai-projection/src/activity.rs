@@ -153,7 +153,7 @@ pub fn recent_activity(log: &Log, folded: &Fold, opts: &ActivityOpts) -> Result<
     let mut facts = 0u64;
     let mut edges = 0u64;
     let mut links = 0u64;
-    let mut relations = 0u64;
+    let mut fact_relations = 0u64;
     let mut withdrawals = 0u64;
     let mut authority = 0u64;
     for acc in groups.values() {
@@ -161,20 +161,26 @@ pub fn recent_activity(log: &Log, folded: &Fold, opts: &ActivityOpts) -> Result<
             "artifact" => artifacts += 1,
             "topic" => topics += 1,
             "belief" => beliefs += 1,
-            "fact" => facts += 1,
+            // `facts` counts content facts (value/choice); membership, track,
+            // and name facts are structural and roll into `relations` only.
+            "fact" => {
+                if bucket_of(acc.item_type, &acc.payload) == Some(Bucket::Relation) {
+                    fact_relations += 1;
+                } else {
+                    facts += 1;
+                }
+            }
             "edge" => edges += 1,
             "link" => links += 1,
             "withdraw" => withdrawals += 1,
             "authority" => authority += 1,
             _ => {}
         }
-        if matches!(acc.item_type, "edge" | "link")
-            || (acc.item_type == "fact"
-                && bucket_of(acc.item_type, &acc.payload) == Some(Bucket::Relation))
-        {
-            relations += 1;
-        }
     }
+    // `relations` is the structural bucket total, so the counts partition the
+    // window: artifacts + topics + beliefs + facts + relations + withdrawals
+    // + authority == items. Never add `relations` on top of edges/links.
+    let relations = edges + links + fact_relations;
 
     let mut items: Vec<Value> = groups
         .values()
@@ -217,6 +223,7 @@ pub fn recent_activity(log: &Log, folded: &Fold, opts: &ActivityOpts) -> Result<
             "facts": facts,
             "edges": edges,
             "links": links,
+            "fact_relations": fact_relations,
             "relations": relations,
             "withdrawals": withdrawals,
             "authority": authority,

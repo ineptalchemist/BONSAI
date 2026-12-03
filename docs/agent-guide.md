@@ -79,11 +79,25 @@ its common domains (non-exhaustive); keys already in use include
 
 ## Cite cheaply by default
 
-A `value` fact needs a cite, but not a span. Cite the whole live document
+A `value` fact needs a cite, but not a span. Cite the whole document
 (`cite <claim> <digest>` with no offset/length) when the claim rests on the
 document broadly; reserve a precise span for a research claim or a contested
 fact. Standing sources — `AGENTS.md` and `SYSTEM_AT_A_GLANCE.md` in `system` —
 are the usual targets.
+
+Two rules keep that cheapness honest:
+
+- **Re-arrive a living document before you cite it.** A cite names a version,
+  and `AGENTS.md`/`SYSTEM_AT_A_GLANCE.md` keep changing. `arrive` the file
+  first, then cite the *new* head. `stale_evidence` only notices a cite once the
+  head moves past it — it cannot tell that a snapshot was already old when the
+  cite was made. Citing a two-month-old copy of a current-state file is how a
+  whole store ends up grounded in text that contradicts it.
+- **A source handle is stable, not a path.** Vault files use their absolute
+  path as `source_uri`; notes ingested from Basic Memory use the note's
+  permalink plus `.md` (`memory/env/<slug>.md`). Re-ingest with the same handle
+  — a different spelling arrives a second artifact instead of superseding the
+  first.
 
 ## Authority: what your write will do
 

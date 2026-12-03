@@ -903,17 +903,23 @@ fn looks_like_key_value(text: &str) -> bool {
         };
         let key = line[..eq].trim();
         let val = line[eq + 1..].trim();
-        !key.is_empty()
-            && !val.is_empty()
-            && !val.starts_with('=')
-            && !val.starts_with('>')
-            && key.contains('.')
-            && key.split('.').all(|seg| {
-                !seg.is_empty()
-                    && seg
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-            })
+        if key.is_empty()
+            || val.is_empty()
+            || val.starts_with('=')
+            || val.starts_with('>')
+        {
+            return false;
+        }
+        // An identifier-shaped key: no spaces, and either a dotted
+        // `domain.aspect` or a bare snake_case name (`num_ctx`, `presence_penalty`).
+        let ident = |s: &str| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        };
+        key.chars().all(|c| !c.is_whitespace() && c != ':')
+            && (key.contains('.') || key.contains('_'))
+            && key.split('.').all(ident)
     })
 }
 
@@ -1584,7 +1590,7 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Recent activity over the log tail — a derived projection, nothing stored. Collapses window events to one row per item, newest first, each typed in bonsai's vocabulary: `artifact`, `topic`, `belief`, `fact`, `edge`, `link`. `types` filters by those names, plus `relation` (edges + links + membership/track/name facts); the default is content only (artifacts, topics, beliefs, value/choice facts) — structural facts are opt-in. Withdrawals and authority changes (policy, sensitivity) are always included. `counts` reflect the whole window; `types` and `limit` only filter `items`. `trunk:\"all\"` (the default) spans every Trunk; `since` takes 7d/24h/today/yesterday or an ISO date. `created_at` is arrival time and is not part of the hash chain, so the window is advisory; `seq` remains the authoritative order."
+        description = "Recent activity over the log tail — a derived projection, nothing stored. Collapses window events to one row per item, newest first, each typed in bonsai's vocabulary: `artifact`, `topic`, `belief`, `fact`, `edge`, `link`. `types` filters by those names, plus `relation` (edges + links + membership/track/name facts); the default is content only (artifacts, topics, beliefs, value/choice facts) — structural facts are opt-in. Withdrawals and authority changes (policy, sensitivity) are always included. `counts` cover the whole window and partition it: artifacts + topics + beliefs + facts + relations + withdrawals + authority == items, where `relations` = edges + links + fact_relations (so never add those three on top of `relations`), and `facts` counts value/choice facts only. `types` and `limit` only filter `items`. `trunk:\"all\"` (the default) spans every Trunk; `since` takes 7d/24h/today/yesterday or an ISO date. `created_at` is arrival time and is not part of the hash chain, so the window is advisory; `seq` remains the authoritative order."
     )]
     fn recent_activity(&self, Parameters(p): Parameters<RecentActivityParams>) -> String {
         let trunks = if p.trunk.is_none() || Self::is_all(p.trunk.as_deref()) {
@@ -2041,11 +2047,20 @@ impl BonsaiServer {
             Err(e) => return err(e),
         };
         match self.with_contract(Some(&name), |c| {
+            let hints = lint_hints(&p.tool, &p.args);
             let prep = match self.prepare_by_tool(c, &p.tool, &p.args) {
                 Ok(prep) => prep,
-                Err(e) => return err(e),
+                // Input guards keep the tools' error shape, but still carry the
+                // representation hints — bad input is where they are most useful.
+                Err(e) => {
+                    return serde_json::to_string(&json!({
+                        "ok": false,
+                        "error": e,
+                        "hints": hints,
+                    }))
+                    .unwrap();
+                }
             };
-            let hints = lint_hints(&p.tool, &p.args);
             if prep.schema_gated {
                 if let Some((reason, detail)) = self.schema_refusal(&name, c) {
                     return ok(json!({

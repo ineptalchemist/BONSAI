@@ -584,6 +584,55 @@ fn preflight_lints_representation() {
         vhints.iter().any(|h| h.as_str().unwrap().contains("cite")),
         "hints: {vhints:?}"
     );
+
+    // A dotless snake_case assignment is still key=value (`num_ctx = 8192`),
+    // the exact shape that used to slip through.
+    let dotted = c.call(
+        "preflight",
+        json!({ "tool": "believe", "args": { "text": "num_ctx = 8192" } }),
+    );
+    assert!(
+        dotted["result"]["hints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|h| h.as_str().unwrap().contains("key=value")),
+        "{dotted}"
+    );
+
+    // False positives: ordinary prose with `=` or a capitalised subject is clean.
+    for text in [
+        "the ratio is 2 = 2 in this configuration",
+        "Note: opencode.version = 2.4.3 was measured",
+        "presence_penalty hurts tool calling",
+    ] {
+        let p = c.call("preflight", json!({ "tool": "believe", "args": { "text": text } }));
+        assert_eq!(
+            p["result"]["hints"].as_array().unwrap().len(),
+            0,
+            "unexpected hint for {text:?}: {p}"
+        );
+    }
+
+    // A well-formed claim with a cite is clean: no false-positive lint.
+    let good = c.call("preflight", json!({
+        "tool": "fact",
+        "args": { "kind": "value", "claim": "opencode.version", "value": "2.4.3", "cites": ["d:0:1"] },
+    }));
+    assert_eq!(
+        good["result"]["hints"].as_array().unwrap().len(),
+        0,
+        "unexpected hint: {good}"
+    );
+
+    // Hints survive an unpreparable request (missing required argument), which
+    // keeps the tools' error shape.
+    let broken = c.call("preflight", json!({ "tool": "fact", "args": { "kind": "value" } }));
+    assert_eq!(broken["ok"], false, "{broken}");
+    assert!(
+        !broken["hints"].as_array().unwrap().is_empty(),
+        "{broken}"
+    );
 }
 
 #[test]
@@ -592,9 +641,11 @@ fn recent_activity_bonsai_type_vocabulary() {
     let mut c = Client::new(&cfg, "human");
     c.init();
 
-    c.call("arrive", json!({ "content": "a doc", "kind": "note", "source_uri": "d/a.md" }));
+    let art = c.call("arrive", json!({ "content": "a doc", "kind": "note", "source_uri": "d/a.md" }));
+    let adig = art["result"]["digest"].as_str().unwrap().to_string();
     c.call("topic", json!({ "id": "t" }));
-    c.call("believe", json!({ "text": "a claim" }));
+    let bel = c.call("believe", json!({ "text": "a claim" }));
+    let bdig = bel["result"]["digest"].as_str().unwrap().to_string();
     c.call("fact", json!({ "kind": "choice", "claim": "t.choice", "value": "x", "reason": "r" }));
 
     // A bonsai-native type filter returns only that type.
@@ -618,6 +669,53 @@ fn recent_activity_bonsai_type_vocabulary() {
     let old = c.call("recent_activity", json!({ "since": "2000-01-01", "types": ["entity"] }));
     assert_eq!(old["ok"], false);
     assert!(old["error"].as_str().unwrap().contains("unknown type"));
+
+    // Add structural volume: a membership (filed artifact) and a link (cite).
+    c.call("file", json!({ "topic": "t", "item": adig }));
+    c.call("cite", json!({ "claim": bdig, "target": adig }));
+
+    // Counts partition the window: `relations` is the structural bucket total,
+    // and `facts` counts value/choice facts only (so `relations` overlaps
+    // neither edges/links nor facts when summed).
+    let all = c.call(
+        "recent_activity",
+        json!({ "since": "2000-01-01", "types": ["artifact", "topic", "belief", "fact", "relation"] }),
+    );
+    let counts = &all["result"]["counts"];
+    let n = |k: &str| counts[k].as_u64().unwrap_or_else(|| panic!("no count {k}: {counts}"));
+    assert_eq!(
+        n("relations"),
+        n("edges") + n("links") + n("fact_relations"),
+        "counts: {counts}"
+    );
+    assert_eq!(
+        n("artifacts")
+            + n("topics")
+            + n("beliefs")
+            + n("facts")
+            + n("relations")
+            + n("withdrawals")
+            + n("authority"),
+        n("items"),
+        "counts should partition the window: {counts}"
+    );
+    assert_eq!(n("fact_relations"), 1, "one membership fact: {counts}");
+    assert_eq!(n("links"), 1, "one cite: {counts}");
+
+    // The default view is content only: no edges, links, or membership facts.
+    let dflt = c.call("recent_activity", json!({ "since": "2000-01-01" }));
+    let ditems = dflt["result"]["items"].as_array().unwrap();
+    assert!(
+        ditems.iter().all(|i| i["type"] != "edge"
+            && i["type"] != "link"
+            && i["fact_kind"] != "membership"),
+        "default leaked structural rows: {ditems:?}"
+    );
+    assert_eq!(
+        dflt["result"]["counts"]["facts"].as_u64().unwrap(),
+        1,
+        "only the choice fact counts as a fact"
+    );
 }
 
 #[test]
