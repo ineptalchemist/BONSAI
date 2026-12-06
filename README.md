@@ -82,7 +82,7 @@ The Rust workspace in `rust/` follows a strict one-way dependency stack (`substr
 | `rust/crates/bonsai-mcp/` | MCP server (`bonsai-mcp`) |
 | `rust/crates/bonsai-watch/` | Event-driven note-mirror watcher (`bonsai-watch`) |
 | `rust/crates/bonsai-viewer/` | Read-only local web viewer (`bonsai-viewer`) |
-| `conformance/` | Golden test vectors from the Python reference, replayed by Rust tests |
+| `rust/conformance/` | Golden test vectors from the Python reference, replayed by Rust tests |
 | `docs/agent-guide.md` | Agent-facing CLI rules and recipes |
 | `opencode/` | Optional OpenCode TUI plugin for reviewing the approval queue |
 | `contrib/systemd/` | Example systemd units for `bonsai-refresh` and `bonsai-watch` |
