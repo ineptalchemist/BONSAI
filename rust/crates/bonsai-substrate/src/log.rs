@@ -10,10 +10,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 use fs2::FileExt;
 use rusqlite::{params, Connection};
@@ -110,11 +111,14 @@ pub struct Log {
     anchor_path: PathBuf,
     conn: Connection,
     /// The cross-process write lock: an advisory `flock` on `<store>.lock`,
-    /// held for the read-head -> INSERT -> anchor sequence so two writers (the
-    /// CLI, the MCP server, the watcher's mirror) on one Trunk cannot race on
-    /// `seq` and fork the chain. `None` for read-only handles (the viewer),
-    /// which never write and must have no filesystem side effects.
-    lock_file: Option<std::fs::File>,
+    /// held across `sync_if_stale -> gate -> chain -> apply` so two writers on
+    /// one Trunk cannot race on `seq`, fork the chain, or bypass the gate's
+    /// exclusivity checks. `None` for read-only handles (the viewer), which
+    /// never write and must have no filesystem side effects.
+    lock_file: Option<Arc<std::fs::File>>,
+    /// Whether the store lives in a `setgid` (`02000`) shared directory: keeps
+    /// directories `02770` and files `0660` instead of owner-only `0700`/`0600`.
+    shared: bool,
     artifacts: Ledger,
     beliefs: Ledger,
     content_facts: Ledger,
@@ -207,20 +211,21 @@ fn reject(reason: RejectReason, detail: impl Into<String>) -> Reject {
 }
 
 /// An advisory write lock that releases on drop (including on unwind), so a
-/// panic in the chaining path cannot leave the store locked against other
-/// writers. Held for the duration of one `chain` call only.
-struct WriteLock<'a>(&'a std::fs::File);
+/// panic in the write path cannot leave the store locked against other writers.
+/// Owns an `Arc` clone of the lock file so holding the guard across
+/// `sync_if_stale -> gate -> chain -> apply` does not borrow `&self`.
+struct WriteLock(Arc<std::fs::File>);
 
-impl WriteLock<'_> {
-    fn acquire(file: &std::fs::File) -> WriteLock<'_> {
-        FileExt::lock_exclusive(file).expect("lock store for write");
-        WriteLock(file)
+impl WriteLock {
+    fn acquire(file: &Arc<std::fs::File>) -> WriteLock {
+        FileExt::lock_exclusive(file.as_ref()).expect("lock store for write");
+        WriteLock(Arc::clone(file))
     }
 }
 
-impl Drop for WriteLock<'_> {
+impl Drop for WriteLock {
     fn drop(&mut self) {
-        let _ = FileExt::unlock(self.0);
+        let _ = FileExt::unlock(self.0.as_ref());
     }
 }
 
@@ -228,17 +233,25 @@ impl Log {
     pub fn new(path: impl AsRef<Path>, cas: Cas) -> Log {
         let path = path.as_ref().to_path_buf();
         let anchor_path = PathBuf::from(format!("{}.head", path.display()));
+        let mut shared = false;
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
             #[cfg(unix)]
-            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+            {
+                shared = std::fs::metadata(parent)
+                    .map(|m| m.mode() & 0o2000 != 0)
+                    .unwrap_or(false);
+                let dir_mode = if shared { 0o2770 } else { 0o700 };
+                let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(dir_mode));
+            }
         }
+        let file_mode = if shared { 0o660 } else { 0o600 };
         let conn = Connection::open(&path).expect("open log database");
         // Writers (CLI, MCP server, and the watcher) contend on this one file;
         // without a busy window a transient lock panics the writer.
         let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
         #[cfg(unix)]
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(file_mode));
         conn.execute_batch(DDL).expect("run DDL");
         // The write lock lives next to the database. It is opened here, once,
         // and never renamed/replaced, so the `flock` identity is stable for the
@@ -251,8 +264,8 @@ impl Log {
             .open(&lock_path)
             .expect("open store lock file");
         #[cfg(unix)]
-        let _ = std::fs::set_permissions(&lock_path, std::fs::Permissions::from_mode(0o600));
-        Log::from_conn(cas, anchor_path, conn, Some(lock_file))
+        let _ = std::fs::set_permissions(&lock_path, std::fs::Permissions::from_mode(file_mode));
+        Log::from_conn(cas, anchor_path, conn, Some(Arc::new(lock_file)), shared)
     }
 
     /// Open an existing store read-only: no directory creation, no permission
@@ -266,20 +279,22 @@ impl Log {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
         )?;
         let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
-        Ok(Log::from_conn(cas, anchor_path, conn, None))
+        Ok(Log::from_conn(cas, anchor_path, conn, None, false))
     }
 
     fn from_conn(
         cas: Cas,
         anchor_path: PathBuf,
         conn: Connection,
-        lock_file: Option<std::fs::File>,
+        lock_file: Option<Arc<std::fs::File>>,
+        shared: bool,
     ) -> Log {
         let mut log = Log {
             cas,
             anchor_path,
             conn,
             lock_file,
+            shared,
             artifacts: Ledger::new(),
             beliefs: Ledger::new(),
             content_facts: Ledger::new(),
@@ -313,6 +328,7 @@ impl Log {
     // ------------------------------------------------------------------ append
 
     pub fn append(&mut self, event: &Value, author: &str) -> AppendResult {
+        let _write_lock = self.lock_file.as_ref().map(WriteLock::acquire);
         self.sync_if_stale();
         match self.gate(event, author) {
             Ok((event_type, payload)) => {
@@ -341,6 +357,7 @@ impl Log {
         reason: RejectReason,
         detail: Option<&str>,
     ) -> AppendResult {
+        let _write_lock = self.lock_file.as_ref().map(WriteLock::acquire);
         self.sync_if_stale();
         let is_approval = event
             .get("type")
@@ -1335,13 +1352,6 @@ impl Log {
     // ------------------------------------------------------------ chain writing
 
     fn chain(&mut self, event_type: EventType, payload: &Value, author: &str) -> Event {
-        // Cross-process write serialization. The read-head -> INSERT -> anchor
-        // sequence must be atomic across writers on the same Trunk, or two
-        // processes that read the same head would both claim the next `seq`
-        // (primary-key collision) and fork the chain. The guard releases the
-        // lock on drop, including on a panic.
-        let _write_lock = self.lock_file.as_ref().map(WriteLock::acquire);
-
         let head = self.head();
         let seq = head.as_ref().map(|h| h.seq + 1).unwrap_or(1);
         let prev_hash = head.as_ref().map(|h| h.hash.clone()).unwrap_or_default();
@@ -1373,10 +1383,13 @@ impl Log {
         std::fs::write(&tmp, &data).expect("write anchor tmp");
         std::fs::rename(&tmp, &self.anchor_path).expect("rename anchor");
         #[cfg(unix)]
-        let _ = std::fs::set_permissions(
-            &self.anchor_path,
-            std::fs::Permissions::from_mode(0o600),
-        );
+        {
+            let file_mode = if self.shared { 0o660 } else { 0o600 };
+            let _ = std::fs::set_permissions(
+                &self.anchor_path,
+                std::fs::Permissions::from_mode(file_mode),
+            );
+        }
     }
 
     fn anchor_ok(&self, seq: u64, _hash: &str) -> bool {

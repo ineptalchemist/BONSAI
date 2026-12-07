@@ -75,3 +75,99 @@ fn concurrent_writers_keep_one_intact_chain() {
         "the hash chain must be intact after concurrent writes"
     );
 }
+
+#[test]
+fn concurrent_approvals_of_same_proposal_only_accept_once() {
+    const APPROVERS: usize = 4;
+
+    let work = temp_store("exclusive-gate");
+    let cas = Cas::local(work.join("cas"));
+    let db = work.join("log.db");
+
+    // Agent proposes a belief; default policy (`suggestions`) queues it as a proposal.
+    let mut setup = Log::new(&db, cas.clone());
+    let digest = cas.put(b"agent claim");
+    let event = json!({"type": "belief-added", "payload": {"sha256": digest}});
+    let proposal = match setup.append(&event, "agent") {
+        AppendResult::Reject(r) => r.proposal.expect("proposal hash recorded"),
+        AppendResult::Accept(_) => panic!("agent belief-added should require approval"),
+    };
+    let accepted_event = match setup.append(&event, "human") {
+        AppendResult::Accept(a) => a.event.hash,
+        AppendResult::Reject(r) => panic!("human replay should be accepted: {:?}", r.reason),
+    };
+
+    let barrier = Arc::new(Barrier::new(APPROVERS));
+    let handles: Vec<_> = (0..APPROVERS)
+        .map(|_| {
+            let cas = cas.clone();
+            let db = db.clone();
+            let proposal = proposal.clone();
+            let accepted_event = accepted_event.clone();
+            let barrier = Arc::clone(&barrier);
+            thread::spawn(move || {
+                let mut log = Log::new(&db, cas);
+                barrier.wait();
+                match log.append(
+                    &json!({
+                        "type": "approval",
+                        "payload": {"proposal": proposal, "event": accepted_event},
+                    }),
+                    "human",
+                ) {
+                    AppendResult::Accept(_) => true,
+                    AppendResult::Reject(_) => false,
+                }
+            })
+        })
+        .collect();
+
+    let accepted: usize = handles
+        .into_iter()
+        .map(|h| if h.join().expect("approver thread panicked") { 1 } else { 0 })
+        .sum();
+    assert_eq!(accepted, 1, "exactly one concurrent approver may win the gate");
+
+    let reader = Log::open_readonly(&db, Cas::local(work.join("cas")))
+        .expect("open store read-only");
+    assert!(reader.verify(), "hash chain must remain valid");
+}
+
+#[cfg(unix)]
+#[test]
+fn setgid_shared_store_keeps_group_permissions() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let parent = temp_store("setgid-shared");
+    if let Err(e) = std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o2770)) {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            // Unprivileged single-UID sandboxes (like nixbld) cannot set S_ISGID
+            // when the temp dir's GID is not in the caller's group list.
+            return;
+        }
+        panic!("set setgid on parent: {e}");
+    }
+
+    let store = parent.join("work");
+    let cas = Cas::local(store.join("cas"));
+    let db = store.join("log.db");
+    let mut log = Log::new(&db, cas.clone());
+
+    let digest = cas.put(b"shared blob");
+    let result = log.append(
+        &json!({"type": "artifact-arrived", "payload": {"sha256": digest, "size": 11}}),
+        "human",
+    );
+    assert!(matches!(result, AppendResult::Accept(_)));
+
+    for dir in [&store, &store.join("cas"), &store.join("cas").join(&digest[..2])] {
+        let mode = std::fs::metadata(dir).expect("dir metadata").mode() & 0o7777;
+        assert_eq!(mode & 0o2770, 0o2770, "expected setgid + group rwx on {}, got {mode:o}", dir.display());
+    }
+
+    let blob = store.join("cas").join(&digest[..2]).join(&digest[2..]);
+    for file in [&db, &store.join("log.db.head"), &store.join("log.db.lock"), &blob] {
+        let mode = std::fs::metadata(file).expect("file metadata").mode() & 0o777;
+        assert_eq!(mode & 0o660, 0o660, "expected group rw on {}, got {mode:o}", file.display());
+    }
+}

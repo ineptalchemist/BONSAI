@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 use crate::identity::{is_digest, sha256_hex};
 
@@ -61,15 +61,24 @@ impl LocalBackend {
             let _ = std::fs::remove_file(&tmp);
             return Err(e.into());
         }
-        // Blob content can be sensitive; keep the store owner-only.
+        // Blob content can be sensitive; keep personal stores owner-only, but
+        // preserve group rw and setgid when the CAS root is a setgid shared dir.
         #[cfg(unix)]
         {
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            let shared = std::fs::metadata(&self.root)
+                .map(|m| m.mode() & 0o2000 != 0)
+                .unwrap_or(false);
+            let (file_mode, dir_mode) = if shared {
+                (0o660, 0o2770)
+            } else {
+                (0o600, 0o700)
+            };
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(file_mode));
             let _ = std::fs::set_permissions(
                 path.parent().expect("fanout has a parent"),
-                std::fs::Permissions::from_mode(0o700),
+                std::fs::Permissions::from_mode(dir_mode),
             );
-            let _ = std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(0o700));
+            let _ = std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(dir_mode));
         }
         Ok(())
     }
