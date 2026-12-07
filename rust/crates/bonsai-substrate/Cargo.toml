@@ -6,6 +6,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+fs2 = "0.4"
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde_json = { version = "1.0", features = ["preserve_order", "arbitrary_precision"] }
 sha2 = "0.11"

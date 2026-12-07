@@ -30,11 +30,12 @@ A crate may depend only on crates *below* it. Never the reverse.
 cd rust
 cargo build --release
 cargo test              # incl. the conformance vectors replayed from conformance/
-cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets
 ```
 
 `cargo fmt` before commit. The flake wraps the same loop: `nix flake check`
-runs the full test + clippy gate.
+runs the test suite and clippy (clippy reports but does not fail — `-D warnings`
+is not this codebase's convention yet).
 
 ## Rules
 

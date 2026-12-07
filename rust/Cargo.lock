@@ -138,6 +138,7 @@ dependencies = [
 name = "bonsai-substrate"
 version = "0.0.0"
 dependencies = [
+ "fs2",
  "rusqlite",
  "serde_json",
  "sha2",

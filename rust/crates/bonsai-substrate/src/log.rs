@@ -15,6 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
+use fs2::FileExt;
 use rusqlite::{params, Connection};
 use serde_json::Value;
 
@@ -108,6 +109,12 @@ pub struct Log {
     cas: Cas,
     anchor_path: PathBuf,
     conn: Connection,
+    /// The cross-process write lock: an advisory `flock` on `<store>.lock`,
+    /// held for the read-head -> INSERT -> anchor sequence so two writers (the
+    /// CLI, the MCP server, the watcher's mirror) on one Trunk cannot race on
+    /// `seq` and fork the chain. `None` for read-only handles (the viewer),
+    /// which never write and must have no filesystem side effects.
+    lock_file: Option<std::fs::File>,
     artifacts: Ledger,
     beliefs: Ledger,
     content_facts: Ledger,
@@ -199,6 +206,24 @@ fn reject(reason: RejectReason, detail: impl Into<String>) -> Reject {
     Reject { reason, detail: Some(detail.into()), proposal: None }
 }
 
+/// An advisory write lock that releases on drop (including on unwind), so a
+/// panic in the chaining path cannot leave the store locked against other
+/// writers. Held for the duration of one `chain` call only.
+struct WriteLock<'a>(&'a std::fs::File);
+
+impl WriteLock<'_> {
+    fn acquire(file: &std::fs::File) -> WriteLock<'_> {
+        FileExt::lock_exclusive(file).expect("lock store for write");
+        WriteLock(file)
+    }
+}
+
+impl Drop for WriteLock<'_> {
+    fn drop(&mut self) {
+        let _ = FileExt::unlock(self.0);
+    }
+}
+
 impl Log {
     pub fn new(path: impl AsRef<Path>, cas: Cas) -> Log {
         let path = path.as_ref().to_path_buf();
@@ -215,7 +240,19 @@ impl Log {
         #[cfg(unix)]
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
         conn.execute_batch(DDL).expect("run DDL");
-        Log::from_conn(cas, anchor_path, conn)
+        // The write lock lives next to the database. It is opened here, once,
+        // and never renamed/replaced, so the `flock` identity is stable for the
+        // lifetime of the store.
+        let lock_path = PathBuf::from(format!("{}.lock", path.display()));
+        let lock_file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)
+            .expect("open store lock file");
+        #[cfg(unix)]
+        let _ = std::fs::set_permissions(&lock_path, std::fs::Permissions::from_mode(0o600));
+        Log::from_conn(cas, anchor_path, conn, Some(lock_file))
     }
 
     /// Open an existing store read-only: no directory creation, no permission
@@ -229,14 +266,20 @@ impl Log {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
         )?;
         let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
-        Ok(Log::from_conn(cas, anchor_path, conn))
+        Ok(Log::from_conn(cas, anchor_path, conn, None))
     }
 
-    fn from_conn(cas: Cas, anchor_path: PathBuf, conn: Connection) -> Log {
+    fn from_conn(
+        cas: Cas,
+        anchor_path: PathBuf,
+        conn: Connection,
+        lock_file: Option<std::fs::File>,
+    ) -> Log {
         let mut log = Log {
             cas,
             anchor_path,
             conn,
+            lock_file,
             artifacts: Ledger::new(),
             beliefs: Ledger::new(),
             content_facts: Ledger::new(),
@@ -1292,6 +1335,13 @@ impl Log {
     // ------------------------------------------------------------ chain writing
 
     fn chain(&mut self, event_type: EventType, payload: &Value, author: &str) -> Event {
+        // Cross-process write serialization. The read-head -> INSERT -> anchor
+        // sequence must be atomic across writers on the same Trunk, or two
+        // processes that read the same head would both claim the next `seq`
+        // (primary-key collision) and fork the chain. The guard releases the
+        // lock on drop, including on a panic.
+        let _write_lock = self.lock_file.as_ref().map(WriteLock::acquire);
+
         let head = self.head();
         let seq = head.as_ref().map(|h| h.seq + 1).unwrap_or(1);
         let prev_hash = head.as_ref().map(|h| h.hash.clone()).unwrap_or_default();

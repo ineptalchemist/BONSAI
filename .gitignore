@@ -1,5 +1,9 @@
 # Rust
 rust/target/
 
+# Nix build outputs
+result
+result-*
+
 # Editors / OS
 .DS_Store
