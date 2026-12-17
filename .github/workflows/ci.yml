@@ -69,3 +69,36 @@ jobs:
       # and crate sources (config: rust/deny.toml).
       - name: cargo deny check
         run: cd rust && nix develop --command cargo deny check
+
+  msrv:
+    name: msrv 1.91.0 test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # Verifies the declared MSRV (rust-version = "1.91.0" in rust/Cargo.toml)
+      # still builds and tests the locked dependency graph, like the README's
+      # `cargo +1.91.0 build --locked`. The `+1.91.0` toolchain takes
+      # precedence over rust-toolchain.toml (1.95.0).
+      - name: Install Rust 1.91.0
+        run: rustup toolchain install 1.91.0 --profile minimal
+
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: rust
+
+      - name: cargo +1.91.0 test --locked
+        run: cd rust && cargo +1.91.0 test --locked
+
+  docs-links:
+    name: markdown links
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # Fails on missing local targets in *.md (script:
+      # .github/scripts/check_doc_links.py).
+      - name: Check relative links in Markdown
+        run: python3 .github/scripts/check_doc_links.py
