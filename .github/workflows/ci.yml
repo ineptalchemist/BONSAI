@@ -13,6 +13,34 @@ permissions:
   contents: read
 
 jobs:
+  msrv:
+    name: Minimum supported Rust (1.91.0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.91.0 --profile minimal
+      - name: Test the locked workspace on the minimum toolchain
+        working-directory: rust
+        run: cargo +1.91.0 test --locked --workspace
+
+  markdown-links:
+    name: Check local Markdown links
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - run: >-
+          python -m pip install --only-binary=:all: --no-deps --require-hashes -r .github/requirements-docs.txt
+      - run: packready check-links .
+
   check:
     name: test, clippy, fmt
     runs-on: ubuntu-latest
