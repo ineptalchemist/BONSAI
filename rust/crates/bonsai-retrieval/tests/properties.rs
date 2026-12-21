@@ -66,6 +66,15 @@ const BODY_PIECES: &[&str] = &[
     "\u{65e5}\u{672c}\u{8a9e}",
     "line\nbreak",
     " \t\n ",
+    // Case-folding edges: İ expands to two chars when lowercased, and Σ
+    // lowercases to final ς or medial σ from whole-string context.
+    "\u{130}",
+    "\u{130}stanbul",
+    "\u{39f}\u{394}\u{39f}\u{3a3}",
+    "\u{3bf}\u{3b4}\u{3bf}\u{3c2}",
+    "\u{39f}\u{394}\u{39f}\u{3a3}\u{391}",
+    "\u{39f}\u{394}\u{39f}\u{3a3}.",
+    "\u{39f}\u{394}\u{39f}\u{3a3}\u{301}\u{391}",
 ];
 
 const QUERY_TERMS: &[&str] = &[
@@ -96,6 +105,15 @@ const PHRASE_QUERIES: &[&str] = &[
     "na\u{ef}ve",
     "gamma",
     "delta",
+    "i\u{307}",
+    "\u{130}",
+    "\u{130}stanbul",
+    "\u{39f}\u{394}\u{39f}\u{3a3}",
+    "\u{3bf}\u{3b4}\u{3bf}\u{3c2}",
+    "\u{3bf}\u{3b4}\u{3bf}\u{3c2}.",
+    "\u{3bf}\u{3b4}\u{3bf}\u{3c3}\u{301}\u{3b1}",
+    "\u{3a3}",
+    "\u{3c2}",
 ];
 
 const FLOAT_VALUES: &[f64] = &[
@@ -841,14 +859,57 @@ fn oracle_clip(text: &str) -> String {
     }
 }
 
-fn oracle_contains_index(haystack: &str, needle: &str, case_sensitive: bool) -> Option<usize> {
-    if case_sensitive {
-        haystack.find(needle).map(|b| haystack[..b].chars().count())
-    } else {
-        let h = haystack.to_lowercase();
-        let n = needle.to_lowercase();
-        h.find(&n).map(|b| h[..b].chars().count())
+/// Independent map from each lowered char back to its source char index.
+/// Lowering the whole string preserves context-sensitive rules (Greek final
+/// sigma), while full case mappings such as U+0130 -> "i\u{307}" expand one
+/// source char into two lowered chars.
+fn oracle_lower_with_origins(source: &str) -> (String, Vec<usize>) {
+    let lowered = source.to_lowercase();
+    let mut origins = Vec::with_capacity(lowered.chars().count());
+    for (index, ch) in source.chars().enumerate() {
+        for _ in 0..ch.to_lowercase().count() {
+            origins.push(index);
+        }
     }
+    assert_eq!(
+        origins.len(),
+        lowered.chars().count(),
+        "lowercase expansion count drifted for {source:?}"
+    );
+    (lowered, origins)
+}
+
+/// The matched range in `haystack` as half-open original char indices.
+fn oracle_phrase_span(
+    haystack: &str,
+    needle: &str,
+    case_sensitive: bool,
+) -> Option<(usize, usize)> {
+    if needle.is_empty() {
+        return Some((0, 0));
+    }
+    if case_sensitive {
+        return haystack.find(needle).map(|byte| {
+            let start = haystack[..byte].chars().count();
+            (start, start + needle.chars().count())
+        });
+    }
+    let (lowered, origins) = oracle_lower_with_origins(haystack);
+    let (lowered_needle, _) = oracle_lower_with_origins(needle);
+    let byte = lowered.find(&lowered_needle)?;
+    let needle_len = lowered_needle.chars().count();
+    if needle_len == 0 {
+        return Some((0, 0));
+    }
+    let start_lowered = lowered[..byte].chars().count();
+    let end_lowered = start_lowered + needle_len;
+    let start = *origins.get(start_lowered)?;
+    let end = origins.get(end_lowered - 1).map(|&index| index + 1)?;
+    Some((start, end))
+}
+
+fn oracle_contains_index(haystack: &str, needle: &str, case_sensitive: bool) -> Option<usize> {
+    oracle_phrase_span(haystack, needle, case_sensitive).map(|(start, _)| start)
 }
 
 fn oracle_terms_snippet(text: &str, terms: &HashSet<String>) -> String {
@@ -871,12 +932,12 @@ fn oracle_terms_snippet(text: &str, terms: &HashSet<String>) -> String {
 
 fn oracle_phrase_snippet(text: &str, query: &str, case_sensitive: bool) -> String {
     let c = oracle_collapsed(text);
-    match oracle_contains_index(&c, query, case_sensitive) {
+    match oracle_phrase_span(&c, query, case_sensitive) {
         None => oracle_clip(&c),
-        Some(index) => {
+        Some((match_start, match_end)) => {
             let len = c.chars().count();
-            let start = index.saturating_sub(ORACLE_SNIPPET_RADIUS);
-            let end = (index + query.chars().count() + ORACLE_SNIPPET_RADIUS).min(len);
+            let start = match_start.saturating_sub(ORACLE_SNIPPET_RADIUS);
+            let end = (match_end + ORACLE_SNIPPET_RADIUS).min(len);
             let prefix = if start > 0 { "..." } else { "" };
             let suffix = if end < len { "..." } else { "" };
             format!("{prefix}{}{suffix}", oracle_char_window(&c, start, end))
@@ -2440,4 +2501,217 @@ fn phrase_mode_on_mixed_non_ascii_uses_char_windows_and_case_rules() {
     assert_eq!(value_hit.len(), 1);
     assert_eq!(value_hit[0].matched_field, "value");
     assert_eq!(value_hit[0].snippet, "alpha gamma");
+}
+
+fn assert_phrase_search_matches_oracle(body: &str, query: &str, case_sensitive: bool) -> Vec<Hit> {
+    let (folded, blobs) = single_belief(body);
+    let resolve = |digest: &str| blobs.get(digest).cloned();
+    let hits = search(
+        &folded,
+        &resolve,
+        query,
+        None,
+        None,
+        None,
+        None,
+        "phrase",
+        false,
+        case_sensitive,
+    );
+    let scope = ScopePlan {
+        only: None,
+        kinds: None,
+    };
+    let model = model_records(&folded, &blobs, &scope);
+    let expected: Vec<(String, &'static str, String)> = model
+        .iter()
+        .filter_map(|record| {
+            oracle_phrase_hit(record, query, case_sensitive)
+                .map(|(field, snippet)| (record.id.clone(), field, snippet))
+        })
+        .collect();
+    assert_eq!(
+        hits.len(),
+        expected.len(),
+        "phrase hit count drift for body={body:?} query={query:?} case_sensitive={case_sensitive}"
+    );
+    for (hit, (id, field, snippet)) in hits.iter().zip(expected.iter()) {
+        assert_eq!(hit.digest.as_deref(), Some(id.as_str()));
+        assert_eq!(hit.matched_field, *field);
+        assert_eq!(
+            hit.snippet, *snippet,
+            "phrase snippet drift for body={body:?} query={query:?} case_sensitive={case_sensitive}"
+        );
+    }
+    hits
+}
+
+fn assert_snippet_matches_char_window(body: &str, query: &str, case_sensitive: bool, hit: &Hit) {
+    let collapsed = oracle_collapsed(body);
+    let (match_start, match_end) = oracle_phrase_span(&collapsed, query, case_sensitive)
+        .expect("matched hit must have an oracle span");
+    let len = collapsed.chars().count();
+    let start = match_start.saturating_sub(ORACLE_SNIPPET_RADIUS);
+    let end = (match_end + ORACLE_SNIPPET_RADIUS).min(len);
+    let prefix = if start > 0 { "..." } else { "" };
+    let suffix = if end < len { "..." } else { "" };
+    let expected = format!(
+        "{prefix}{}{suffix}",
+        oracle_char_window(&collapsed, start, end)
+    );
+    assert_eq!(
+        hit.snippet, expected,
+        "snippet must be the documented radius window on original chars"
+    );
+    let matched_region = oracle_char_window(&collapsed, match_start, match_end);
+    assert!(
+        hit.snippet.contains(&matched_region),
+        "snippet {:?} does not contain matched region {:?}",
+        hit.snippet,
+        matched_region
+    );
+    assert!(hit.snippet.chars().count() <= SNIPPET_MAX_CHARS);
+    check_snippet_text(&hit.snippet);
+}
+
+#[test]
+fn phrase_expanding_lowercase_snippets_use_original_char_windows() {
+    // 70 U+0130 chars lower to 140 chars, so the lowered match starts at
+    // 140 while the original-text char span is 70..75. Using the lowered
+    // index for the snippet window would cut the wrong text (and used to
+    // panic on out-of-bounds char slicing in debug builds).
+    let body = format!("{}alpha", "İ".repeat(70));
+    let expected = format!("...{}alpha", "İ".repeat(60));
+    for case_sensitive in [false, true] {
+        let hits = assert_phrase_search_matches_oracle(&body, "alpha", case_sensitive);
+        assert_eq!(hits.len(), 1, "case_sensitive={case_sensitive}");
+        assert_eq!(hits[0].matched_field, "prose");
+        assert_eq!(hits[0].snippet, expected);
+        assert_eq!(hits[0].snippet.chars().count(), 68);
+        assert_eq!(
+            oracle_phrase_span(&oracle_collapsed(&body), "alpha", case_sensitive),
+            Some((70, 75))
+        );
+        assert_snippet_matches_char_window(&body, "alpha", case_sensitive, &hits[0]);
+    }
+    let upper_body = format!("{}Alpha", "İ".repeat(70));
+    assert_eq!(
+        assert_phrase_search_matches_oracle(&upper_body, "alpha", false).len(),
+        1
+    );
+    assert!(assert_phrase_search_matches_oracle(&upper_body, "alpha", true).is_empty());
+
+    // Whitespace/collapsed text with mixed Unicode around the expansion:
+    // the snippet is cut after collapsing whitespace, using original char
+    // indices for the match found in the lowercased text.
+    let mixed = format!(
+        "  \t{}\n{}   {}  Alpha{}  ",
+        "İ".repeat(35),
+        "İ".repeat(35),
+        "日本語",
+        "ΟΔΟΣ"
+    );
+    let mixed_hits = assert_phrase_search_matches_oracle(&mixed, "alpha", false);
+    assert_eq!(mixed_hits.len(), 1);
+    assert_eq!(
+        oracle_phrase_span(&oracle_collapsed(&mixed), "alpha", false),
+        Some((76, 81))
+    );
+    assert_snippet_matches_char_window(&mixed, "alpha", false, &mixed_hits[0]);
+    assert!(mixed_hits[0].snippet.contains("Alpha"));
+    assert!(assert_phrase_search_matches_oracle(&mixed, "alpha", true).is_empty());
+
+    // Expanding characters in the query itself: one source char "İ" matches
+    // the two-char lowered query "i\u{307}", and the window ends at the
+    // matched original char rather than the lowered end.
+    let body = format!("{}İ{}", "x".repeat(80), "y".repeat(80));
+    let expected = format!("...{}İ{}...", "x".repeat(60), "y".repeat(60));
+    for (query, case_sensitive) in [("İ", false), ("i\u{307}", false), ("İ", true)] {
+        let hits = assert_phrase_search_matches_oracle(&body, query, case_sensitive);
+        assert_eq!(hits.len(), 1, "query={query:?}");
+        assert_eq!(hits[0].snippet, expected);
+        assert_eq!(
+            oracle_phrase_span(&body, query, case_sensitive),
+            Some((80, 81))
+        );
+        assert_snippet_matches_char_window(&body, query, case_sensitive, &hits[0]);
+    }
+    let body = format!("{}xİ\u{307}{}", "İ".repeat(70), "y".repeat(80));
+    let expected = format!("...{}xİ\u{307}{}...", "İ".repeat(59), "y".repeat(60));
+    for case_sensitive in [false, true] {
+        let hits = assert_phrase_search_matches_oracle(&body, "İ\u{307}", case_sensitive);
+        assert_eq!(hits.len(), 1, "case_sensitive={case_sensitive}");
+        assert_eq!(hits[0].snippet, expected);
+        assert_snippet_matches_char_window(&body, "İ\u{307}", case_sensitive, &hits[0]);
+    }
+}
+
+#[test]
+fn phrase_final_sigma_follows_whole_string_lowercase_contract() {
+    // Whole-string `str::to_lowercase()` (Python `str.lower`) parity:
+    // final Σ -> ς, medial Σ -> σ; case-ignorable combining marks are
+    // skipped when deciding final vs medial.
+    assert_eq!("ΟΔΟΣ".to_lowercase(), "οδος");
+    assert_eq!("ΟΔΟΣ.".to_lowercase(), "οδος.");
+    assert_eq!("ΟΔΟΣ\u{301}".to_lowercase(), "οδος\u{301}");
+    assert_eq!("ΟΔΟΣ\u{301}Α".to_lowercase(), "οδοσ\u{301}α");
+
+    let matching_cases = [
+        ("ΟΔΟΣ", "οδος", false, (0usize, 4usize)),
+        ("οδος", "ΟΔΟΣ", false, (0, 4)),
+        ("ΟΔΟΣ", "ΟΔΟΣ", true, (0, 4)),
+        ("οδος", "οδος", true, (0, 4)),
+        ("ΟΔΟΣΑ", "οδοσα", false, (0, 5)),
+        ("οδοσα", "ΟΔΟΣΑ", false, (0, 5)),
+        ("ΟΔΟΣ.", "οδος.", false, (0, 5)),
+        ("ΟΔΟΣ.", "οδος", false, (0, 4)),
+        ("ΟΔΟΣ\u{301}", "οδος\u{301}", false, (0, 5)),
+        ("ΟΔΟΣ\u{301}Α", "οδοσ\u{301}α", false, (0, 6)),
+        ("Σ", "σ", false, (0, 1)),
+    ];
+    for (body, query, case_sensitive, span) in matching_cases {
+        let hits = assert_phrase_search_matches_oracle(body, query, case_sensitive);
+        assert_eq!(hits.len(), 1, "body={body:?} query={query:?}");
+        assert_eq!(hits[0].matched_field, "prose");
+        assert_eq!(
+            oracle_phrase_span(&oracle_collapsed(body), query, case_sensitive),
+            Some(span),
+            "body={body:?} query={query:?}"
+        );
+        assert_snippet_matches_char_window(body, query, case_sensitive, &hits[0]);
+    }
+
+    let nonmatching_cases = [
+        ("ΟΔΟΣ", "οδος", true),
+        ("ΟΔΟΣ", "οδοσ", false),
+        ("ΟΔΟΣΑ", "οδος", false),
+        ("Σ", "ς", false),
+        ("ΟΔΟΣ\u{301}", "οδοσ\u{301}", false),
+        ("ΟΔΟΣ\u{301}Α", "οδος\u{301}α", false),
+        ("οδος", "οδοσ", false),
+    ];
+    for (body, query, case_sensitive) in nonmatching_cases {
+        assert!(
+            assert_phrase_search_matches_oracle(body, query, case_sensitive).is_empty(),
+            "body={body:?} query={query:?} case_sensitive={case_sensitive} should not match"
+        );
+    }
+
+    // Original char spans after expanding lowercase on both sides of ΟΔΟΣ.
+    let body = format!("{}ΟΔΟΣ{}", "İ".repeat(70), ".".repeat(80));
+    let expected = format!("...{}ΟΔΟΣ{}...", "İ".repeat(60), ".".repeat(60));
+    for query in ["οδος", "ΟΔΟΣ"] {
+        let hits = assert_phrase_search_matches_oracle(&body, query, false);
+        assert_eq!(hits.len(), 1, "query={query:?}");
+        assert_eq!(hits[0].snippet, expected);
+        assert_eq!(
+            oracle_phrase_span(&oracle_collapsed(&body), query, false),
+            Some((70, 74))
+        );
+        assert_snippet_matches_char_window(&body, query, false, &hits[0]);
+    }
+    let sensitive = assert_phrase_search_matches_oracle(&body, "ΟΔΟΣ", true);
+    assert_eq!(sensitive.len(), 1);
+    assert_eq!(sensitive[0].snippet, expected);
+    assert!(assert_phrase_search_matches_oracle(&body, "οδος", true).is_empty());
 }
