@@ -63,14 +63,60 @@ impl Hit {
     }
 }
 
-fn contains(haystack: &str, needle: &str, case_sensitive: bool) -> Option<usize> {
-    if case_sensitive {
-        haystack.find(needle).map(|b| haystack[..b].chars().count())
-    } else {
-        let h = haystack.to_lowercase();
-        let n = needle.to_lowercase();
-        h.find(&n).map(|b| h[..b].chars().count())
+/// Lowercase `source` as a whole string and record, for every lowered char,
+/// the index of the source char it came from.
+///
+/// We must lower the whole string (not char by char) so context-sensitive
+/// mappings match `str::to_lowercase` (and Python's `str.lower`): in
+/// particular Greek `Σ` becomes final sigma `ς` at the end of a word and `σ`
+/// elsewhere. Per-char lowercase still gives the exact output length of each
+/// source char, because Rust's only context-sensitive lowercase rule changes
+/// which single char is emitted, never how many; full case mappings can
+/// expand one char (`U+0130` -> `i` + combining dot), so a lowered index is
+/// not an original char index.
+fn lowercase_with_origins(source: &str) -> (String, Vec<usize>) {
+    let lowered = source.to_lowercase();
+    let mut origins = Vec::with_capacity(lowered.len());
+    for (index, ch) in source.chars().enumerate() {
+        let folded_len = ch.to_lowercase().count();
+        for _ in 0..folded_len {
+            origins.push(index);
+        }
     }
+    debug_assert_eq!(origins.len(), lowered.chars().count());
+    (lowered, origins)
+}
+
+/// The matched range in `haystack` as half-open original char indices.
+/// Lowercase matching still searches the fully lowercased strings (Python
+/// parity), then maps the lowered match back to the source characters so
+/// callers can cut snippets out of the original text.
+fn phrase_span(haystack: &str, needle: &str, case_sensitive: bool) -> Option<(usize, usize)> {
+    if needle.is_empty() {
+        return Some((0, 0));
+    }
+    if case_sensitive {
+        return haystack.find(needle).map(|byte| {
+            let start = haystack[..byte].chars().count();
+            (start, start + needle.chars().count())
+        });
+    }
+    let (lowered, origins) = lowercase_with_origins(haystack);
+    let (lowered_needle, _) = lowercase_with_origins(needle);
+    let byte = lowered.find(&lowered_needle)?;
+    let needle_len = lowered_needle.chars().count();
+    if needle_len == 0 {
+        return Some((0, 0));
+    }
+    let start_lowered = lowered[..byte].chars().count();
+    let end_lowered = start_lowered + needle_len;
+    let start = *origins.get(start_lowered)?;
+    let end = origins.get(end_lowered - 1).map(|&index| index + 1)?;
+    Some((start, end))
+}
+
+fn contains(haystack: &str, needle: &str, case_sensitive: bool) -> Option<usize> {
+    phrase_span(haystack, needle, case_sensitive).map(|(start, _)| start)
 }
 
 fn collapsed(text: &str) -> String {
@@ -99,12 +145,12 @@ fn clip_limit(text: &str, limit: usize) -> String {
 
 fn snippet(text: &str, query: &str, case_sensitive: bool) -> String {
     let c = collapsed(text);
-    match contains(&c, query, case_sensitive) {
+    match phrase_span(&c, query, case_sensitive) {
         None => clip_limit(&c, CLIP),
-        Some(index) => {
+        Some((match_start, match_end)) => {
             let len = c.chars().count();
-            let start = index.saturating_sub(SNIPPET_RADIUS);
-            let end = (index + query.chars().count() + SNIPPET_RADIUS).min(len);
+            let start = match_start.saturating_sub(SNIPPET_RADIUS);
+            let end = (match_end + SNIPPET_RADIUS).min(len);
             let prefix = if start > 0 { "..." } else { "" };
             let suffix = if end < len { "..." } else { "" };
             format!("{prefix}{}{suffix}", char_window(&c, start, end))
@@ -471,5 +517,142 @@ mod tests {
         assert_eq!(contains("日本語 retrieval", "retrieval", true), Some(4));
         assert_eq!(contains("日本語 Retrieval", "retrieval", false), Some(4));
         assert_eq!(contains("abc", "zzz", true), None);
+    }
+
+    #[test]
+    fn case_folded_match_indices_stay_in_original_text() {
+        // Every U+0130 lowercases to two chars, so the lowered match starts
+        // at 140 while the source match starts at char 70.
+        let hay = format!("{}alpha", "İ".repeat(70));
+        assert_eq!(contains(&hay, "alpha", false), Some(70));
+        assert_eq!(contains(&hay, "alpha", true), Some(70));
+        assert_eq!(phrase_span(&hay, "alpha", false), Some((70, 75)));
+        assert_eq!(phrase_span(&hay, "alpha", true), Some((70, 75)));
+        assert_eq!(phrase_span(&hay, "", false), Some((0, 0)));
+        assert_eq!(phrase_span(&hay, "", true), Some((0, 0)));
+    }
+
+    #[test]
+    fn case_folded_snippet_windows_use_original_match_span() {
+        let body = format!("{}Alpha {}alpha", "İ".repeat(70), "İ".repeat(70));
+        let first = format!("...{}Alpha {}...", "İ".repeat(60), "İ".repeat(59));
+        let second = format!("...{}alpha", "İ".repeat(60));
+        assert_eq!(snippet(&body, "alpha", false), first);
+        assert_eq!(snippet(&body, "ALPHA", false), first);
+        assert_eq!(snippet(&body, "Alpha", true), first);
+        assert_eq!(snippet(&body, "alpha", true), second);
+    }
+
+    #[test]
+    fn lowercase_with_origins_matches_whole_string_lowercase() {
+        let samples = [
+            "ΟΔΟΣ",
+            "οδος",
+            "ΟΔΟΣΑ",
+            "ΟΔΟΣ.",
+            "ΟΔΟΣ\u{301}Α",
+            "Σ",
+            "ΣΣ",
+            "İSTANBUL",
+            "İİİ x",
+            "Straße",
+            "ẞ",
+            "ǅ",
+            "ᾈ",
+            "日本語 Mixed ΟΔΟΣ",
+            "",
+        ];
+        for source in samples {
+            let (lowered, origins) = lowercase_with_origins(source);
+            assert_eq!(lowered, source.to_lowercase(), "source={source:?}");
+            assert_eq!(origins.len(), lowered.chars().count(), "source={source:?}");
+            assert!(
+                origins.windows(2).all(|w| w[0] <= w[1]),
+                "origins must be monotonic for source={source:?}"
+            );
+            let lowered_chars: Vec<char> = lowered.chars().collect();
+            let mut pos = 0;
+            for (index, original) in source.chars().enumerate() {
+                let folded: Vec<char> = original.to_lowercase().collect();
+                let count = folded.len();
+                let segment = &lowered_chars[pos..pos + count];
+                assert!(
+                    origins[pos..pos + count]
+                        .iter()
+                        .all(|&origin| origin == index),
+                    "source={source:?} index={index}"
+                );
+                if original == 'Σ' {
+                    assert_eq!(count, 1);
+                    assert!(matches!(segment[0], 'σ' | 'ς'));
+                } else {
+                    assert_eq!(
+                        segment,
+                        folded.as_slice(),
+                        "source={source:?} index={index}"
+                    );
+                }
+                pos += count;
+            }
+            assert_eq!(pos, lowered_chars.len(), "source={source:?}");
+        }
+    }
+
+    #[test]
+    fn case_folded_phrase_matches_final_and_medial_sigma() {
+        // Whole-string lowering maps final Σ to ς and medial Σ to σ.
+        assert_eq!(phrase_span("ΟΔΟΣ", "οδος", false), Some((0, 4)));
+        assert_eq!(phrase_span("οδος", "ΟΔΟΣ", false), Some((0, 4)));
+        assert_eq!(phrase_span("ΟΔΟΣΑ", "οδοσα", false), Some((0, 5)));
+        assert_eq!(phrase_span("οδοσα", "ΟΔΟΣΑ", false), Some((0, 5)));
+        assert_eq!(phrase_span("ΟΔΟΣ.", "οδος.", false), Some((0, 5)));
+        assert_eq!(
+            phrase_span("ΟΔΟΣ\u{301}Α", "οδοσ\u{301}α", false),
+            Some((0, 6))
+        );
+        assert_eq!(phrase_span("Σ", "σ", false), Some((0, 1)));
+        assert_eq!(phrase_span("Σ", "ς", false), None);
+
+        // Final vs medial sigma are distinct and must not match each other.
+        assert_eq!(phrase_span("ΟΔΟΣΑ", "οδος", false), None);
+        assert_eq!(phrase_span("ΟΔΟΣ", "οδοσ", false), None);
+        assert_eq!(phrase_span("ΟΔΟΣ", "οδος", true), None);
+        assert_eq!(phrase_span("ΟΔΟΣ", "ΟΔΟΣ", true), Some((0, 4)));
+    }
+
+    #[test]
+    fn final_sigma_span_aligns_after_expanding_chars() {
+        let hay = format!("{}ΟΔΟΣ{}", "İ".repeat(3), " tail");
+        assert_eq!(phrase_span(&hay, "οδος", false), Some((3, 7)));
+        assert_eq!(phrase_span(&hay, "οδος tail", false), Some((3, 12)));
+        assert_eq!(phrase_span(&hay, "ΟΔΟΣ", false), Some((3, 7)));
+        assert_eq!(phrase_span(&hay, "ΟΔΟΣ", true), Some((3, 7)));
+        assert_eq!(contains(&hay, "οδος", false), Some(3));
+
+        let body = format!("{}ΟΔΟΣ{}", "İ".repeat(70), ".".repeat(80));
+        let expected = format!("...{}ΟΔΟΣ{}...", "İ".repeat(60), ".".repeat(60));
+        assert_eq!(snippet(&body, "οδος", false), expected);
+        assert_eq!(snippet(&body, "ΟΔΟΣ", false), expected);
+    }
+
+    #[test]
+    fn case_folded_query_len_and_end_offset_stay_original() {
+        // 70 expandable chars before the match put the lowered match at 141;
+        // the source match is chars 71..73 (including the combining dot).
+        let body = format!("{}xİ\u{307}{}", "İ".repeat(70), "y".repeat(80));
+        assert_eq!(contains(&body, "İ\u{307}", false), Some(71));
+        assert_eq!(phrase_span(&body, "İ\u{307}", false), Some((71, 73)));
+        let expected = format!("...{}xİ\u{307}{}...", "İ".repeat(59), "y".repeat(60));
+        assert_eq!(snippet(&body, "İ\u{307}", false), expected);
+
+        // "İ" lowercases to two chars but matches one source char; the
+        // two-char lowercase query "i\u{307}" also matches that one source
+        // char, so the window must end at the matched original char.
+        let body = format!("{}İ{}", "x".repeat(80), "y".repeat(80));
+        let expected = format!("...{}İ{}...", "x".repeat(60), "y".repeat(60));
+        assert_eq!(phrase_span(&body, "İ", false), Some((80, 81)));
+        assert_eq!(snippet(&body, "İ", false), expected);
+        assert_eq!(phrase_span(&body, "i\u{307}", false), Some((80, 81)));
+        assert_eq!(snippet(&body, "i\u{307}", false), expected);
     }
 }
