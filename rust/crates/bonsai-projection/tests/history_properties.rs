@@ -1226,8 +1226,12 @@ fn run_history(tag: &str, ops: &[Op], checks: Checks, shuffle_seed: u64) {
                 verify_checkpoint(&bytes, &log),
                 "checkpoint at prefix {k} did not verify"
             );
-            let loaded = load_checkpoint(&bytes).expect("valid checkpoint loads");
+            let loaded = load_checkpoint(&bytes, &log).expect("valid checkpoint loads");
             assert_eq!(loaded.seq, k, "loaded checkpoint seq mismatch");
+            assert_eq!(
+                loaded, prefix,
+                "loaded checkpoint at prefix {k} must match the fresh fold"
+            );
         }
 
         let before_reopen = fold(&log, None);
@@ -1461,6 +1465,105 @@ fn withdrawn_middle_arrival_preserves_historical_lineage_currency() {
     assert_fold_gate_agree(&mut log, &cas, &folded, &claim, "middle withdrawal");
 }
 
+/// Issue #47: a verified checkpoint must load to the exact fresh fold, even
+/// when a withdrawn middle arrival leaves historical lineage and currency that
+/// the checkpoint's serialized payload cannot reconstruct.
+#[test]
+fn checkpoint_load_matches_fold_after_withdrawn_middle_arrival() {
+    let (_guard, mut log, cas) = fresh_store("checkpoint-withdrawn-middle");
+    append_accept(
+        &mut log,
+        &json!({"type": "topic-create", "payload": {"id": "t0", "name": "History Topic"}}),
+        "seed topic",
+    );
+    let _belief = add_belief(&mut log, &cas, "withdrawn middle checkpoint claim");
+    let body_a = "chain generation one";
+    let body_c = "chain generation three";
+    let (a, _) = arrive_with(&mut log, &cas, body_a, Some("vault/chain.md"), None);
+    let (b, b_event) = arrive_with(&mut log, &cas, "chain generation two", None, Some(&a));
+    let (c, _) = arrive_with(&mut log, &cas, body_c, None, Some(&b));
+    append_accept(
+        &mut log,
+        &json!({
+            "type": "fact-added",
+            "payload": {
+                "kind": "value",
+                "claim": "chain.head",
+                "value": "three",
+                "cites": [{"hash": c, "offset": 0, "length": body_c.len()}]
+            }
+        }),
+        "seed fact",
+    );
+    append_accept(
+        &mut log,
+        &json!({"type": "withdraw", "payload": {"target": b_event, "reason": "replaced"}}),
+        "middle arrival withdrawal",
+    );
+
+    let folded = fold(&log, None);
+    // Preconditions: the fresh fold retains the historical edge A -> B -> C,
+    // so A is not current even though its only live descendant is C.
+    assert!(
+        !folded.artifacts.contains_key(&b),
+        "withdrawn middle arrival is not a live artifact"
+    );
+    assert!(
+        !folded.artifacts[&a].current,
+        "ancestor stays non-current through the withdrawn middle arrival"
+    );
+    assert!(folded.artifacts[&c].current, "chain head stays current");
+    assert_eq!(
+        folded.lineage.get(&a),
+        Some(&vec![b.clone()]),
+        "lineage retains A -> B"
+    );
+    assert_eq!(
+        folded.lineage.get(&b),
+        Some(&vec![c.clone()]),
+        "lineage retains B -> C"
+    );
+    assert_eq!(
+        folded.superseded_by.get(&a).map(|v| v.contains(&b)),
+        Some(true),
+        "superseded_by retains the withdrawn middle successor"
+    );
+
+    let head = log.head().expect("non-empty log has a head");
+    let cp = save_checkpoint(&folded, &head.hash);
+    assert!(
+        verify_checkpoint(&cp, &log),
+        "checkpoint over a withdrawn middle arrival must verify"
+    );
+    let loaded = load_checkpoint(&cp, &log).expect("verified checkpoint loads");
+    assert_eq!(
+        loaded, folded,
+        "loaded checkpoint must equal the fresh fold exactly (issue #47)"
+    );
+    assert!(
+        !loaded.artifacts[&a].current,
+        "loaded ancestor must remain non-current"
+    );
+    assert_eq!(
+        loaded.lineage.get(&a),
+        Some(&vec![b.clone()]),
+        "loaded fold must keep historical A -> B lineage"
+    );
+
+    // Prefix behavior, including the empty seq-0 prefix, stays exact too.
+    for k in 0..=head.seq {
+        let prefix = fold(&log, Some(k));
+        let anchor = log.event_at(k).map(|e| e.hash).unwrap_or_default();
+        let prefix_cp = save_checkpoint(&prefix, &anchor);
+        assert!(verify_checkpoint(&prefix_cp, &log), "prefix {k} verifies");
+        assert_eq!(
+            load_checkpoint(&prefix_cp, &log).expect("prefix checkpoint loads"),
+            prefix,
+            "loaded prefix {k} matches fresh fold"
+        );
+    }
+}
+
 /// Gate lineage integrity (`log.rs`): a reciprocal supersedes edge must be
 /// refused as `SupersedesCycle` and recorded as a rejected-claim.
 #[test]
@@ -1688,10 +1791,15 @@ fn checkpoint_verification_rejects_tampering_and_corrupt_anchor() {
         "valid checkpoint must verify"
     );
     assert_eq!(
-        load_checkpoint(&checkpoint)
+        load_checkpoint(&checkpoint, &log)
             .expect("valid checkpoint loads")
             .seq,
         folded.seq
+    );
+    assert_eq!(
+        load_checkpoint(&checkpoint, &log).expect("valid checkpoint loads"),
+        folded,
+        "load_checkpoint must reproduce the fresh fold exactly"
     );
 
     let document: Value = serde_json::from_slice(&checkpoint).expect("checkpoint is JSON");
@@ -1766,6 +1874,35 @@ fn checkpoint_verification_rejects_tampering_and_corrupt_anchor() {
         "non-object checkpoint must not verify"
     );
 
+    assert!(
+        load_checkpoint(&serialize(&tampered_fold), &log).is_err(),
+        "tampered fold topic must not load"
+    );
+    assert!(
+        load_checkpoint(&serialize(&wrong_head), &log).is_err(),
+        "wrong head_hash must not load"
+    );
+    assert!(
+        load_checkpoint(&serialize(&wrong_seq), &log).is_err(),
+        "wrong top-level seq must not load"
+    );
+    assert!(
+        load_checkpoint(b"not a checkpoint", &log).is_err(),
+        "malformed bytes must not load"
+    );
+    assert!(
+        load_checkpoint(&checkpoint[..checkpoint.len() / 2], &log).is_err(),
+        "truncated checkpoint must not load"
+    );
+    assert!(
+        load_checkpoint(b"[]", &log).is_err(),
+        "non-object checkpoint must not load"
+    );
+    assert!(
+        load_checkpoint(&checkpoint, &log).is_ok(),
+        "valid checkpoint still loads after negative cases"
+    );
+
     let anchor_path = guard.path.join("log.db.head");
     let good_anchor = std::fs::read(&anchor_path).expect("anchor file exists");
     std::fs::write(&anchor_path, b"not an anchor").expect("corrupt anchor");
@@ -1773,6 +1910,10 @@ fn checkpoint_verification_rejects_tampering_and_corrupt_anchor() {
     assert!(
         !verify_checkpoint(&checkpoint, &log),
         "verify_checkpoint must reject when log.verify() fails"
+    );
+    assert!(
+        load_checkpoint(&checkpoint, &log).is_err(),
+        "load_checkpoint must reject when log.verify() fails"
     );
     std::fs::write(&anchor_path, &good_anchor).expect("restore anchor");
     assert!(log.verify(), "restored anchor must verify");

@@ -237,18 +237,25 @@ pub fn verify_checkpoint(data: &[u8], log: &Log) -> bool {
     canonical_json(&expected).ok() == canonical_json(&loaded_json).ok()
 }
 
-/// Reconstruct a checkpoint's ``Fold``; raises (returns Err) on malformed data.
-// Deliberately `()`: a malformed checkpoint is a single yes/no condition and
+/// Reconstruct a checkpoint's exact ``Fold`` by folding ``log`` at its seq.
+///
+/// The checkpoint is first verified against ``log`` using the same rules as
+/// [`verify_checkpoint`]: malformed, tampered, or unanchored bytes return
+/// ``Err(())``. On success the result is a fresh `fold(log, Some(seq))` rather
+/// than a reconstruction from the serialized payload, so it matches a fresh
+/// fold exactly — including derived fields the checkpoint JSON cannot carry
+/// (historical ``lineage``/``superseded_by`` edges and ``current`` after a
+/// withdrawn middle arrival). Requires the complete log up to ``seq``.
+// Deliberately `()`: an invalid checkpoint is a single yes/no condition and
 // callers only need to fall back to folding the log.
 #[allow(clippy::result_unit_err)]
-pub fn load_checkpoint(data: &[u8]) -> Result<Fold, ()> {
-    let document: Value = serde_json::from_slice(data).map_err(|_| ())?;
-    let fold_doc = document.get("fold").ok_or(())?;
-    let folded = fold_from_json(fold_doc)?;
-    if document.get("seq").and_then(Value::as_u64) != Some(folded.seq) {
+pub fn load_checkpoint(data: &[u8], log: &Log) -> Result<Fold, ()> {
+    if !verify_checkpoint(data, log) {
         return Err(());
     }
-    Ok(folded)
+    let document: Value = serde_json::from_slice(data).map_err(|_| ())?;
+    let seq = document.get("seq").and_then(Value::as_u64).ok_or(())?;
+    Ok(crate::fold::fold(log, Some(seq)))
 }
 
 /// Rebuild a ``Fold`` from a checkpoint's ``fold`` payload, with the same
