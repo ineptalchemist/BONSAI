@@ -153,6 +153,7 @@ dependencies = [
  "bonsai-projection",
  "bonsai-substrate",
  "criterion",
+ "proptest",
  "serde_json",
 ]
 
