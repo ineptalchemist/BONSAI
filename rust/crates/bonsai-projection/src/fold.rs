@@ -822,19 +822,29 @@ pub fn fold_events(log: &Log, events: &[Event], seq: Option<u64>) -> Fold {
 
     let mut live_supports: HashMap<String, usize> =
         beliefs.keys().map(|d| (d.clone(), 0)).collect();
+    let mut external_supports: HashMap<String, bool> =
+        beliefs.keys().map(|d| (d.clone(), false)).collect();
     let mut has_link: HashMap<String, bool> = beliefs.keys().map(|d| (d.clone(), false)).collect();
     for (claim, target, relation, _author, _seq) in &links {
         if !beliefs.contains_key(claim) {
             continue;
         }
         *has_link.get_mut(claim).unwrap() = true;
-        if *relation == LinkRelation::Supports && artifacts.contains_key(&target.hash) {
-            *live_supports.get_mut(claim).unwrap() += 1;
+        if *relation == LinkRelation::Supports {
+            if target.trunk.is_some() {
+                // Support living in another Trunk is not verified by this
+                // offline fold.
+                *external_supports.get_mut(claim).unwrap() = true;
+            } else if artifacts.contains_key(&target.hash) {
+                *live_supports.get_mut(claim).unwrap() += 1;
+            }
         }
     }
     for (digest, belief) in beliefs.iter_mut() {
         if live_supports[digest] > 0 {
             belief.standing = "substantiated".into();
+        } else if external_supports[digest] {
+            belief.standing = "external".into();
         } else if has_link[digest] {
             belief.standing = "unsubstantiated".into();
         } else {
@@ -855,6 +865,7 @@ pub fn fold_events(log: &Log, events: &[Event], seq: Option<u64>) -> Fold {
     while let Some(digest) = queue.pop() {
         for (claim, target, relation, _author, _seq) in &links {
             if *relation == LinkRelation::Supports
+                && target.trunk.is_none()
                 && target.hash == digest
                 && !sensitivity.contains_key(claim)
             {
@@ -870,8 +881,10 @@ pub fn fold_events(log: &Log, events: &[Event], seq: Option<u64>) -> Fold {
             let cites = payload.get("cites").and_then(Value::as_array);
             let touches = cites
                 .map(|a| {
-                    a.iter()
-                        .any(|p| p.get("hash").and_then(Value::as_str) == Some(digest.as_str()))
+                    a.iter().any(|p| {
+                        p.get("trunk").is_none()
+                            && p.get("hash").and_then(Value::as_str) == Some(digest.as_str())
+                    })
                 })
                 .unwrap_or(false);
             if touches {
@@ -916,7 +929,11 @@ pub fn fold_events(log: &Log, events: &[Event], seq: Option<u64>) -> Fold {
             relation: *relation,
             author: author.clone(),
             seq: *seq,
-            target_kind: artifacts.get(&target.hash).and_then(|a| a.kind),
+            target_kind: if target.trunk.is_none() {
+                artifacts.get(&target.hash).and_then(|a| a.kind)
+            } else {
+                None
+            },
         })
         .collect();
 

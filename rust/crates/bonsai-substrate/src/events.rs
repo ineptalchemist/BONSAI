@@ -300,13 +300,17 @@ fn enum_field(
 fn pointer_errors(obj: &Value) -> Vec<String> {
     match obj {
         Value::Object(map) => {
-            let keys: Vec<&str> = map.keys().map(String::as_str).collect();
-            let has_exact = keys.len() == 3
+            let has_trunk = map.contains_key("trunk");
+            let expected = if has_trunk { 4 } else { 3 };
+            let has_exact = map.len() == expected
                 && map.contains_key("hash")
                 && map.contains_key("offset")
                 && map.contains_key("length");
             if !has_exact {
-                return vec!["must have exactly the keys: hash, offset, length".to_string()];
+                return vec![
+                    "must have exactly the keys: hash, offset, length (optional: trunk)"
+                        .to_string(),
+                ];
             }
             let mut errors = Vec::new();
             if !map
@@ -324,6 +328,15 @@ fn pointer_errors(obj: &Value) -> Vec<String> {
             let length = map.get("length").and_then(Value::as_u64);
             if length.is_none() {
                 errors.push("length must be a non-negative integer".to_string());
+            }
+            if let Some(trunk) = map.get("trunk") {
+                if !trunk
+                    .as_str()
+                    .map(crate::trunk::valid_name)
+                    .unwrap_or(false)
+                {
+                    errors.push("trunk must be a valid Trunk name".to_string());
+                }
             }
             errors
         }

@@ -213,12 +213,15 @@ pub fn py_repr_float(x: f64) -> String {
     }
 }
 
-/// A pointer to a byte range of a content-addressed blob: ``{hash, offset, length}``.
+/// A pointer to a byte range of a content-addressed blob:
+/// ``{hash, offset, length}`` for local content, or those three keys plus
+/// ``trunk`` for a pointer into another Trunk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Span {
     pub hash: String,
     pub offset: usize,
     pub length: usize,
+    pub trunk: Option<String>,
 }
 
 impl Span {
@@ -230,18 +233,57 @@ impl Span {
             hash,
             offset,
             length,
+            trunk: None,
         })
     }
 
+    /// A pointer into another Trunk. ``trunk`` must pass
+    /// [`crate::trunk::valid_name`].
+    pub fn foreign(
+        hash: String,
+        offset: usize,
+        length: usize,
+        trunk: String,
+    ) -> Result<Span, &'static str> {
+        if !crate::trunk::valid_name(&trunk) {
+            return Err("trunk must be a valid Trunk name");
+        }
+        let mut span = Span::new(hash, offset, length)?;
+        span.trunk = Some(trunk);
+        Ok(span)
+    }
+
     pub fn to_pointer(&self) -> Value {
-        serde_json::json!({"hash": self.hash, "offset": self.offset, "length": self.length})
+        let mut pointer = serde_json::Map::new();
+        pointer.insert("hash".to_string(), Value::String(self.hash.clone()));
+        pointer.insert("offset".to_string(), Value::Number(self.offset.into()));
+        pointer.insert("length".to_string(), Value::Number(self.length.into()));
+        if let Some(trunk) = &self.trunk {
+            pointer.insert("trunk".to_string(), Value::String(trunk.clone()));
+        }
+        Value::Object(pointer)
     }
 
     pub fn from_pointer(pointer: &Value) -> Option<Span> {
-        let hash = pointer.get("hash")?.as_str()?.to_string();
-        let offset = pointer.get("offset")?.as_u64()? as usize;
-        let length = pointer.get("length")?.as_u64()? as usize;
-        Span::new(hash, offset, length).ok()
+        let map = pointer.as_object()?;
+        let has_trunk = map.contains_key("trunk");
+        let expected_keys = if has_trunk { 4 } else { 3 };
+        if map.len() != expected_keys
+            || !map.contains_key("hash")
+            || !map.contains_key("offset")
+            || !map.contains_key("length")
+        {
+            return None;
+        }
+        let hash = map.get("hash")?.as_str()?.to_string();
+        let offset = map.get("offset")?.as_u64()? as usize;
+        let length = map.get("length")?.as_u64()? as usize;
+        if has_trunk {
+            let trunk = map.get("trunk")?.as_str()?.to_string();
+            Span::foreign(hash, offset, length, trunk).ok()
+        } else {
+            Span::new(hash, offset, length).ok()
+        }
     }
 }
 

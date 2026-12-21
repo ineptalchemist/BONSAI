@@ -28,6 +28,11 @@ fn belief_successors(folded: &Fold, digest: &str) -> Vec<String> {
 /// the fork's actual head rather than the stale version itself. Belief targets:
 /// stale when not current; heads are the live successors.
 pub fn link_staleness(folded: &Fold, link: &Link) -> (bool, Vec<String>) {
+    // A pointer into another Trunk names foreign content: it is never looked
+    // up in this Trunk's artifacts/beliefs and never locally stale.
+    if link.target.trunk.is_some() {
+        return (false, Vec::new());
+    }
     if let Some(artifact) = folded.artifacts.get(&link.target.hash) {
         if artifact.current {
             return (false, Vec::new());
@@ -141,6 +146,10 @@ pub fn stale_evidence(log: &Log, folded: &Fold) -> Value {
             continue;
         };
         for span in cites {
+            if span.trunk.is_some() {
+                // Foreign cites are not local evidence targets.
+                continue;
+            }
             let stale = match folded.artifacts.get(&span.hash) {
                 Some(artifact) => !artifact.current,
                 None => true,

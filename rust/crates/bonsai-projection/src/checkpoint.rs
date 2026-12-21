@@ -317,8 +317,8 @@ fn fold_from_json(doc: &Value) -> Result<Fold, ()> {
             .and_then(Value::as_array)
             .ok_or(())?
             .iter()
-            .filter_map(Span::from_pointer)
-            .collect();
+            .map(|v| Span::from_pointer(v).ok_or(()))
+            .collect::<Result<_, ()>>()?;
         facts.insert(
             (kind, claim_id.clone()),
             Fact {

@@ -317,12 +317,22 @@ fn group_of(folded: &Fold, event: &Event) -> Option<(String, &'static str)> {
         }
         EventType::Link => {
             let claim = p.get("claim").and_then(Value::as_str)?;
-            let target = p
-                .get("target")
+            let target = p.get("target");
+            let hash = target
                 .and_then(|t| t.get("hash"))
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            Some((format!("link:{claim}:{target}"), "link"))
+            let trunk = target
+                .and_then(|t| t.get("trunk"))
+                .and_then(Value::as_str)
+                .filter(|t| !t.is_empty());
+            let key = match trunk {
+                // Local key is unchanged; foreign targets carry their Trunk so
+                // the same claim+digest in another Trunk never collapses with it.
+                Some(trunk) => format!("link:{claim}:{trunk}:{hash}"),
+                None => format!("link:{claim}:{hash}"),
+            };
+            Some((key, "link"))
         }
         EventType::Withdraw => {
             let target = p.get("target").and_then(Value::as_str)?;

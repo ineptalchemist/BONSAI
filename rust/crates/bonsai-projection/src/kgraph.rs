@@ -14,6 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use bonsai_substrate::events::FactKind;
+use bonsai_substrate::identity::Span;
 use serde_json::{json, Value};
 
 use crate::fold::{Fact, Fold};
@@ -134,6 +135,41 @@ fn resolve_target(folded: &Fold, hash: &str, nodes: &mut BTreeMap<String, Value>
     let id = format!("missing:{hash}");
     ensure_missing(nodes, &id, hash);
     id
+}
+
+/// A pointer into another Trunk: a distinct external node, never looked up
+/// locally and never rendered as a local artifact/belief or missing stub.
+fn resolve_external(
+    trunk: &str,
+    digest: &str,
+    nodes: &mut BTreeMap<String, Value>,
+    full: bool,
+) -> String {
+    let id = format!("xtrunk:{trunk}:{digest}");
+    nodes.entry(id.clone()).or_insert_with(|| {
+        json!({
+            "id": id,
+            "kind": "external",
+            "label": format!("{trunk}:{}", short(digest, full)),
+            "trunk": trunk,
+            "digest": digest,
+        })
+    });
+    id
+}
+
+/// Resolve a span target to a node id: local spans go through the local
+/// artifact/belief lookup, foreign spans become external nodes.
+fn resolve_span(
+    folded: &Fold,
+    span: &Span,
+    nodes: &mut BTreeMap<String, Value>,
+    full: bool,
+) -> String {
+    if let Some(trunk) = &span.trunk {
+        return resolve_external(trunk, &span.hash, nodes, full);
+    }
+    resolve_target(folded, &span.hash, nodes)
 }
 
 /// An item's effective sensitivity level (explicit or inherited), if any.
@@ -335,7 +371,7 @@ pub fn knowledge_graph(folded: &Fold, full: bool) -> Value {
         let Some(source) = resolve_claim(folded, &fact_ids, &link.claim) else {
             continue;
         };
-        let target = resolve_target(folded, &link.target.hash, &mut nodes);
+        let target = resolve_span(folded, &link.target, &mut nodes, full);
         edges.insert((link.relation.as_str().to_string(), source, target));
     }
 
@@ -349,7 +385,7 @@ pub fn knowledge_graph(folded: &Fold, full: bool) -> Value {
         };
         let source = fact_node_id(fact.kind, &fact.claim_id);
         for span in cites {
-            let target = resolve_target(folded, &span.hash, &mut nodes);
+            let target = resolve_span(folded, span, &mut nodes, full);
             edges.insert(("cites".into(), source.clone(), target));
         }
     }
@@ -636,6 +672,7 @@ mod tests {
                     hash: art.clone(),
                     offset: 0,
                     length: 4,
+                    trunk: None,
                 }]),
                 author: "human".into(),
                 seq: 5,
@@ -667,6 +704,7 @@ mod tests {
                 hash: art.clone(),
                 offset: 0,
                 length: 4,
+                trunk: None,
             },
             relation: LinkRelation::Supports,
             author: "human".into(),

@@ -746,6 +746,11 @@ impl Log {
                     .map(|a| a.as_slice())
                     .unwrap_or(&[])
                 {
+                    // A pointer into another Trunk is never resolved locally:
+                    // the gate stays strictly single-Trunk and offline.
+                    if pointer.get("trunk").is_some() {
+                        continue;
+                    }
                     let hash = pointer.get("hash").and_then(Value::as_str).unwrap_or("");
                     if !self.artifacts.contains_key(hash) {
                         return Some((
@@ -782,34 +787,39 @@ impl Log {
                         .unwrap_or(""),
                 )
                 .expect("relation validated");
-                let live = if relation == LinkRelation::Supports {
-                    self.artifacts.contains_key(target_hash)
-                } else {
-                    self.artifacts.contains_key(target_hash)
-                        || self.beliefs.contains_key(target_hash)
-                };
-                if !live {
-                    return Some((
-                        RejectReason::TargetUnresolvable,
-                        format!("link target is not a live artifact or belief: {target_hash}"),
-                    ));
-                }
-                if !self.span_in_bounds(target) {
-                    return Some((
-                        RejectReason::TargetUnresolvable,
-                        format!("link target span out of range: {}", py_repr_value(target)),
-                    ));
-                }
-                // Evidence currency (D102): a cite must name a current version
-                // unless it is deliberately historical — D63's "a claim about
-                // an old version" pattern, marked with a reason.
-                let historical = payload
-                    .get("historical")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                if !historical && self.artifacts.contains_key(target_hash) {
-                    if let Some(reason) = self.stale_target_reason(target_hash) {
-                        return Some((RejectReason::CiteTargetStale, reason));
+                // Local targets keep the full liveness/currency checks; a
+                // cross-Trunk target is only structurally validated (above)
+                // and its subject claim must still resolve locally.
+                if target.get("trunk").is_none() {
+                    let live = if relation == LinkRelation::Supports {
+                        self.artifacts.contains_key(target_hash)
+                    } else {
+                        self.artifacts.contains_key(target_hash)
+                            || self.beliefs.contains_key(target_hash)
+                    };
+                    if !live {
+                        return Some((
+                            RejectReason::TargetUnresolvable,
+                            format!("link target is not a live artifact or belief: {target_hash}"),
+                        ));
+                    }
+                    if !self.span_in_bounds(target) {
+                        return Some((
+                            RejectReason::TargetUnresolvable,
+                            format!("link target span out of range: {}", py_repr_value(target)),
+                        ));
+                    }
+                    // Evidence currency (D102): a cite must name a current version
+                    // unless it is deliberately historical — D63's "a claim about
+                    // an old version" pattern, marked with a reason.
+                    let historical = payload
+                        .get("historical")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    if !historical && self.artifacts.contains_key(target_hash) {
+                        if let Some(reason) = self.stale_target_reason(target_hash) {
+                            return Some((RejectReason::CiteTargetStale, reason));
+                        }
                     }
                 }
             }
