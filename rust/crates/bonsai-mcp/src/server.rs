@@ -14,7 +14,8 @@ use bonsai::query::{
     live_arrivals_by_uri, proposals, resolve_item, resolve_ref, resolve_topic, Resolved,
 };
 use bonsai::{
-    membership_key, ActivityOpts, AppendResult, Contract, ContractFold, SearchHit, TrunkRegistry,
+    is_canonical_number, membership_key, ActivityOpts, AppendResult, Contract, ContractFold,
+    SearchHit, TrunkRegistry,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::schemars;
@@ -473,6 +474,7 @@ fn parse_scalar(text: &str) -> Value {
         return Value::String(text.to_string());
     }
     match serde_json::from_str::<Value>(trimmed) {
+        Ok(Value::Number(n)) if !is_canonical_number(&n) => Value::String(text.to_string()),
         Ok(v @ (Value::Null | Value::Bool(_) | Value::String(_) | Value::Number(_))) => v,
         _ => Value::String(text.to_string()),
     }

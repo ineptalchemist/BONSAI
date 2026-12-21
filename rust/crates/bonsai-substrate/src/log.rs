@@ -27,7 +27,8 @@ use crate::events::{
     EventType, FactKind, LinkRelation, Preset, RejectReason, WithdrawReason,
 };
 use crate::identity::{
-    canonical_json, claim_id, normalize_json, py_repr_str, py_repr_value, sha256_hex,
+    canonical_json, claim_id, is_canonical_number, normalize_json, py_repr_str, py_repr_value,
+    sha256_hex,
 };
 use crate::text::claim_key;
 
@@ -253,6 +254,35 @@ fn reject(reason: RejectReason, detail: impl Into<String>) -> Reject {
         reason,
         detail: Some(detail.into()),
         proposal: None,
+    }
+}
+
+/// Marker key replacing a non-canonicalizable number inside a copied refusal
+/// `event`. See `record_refusal_internal` for the representation rationale.
+const NON_CANONICAL_NUMBER_MARKER: &str = "$nonCanonicalizableNumber";
+
+/// Copy `value`, replacing only numbers that cannot be canonicalized with the
+/// deterministic marker object `{"$nonCanonicalizableNumber": "<literal>"}`.
+/// Canonical numbers and every other JSON value are preserved as-is.
+fn canonicalizable_refusal_value(value: &Value) -> Value {
+    match value {
+        Value::Number(n) if !is_canonical_number(n) => {
+            let mut marker = serde_json::Map::new();
+            marker.insert(
+                NON_CANONICAL_NUMBER_MARKER.to_string(),
+                Value::String(n.to_string()),
+            );
+            Value::Object(marker)
+        }
+        Value::Array(items) => {
+            Value::Array(items.iter().map(canonicalizable_refusal_value).collect())
+        }
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, val)| (key.clone(), canonicalizable_refusal_value(val)))
+                .collect(),
+        ),
+        other => other.clone(),
     }
 }
 
@@ -573,10 +603,23 @@ impl Log {
     }
 
     fn record_refusal_internal(&mut self, event: &Value, author: &str, r: Reject) -> Reject {
+        // The original event may carry a non-canonicalizable number literal
+        // (e.g. `1e999` under `arbitrary_precision`). The refusal record is
+        // chained and hashed through canonical JSON, so the *copy* embedded
+        // here must be canonicalizable; the caller's `event` is never mutated.
+        // When the original is canonical it is cloned byte-for-byte. Otherwise
+        // each such number becomes a deterministic marker object
+        // `{"$nonCanonicalizableNumber": "<literal text>"}`: auditable (literal
+        // preserved) and JSON-safe instead of dropped or `null`.
+        let embedded = if canonical_json(event).is_ok() {
+            event.clone()
+        } else {
+            canonicalizable_refusal_value(event)
+        };
         let recorded = self.chain(
             EventType::RejectedClaim,
             &serde_json::json!({
-                "event": event.clone(),
+                "event": embedded,
                 "author": author,
                 "reason": r.reason.as_str(),
             }),

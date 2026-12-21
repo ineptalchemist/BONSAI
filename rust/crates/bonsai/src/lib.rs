@@ -557,6 +557,7 @@ pub use bonsai_projection::fold::{membership_key, Fold as ContractFold};
 pub use bonsai_projection::schema::{AmbiguousSchema, EffectiveSchema, SchemaFiling};
 pub use bonsai_retrieval::recall::Rated as RecallRated;
 pub use bonsai_retrieval::search::Hit as SearchHit;
+pub use bonsai_substrate::identity::is_canonical_number;
 pub use bonsai_substrate::log::AppendResult;
 pub use bonsai_substrate::trunk::{default_config_path, TrunkRegistry};
 

@@ -74,6 +74,18 @@ pub fn canonical_json(value: &Value) -> Result<Vec<u8>, CanonicalError> {
     Ok(buf)
 }
 
+/// Whether a number has a canonical JSON serialization.
+///
+/// Integer literals are always canonical (including arbitrary-precision ones
+/// that `as_f64` cannot represent). A float literal is canonical only when it
+/// maps to a finite `f64`; overflow literals like `1e999` parse into
+/// `Value::Number` under `arbitrary_precision` but cannot be serialized.
+pub fn is_canonical_number(n: &serde_json::Number) -> bool {
+    let text = n.to_string();
+    let is_float = text.contains('.') || text.contains('e') || text.contains('E');
+    !is_float || n.as_f64().is_some_and(f64::is_finite)
+}
+
 fn write_json(buf: &mut Vec<u8>, value: &Value) -> Result<(), CanonicalError> {
     match value {
         Value::Null => buf.extend_from_slice(b"null"),
@@ -323,7 +335,12 @@ pub fn py_repr_value(v: &Value) -> String {
             let text = n.to_string();
             let is_float = text.contains('.') || text.contains('e') || text.contains('E');
             if is_float {
-                py_repr_float(n.as_f64().expect("number is int or float"))
+                match n.as_f64() {
+                    Some(f) if f.is_finite() => py_repr_float(f),
+                    // Overflow literals (e.g. `1e999`) have no finite float;
+                    // keep their literal text instead of panicking.
+                    _ => text,
+                }
             } else {
                 text
             }

@@ -22,7 +22,9 @@ use bonsai_projection::fold::{lineage_component, membership_key, resolved_items}
 use bonsai_substrate::events::{
     content_id, identity_projection, EventType, FactKind, RejectReason, NOTE_MAX,
 };
-use bonsai_substrate::identity::{canonical_json, claim_id, py_repr_value, sha256_hex};
+use bonsai_substrate::identity::{
+    canonical_json, claim_id, is_canonical_number, py_repr_value, sha256_hex,
+};
 use bonsai_substrate::log::{event_count, AppendResult, Log};
 use bonsai_substrate::trunk::{
     default_store_path, path_for_uri, uri_for_path, valid_name, valid_root_label, TrunkRegistry,
@@ -168,12 +170,10 @@ fn parse_scalar(text: &str) -> Result<Value, CliError> {
         )));
     }
     match serde_json::from_str::<Value>(text) {
-        Ok(Value::Number(n)) if n.as_f64().map(|f| !f.is_finite()).unwrap_or(false) => {
-            Err(CliError(format!(
-                "{} is not a finite JSON number (quote it to store the literal text)",
-                py_repr_str(text)
-            )))
-        }
+        Ok(Value::Number(n)) if !is_canonical_number(&n) => Err(CliError(format!(
+            "{} is not a finite JSON number (quote it to store the literal text)",
+            py_repr_str(text)
+        ))),
         Ok(v @ (Value::Null | Value::Bool(_) | Value::String(_) | Value::Number(_))) => Ok(v),
         _ => Ok(Value::String(text.to_string())),
     }
@@ -2566,6 +2566,11 @@ fn coauthor_event(
             if let Some(v) = edited.get(field) {
                 payload[field] = v.clone();
             }
+        }
+        if canonical_json(&payload).is_err() {
+            return Err(CliError(
+                "a fact edit contains a number that is not a finite JSON number (quote it to store the literal text)".into(),
+            ));
         }
         let amended = serde_json::json!({"type": event_type, "payload": payload});
         if identity_projection(event_type, &payload_in)

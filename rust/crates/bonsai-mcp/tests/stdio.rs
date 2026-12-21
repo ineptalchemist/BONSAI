@@ -450,6 +450,28 @@ fn fact_kinds_are_bounded_to_value_choice_name() {
 }
 
 #[test]
+fn fact_overflow_literal_falls_back_to_string() {
+    let cfg = temp_trunk();
+    let mut c = Client::new(&cfg, "human");
+    c.init();
+
+    let r = c.call(
+        "fact",
+        json!({ "kind": "name", "claim": "test.overflow", "value": "1e999" }),
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+
+    let folded = c.call("fold", json!({ "full": true }));
+    let facts = folded["result"]["facts"].as_array().unwrap();
+    let fact = facts
+        .iter()
+        .find(|f| f["claim"] == "test.overflow")
+        .unwrap_or_else(|| panic!("fact missing: {folded}"));
+    assert_eq!(fact["value"], json!("1e999"));
+}
+
+#[test]
 fn links_history_and_verify() {
     let cfg = temp_trunk();
     let mut c = Client::new(&cfg, "human");
