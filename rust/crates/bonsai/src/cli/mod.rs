@@ -430,6 +430,14 @@ pub enum Command {
         #[arg(long)]
         full: bool,
     },
+    /// Standing groundings whose target has drifted — the re-grounding
+    /// worklist, including foreign pointers and deleted-vault rows.
+    StaleEvidence {
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        full: bool,
+    },
     Policy {
         #[arg(long, value_parser = ["forbidden", "suggestions", "first-party"])]
         set: Option<String>,
@@ -507,6 +515,7 @@ fn dispatch(cli: Cli) -> Result<i32, CliError> {
             json,
             full,
         } => read::cmd_check(root, trunk, topic.as_deref(), strict, json, full),
+        StaleEvidence { json, full } => read::cmd_stale_evidence(root, trunk, json, full),
         Edges { topic, json, full } => read::cmd_edges(root, trunk, topic.as_deref(), json, full),
         Forks { json, full } => read::cmd_forks(root, trunk, json, full),
         Scars { json, full } => read::cmd_scars(root, trunk, json, full),

@@ -731,6 +731,72 @@ pub fn cmd_check(
     Ok(if failing { EXIT_REFUSED } else { EXIT_OK })
 }
 
+pub fn cmd_stale_evidence(
+    root: Option<&str>,
+    trunk: Option<&str>,
+    json: bool,
+    full: bool,
+) -> Result<i32, CliError> {
+    let contract = open(&store_root(root, trunk)?);
+    let trunk_name = trunk
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| std::env::var("BONSAI_TRUNK").ok().filter(|s| !s.is_empty()))
+        .or_else(|| super::common::registry().ok().and_then(|r| r.current))
+        .unwrap_or_default();
+    let report = contract.stale_evidence_for(&trunk_name);
+    if json {
+        println!("{}", dumps(&report));
+        return Ok(EXIT_OK);
+    }
+    let rows = report
+        .get("rows")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if rows.is_empty() {
+        println!("no stale evidence");
+        return Ok(EXIT_OK);
+    }
+    println!("stale evidence ({})", rows.len());
+    for row in &rows {
+        let disposition = row["disposition"].as_str().unwrap_or("");
+        let claim_kind = row["claim_kind"].as_str().unwrap_or("");
+        let claim = short(row["claim"].as_str().unwrap_or(""), full);
+        let hash = row["target"].as_str().unwrap_or("");
+        let target = match row.get("trunk").and_then(serde_json::Value::as_str) {
+            Some(t) => format!("{t}:{}", short(hash, full)),
+            None => short(hash, full),
+        };
+        let mut line = format!("  {disposition:<15} {claim_kind:<6} {claim} -> {target}");
+        if let Some(status) = row.get("status").and_then(serde_json::Value::as_str) {
+            line.push_str(&format!("  [{status}]"));
+        }
+        if let Some(reason) = row.get("dangling").and_then(serde_json::Value::as_str) {
+            line.push_str(&format!("  dangling: {reason}"));
+        }
+        if let Some(uri) = row.get("target_uri").and_then(serde_json::Value::as_str) {
+            line.push_str(&format!("  uri: {uri}"));
+        }
+        if let Some(heads) = row
+            .get("current_heads")
+            .and_then(serde_json::Value::as_array)
+        {
+            if !heads.is_empty() {
+                let listed = heads
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(|h| short(h, full))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                line.push_str(&format!("  heads: {listed}"));
+            }
+        }
+        println!("{line}");
+    }
+    Ok(EXIT_OK)
+}
+
 pub fn cmd_edges(
     root: Option<&str>,
     trunk: Option<&str>,

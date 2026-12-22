@@ -1677,31 +1677,7 @@ impl BonsaiServer {
             Ok(n) => n,
             Err(e) => return err(e),
         };
-        match self.with_contract(Some(&name), |c| {
-            let mut v = c.stale_evidence();
-            // Deleted vault files: only otherwise-current targets (a drifted
-            // target already has a stale row).
-            let gone = bonsai::ops::gone_rows(c.log(), &c.fold(None), &name);
-            if !gone.is_empty() {
-                if let Some(rows) = v.get_mut("rows").and_then(Value::as_array_mut) {
-                    rows.extend(gone);
-                    rows.sort_by(|a, b| {
-                        let ak = (
-                            a["claim_kind"].as_str().unwrap_or(""),
-                            a["claim"].as_str().unwrap_or(""),
-                            a["target"].as_str().unwrap_or(""),
-                        );
-                        let bk = (
-                            b["claim_kind"].as_str().unwrap_or(""),
-                            b["claim"].as_str().unwrap_or(""),
-                            b["target"].as_str().unwrap_or(""),
-                        );
-                        ak.cmp(&bk)
-                    });
-                }
-            }
-            ok(v)
-        }) {
+        match self.with_contract(Some(&name), |c| ok(c.stale_evidence_for(&name))) {
             Ok(s) => s,
             Err(e) => err(e),
         }

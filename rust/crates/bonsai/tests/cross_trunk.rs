@@ -1917,3 +1917,236 @@ fn trunk_prefixed_cite_spec_errors_are_clear_and_legacy_messages_preserved() {
     assert_eq!(code, 2, "err={err}");
     assert!(err.contains("expected HASH[:OFFSET[:LENGTH]]"), "err={err}");
 }
+
+// --------------------------------------------------- slice 4 quick wins
+
+#[test]
+fn cli_stale_evidence_json_text_full_and_empty() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let rig = Rig::new();
+    rig.set_xdg();
+
+    let mut other = rig.open_other();
+    let other_old = arrive(&mut other, "other old", Some("vault/o.md"), None);
+
+    let mut work = rig.open_work();
+    let local_old = arrive(&mut work, "local old", Some("vault/local.md"), None);
+    let gone_art = arrive(&mut work, "gone body", Some("vault/gone.md"), None);
+    let claim = add_belief(&mut work, "stale belief");
+    // Links/cites made while their targets were current; later supersession
+    // makes them stale (local and foreign alike).
+    add_link(&mut work, &claim, local(&local_old, 0, 5), "supports");
+    add_link(
+        &mut work,
+        &claim,
+        foreign(&other_old, 0, 5, "other"),
+        "supports",
+    );
+    let missing_hash = "b".repeat(64);
+    add_link(
+        &mut work,
+        &claim,
+        foreign(&missing_hash, 0, 4, "missing"),
+        "supports",
+    );
+    add_link(&mut work, &claim, local(&gone_art, 0, 4), "supports");
+    let fact_id = claim_id("stale.local.fact");
+    accept(
+        &mut work,
+        &json!({
+            "type": "fact-added",
+            "payload": {
+                "claim": "stale.local.fact",
+                "kind": "value",
+                "value": 1,
+                "cites": [
+                    local(&local_old, 0, 5).to_pointer(),
+                    foreign(&other_old, 0, 5, "other").to_pointer(),
+                ],
+            }
+        }),
+        "human",
+    );
+
+    // Drift both cited heads after the links/cites landed.
+    let local_new = arrive(&mut work, "local new", None, Some(&local_old));
+    let other_new = arrive(
+        &mut other,
+        "other new",
+        Some("vault/o.md"),
+        Some(&other_old),
+    );
+    drop(work);
+    drop(other);
+
+    // JSON matches the shared facade/MCP document exactly.
+    let (code, out, err) = rig.run(&["--trunk", "work", "stale-evidence", "--json"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let cli_json: Value = serde_json::from_str(out.trim()).unwrap();
+    let facade = rig.open_work().stale_evidence_for("work");
+    assert_eq!(cli_json, facade, "CLI JSON drifted from facade: {cli_json}");
+
+    let rows = cli_json["rows"].as_array().unwrap();
+    let find_row = |row_claim: &str, target: &str, trunk: Option<&str>| -> &Value {
+        rows.iter()
+            .find(|r| {
+                r["claim"] == row_claim
+                    && r["target"] == target
+                    && r.get("trunk").and_then(Value::as_str) == trunk
+            })
+            .unwrap_or_else(|| panic!("missing row {row_claim}/{target}/{trunk:?}: {cli_json}"))
+    };
+    let foreign_stale = find_row(&claim, &other_old, Some("other"));
+    assert_eq!(foreign_stale["status"], "drifted-stale");
+    assert_eq!(foreign_stale["disposition"], "re-cite");
+    assert_eq!(foreign_stale["current_heads"], json!([other_new.clone()]));
+    let dangling = find_row(&claim, &missing_hash, Some("missing"));
+    assert_eq!(dangling["status"], "dangling");
+    assert_eq!(dangling["dangling"], "store-missing");
+    let local_stale = find_row(&claim, &local_old, None);
+    assert_eq!(local_stale["disposition"], "re-cite");
+    assert_eq!(local_stale["current_heads"], json!([local_new.clone()]));
+    let gone = find_row(&claim, &gone_art, None);
+    assert_eq!(gone["disposition"], "file-gone");
+    let fact_foreign = find_row(&fact_id, &other_old, Some("other"));
+    assert_eq!(fact_foreign["claim_kind"], "fact");
+    assert_eq!(fact_foreign["status"], "drifted-stale");
+    let fact_local = find_row(&fact_id, &local_old, None);
+    assert_eq!(fact_local["disposition"], "fact-replaced");
+
+    // Text mode: foreign targets carry `trunk:short`; default truncates.
+    let (code, text, err) = rig.run(&["--trunk", "work", "stale-evidence"]);
+    assert_eq!(code, 0, "text={text} err={err}");
+    assert!(
+        text.starts_with(&format!("stale evidence ({})", rows.len())),
+        "text={text}"
+    );
+    let short_other = format!("other:{}", &other_old[..12]);
+    let short_missing = format!("missing:{}", &missing_hash[..12]);
+    assert!(text.contains(&short_other), "text={text}");
+    assert!(text.contains(&short_missing), "text={text}");
+    assert!(text.contains("drifted-stale"), "text={text}");
+    assert!(text.contains("dangling: store-missing"), "text={text}");
+    assert!(text.contains("file-gone"), "text={text}");
+    assert!(text.contains("fact-replaced"), "text={text}");
+    assert!(
+        !text.contains(&other_old),
+        "default text was not truncated: {text}"
+    );
+
+    // --full expands hashes.
+    let (code, full_text, err) = rig.run(&["--trunk", "work", "stale-evidence", "--full"]);
+    assert_eq!(code, 0, "text={full_text} err={err}");
+    assert!(
+        full_text.contains(&format!("other:{other_old}")),
+        "text={full_text}"
+    );
+    assert!(
+        full_text.contains(&format!("missing:{missing_hash}")),
+        "text={full_text}"
+    );
+
+    // Empty worklist: not an error.
+    let empty = Rig::new();
+    let (code, out, err) = empty.run(&["--trunk", "work", "stale-evidence"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert!(out.contains("no stale evidence"), "out={out}");
+    let (code, out, err) = empty.run(&["--trunk", "work", "stale-evidence", "--json"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let empty_json: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(empty_json["rows"], json!([]));
+
+    // Unknown Trunk uses the usual CLI error path (usage exit).
+    let (code, _, err) = rig.run(&["--trunk", "nope", "stale-evidence"]);
+    assert_eq!(code, 2, "err={err}");
+    assert!(err.contains("no Trunk named"), "err={err}");
+}
+
+#[test]
+fn cli_text_views_name_foreign_target_trunk() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let rig = Rig::new();
+    rig.set_xdg();
+
+    let mut other = rig.open_other();
+    let other_art = arrive(&mut other, "other evidence", Some("vault/o.md"), None);
+    drop(other);
+    let mut work = rig.open_work();
+    let local_art = arrive(&mut work, "local evidence", None, None);
+    let belief = add_belief(&mut work, "which trunk grounds this");
+    add_link(
+        &mut work,
+        &belief,
+        foreign(&other_art, 0, 5, "other"),
+        "supports",
+    );
+    add_link(&mut work, &belief, local(&local_art, 0, 5), "supports");
+    accept(
+        &mut work,
+        &json!({
+            "type": "fact-added",
+            "payload": {
+                "claim": "view.links.fact",
+                "kind": "value",
+                "value": 1,
+                "cites": [
+                    foreign(&other_art, 0, 5, "other").to_pointer(),
+                    local(&local_art, 0, 5).to_pointer(),
+                ],
+            }
+        }),
+        "human",
+    );
+    drop(work);
+
+    let short_other = format!("other:{}", &other_art[..12]);
+    let short_local = &local_art[..12];
+
+    // belief view: foreign link target names its Trunk; local stays bare.
+    let (code, text, err) = rig.run(&["--trunk", "work", "view", &belief]);
+    assert_eq!(code, 0, "text={text} err={err}");
+    assert!(text.contains(&short_other), "text={text}");
+    assert!(text.contains("[external]"), "text={text}");
+    assert!(
+        text.contains(&format!("-> {short_local}  [artifact]")),
+        "local link line changed: {text}"
+    );
+    assert!(!text.contains("work:"), "text={text}");
+    let (code, full_text, err) = rig.run(&["--trunk", "work", "view", &belief, "--full"]);
+    assert_eq!(code, 0, "text={full_text} err={err}");
+    assert!(
+        full_text.contains(&format!("other:{other_art}")),
+        "text={full_text}"
+    );
+
+    // fold view links list.
+    let (code, fold_text, err) = rig.run(&["--trunk", "work", "fold"]);
+    assert_eq!(code, 0, "text={fold_text} err={err}");
+    assert!(fold_text.contains(&short_other), "text={fold_text}");
+    assert!(
+        fold_text.contains(&format!("-> {short_local}  [artifact]")),
+        "local fold line changed: {fold_text}"
+    );
+    let (code, fold_full, err) = rig.run(&["--trunk", "work", "fold", "--full"]);
+    assert_eq!(code, 0, "text={fold_full} err={err}");
+    assert!(
+        fold_full.contains(&format!("other:{other_art}")),
+        "text={fold_full}"
+    );
+
+    // fact view: cites line names the cited Trunk on the foreign span.
+    let fact_id = claim_id("view.links.fact");
+    let (code, fact_text, err) = rig.run(&["--trunk", "work", "view", &fact_id]);
+    assert_eq!(code, 0, "text={fact_text} err={err}");
+    assert!(fact_text.contains(&short_other), "text={fact_text}");
+    assert!(
+        fact_text.contains(&format!("{short_local} [0..5)")),
+        "local cite line changed: {fact_text}"
+    );
+    let (code, fact_full, err) = rig.run(&["--trunk", "work", "view", &fact_id, "--full"]);
+    assert_eq!(code, 0, "text={fact_full} err={err}");
+    assert!(
+        fact_full.contains(&format!("other:{other_art}")),
+        "text={fact_full}"
+    );
+}

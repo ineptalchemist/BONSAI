@@ -115,6 +115,21 @@ pub fn link_target_label(folded: &Fold, link: &Link) -> &'static str {
     }
 }
 
+/// Display form of a link/cite target: `trunk:short(hash)` for a foreign
+/// pointer, plain `short(hash)` for a local one (byte-identical to the old
+/// local output).
+fn short_target(span: &Span, full: bool) -> String {
+    if !span.is_local() {
+        format!(
+            "{}:{}",
+            span.trunk.as_deref().unwrap_or(""),
+            short(&span.hash, full)
+        )
+    } else {
+        short(&span.hash, full)
+    }
+}
+
 pub fn provenance_label(folded: &Fold, prov: Option<&Provenance>) -> String {
     let Some(prov) = prov else {
         return "unknown provenance".to_string();
@@ -438,7 +453,7 @@ pub fn format_fold(folded: &Fold, contract: &Contract, full: bool) -> String {
                 "  {:<12} {} -> {}  [{}]",
                 link.relation.as_str(),
                 short(&link.claim, full),
-                short(&link.target.hash, full),
+                short_target(&link.target, full),
                 link_target_label(folded, link)
             ));
         }
@@ -1423,7 +1438,7 @@ pub fn belief_text(
         lines.push(format!(
             "    {:<12} -> {}  [{}]  {span}  \"{}\"",
             link.relation.as_str(),
-            short(&link.target.hash, full),
+            short_target(&link.target, full),
             link_target_label(folded, link),
             span_text(
                 contract,
@@ -1626,7 +1641,7 @@ pub fn fact_text(
         for span in cites {
             lines.push(format!(
                 "    {} [{}..{})  \"{}\"",
-                short(&span.hash, full),
+                short_target(span, full),
                 span.offset,
                 span.offset + span.length,
                 span_text(contract, resolver, span, ResolveContext::FactCite, 120)
@@ -1649,7 +1664,7 @@ pub fn fact_text(
             lines.push(format!(
                 "    {:<12} -> {}  [{}]  {span}  \"{}\"",
                 link.relation.as_str(),
-                short(&link.target.hash, full),
+                short_target(&link.target, full),
                 link_target_label(folded, link),
                 span_text(
                     contract,

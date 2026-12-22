@@ -392,6 +392,34 @@ impl Contract {
         report
     }
 
+    /// The full stale-evidence worklist for a Trunk: the local projection plus
+    /// foreign-pointer rows (`stale_evidence`) plus deleted-vault rows
+    /// (`gone_rows`), sorted by `(claim_kind, claim, target)`. Shared by MCP and
+    /// the CLI so their JSON cannot drift.
+    pub fn stale_evidence_for(&self, trunk: &str) -> Value {
+        let mut report = self.stale_evidence();
+        let gone = crate::ops::gone_rows(self.log(), &self.fold(None), trunk);
+        if !gone.is_empty() {
+            if let Some(rows) = report.get_mut("rows").and_then(Value::as_array_mut) {
+                rows.extend(gone);
+                rows.sort_by(|a, b| {
+                    let ak = (
+                        a["claim_kind"].as_str().unwrap_or(""),
+                        a["claim"].as_str().unwrap_or(""),
+                        a["target"].as_str().unwrap_or(""),
+                    );
+                    let bk = (
+                        b["claim_kind"].as_str().unwrap_or(""),
+                        b["claim"].as_str().unwrap_or(""),
+                        b["target"].as_str().unwrap_or(""),
+                    );
+                    ak.cmp(&bk)
+                });
+            }
+        }
+        report
+    }
+
     /// Foreign link/fact-cite rows whose resolution status is not `resolved`.
     fn cross_stale_rows(&self, folded: &Fold, resolver: &CrossResolver) -> Vec<Value> {
         let mut rows: Vec<Value> = Vec::new();
