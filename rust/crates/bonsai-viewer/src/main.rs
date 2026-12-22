@@ -758,8 +758,8 @@ fn api_content(
         let registry: &TrunkRegistry = match &state.registry {
             Some(registry) => registry,
             None => {
-                loaded = TrunkRegistry::load(None)
-                    .map_err(|e| ContentError::BadRequest(e.to_string()))?;
+                loaded =
+                    TrunkRegistry::load(None).map_err(|e| ContentError::NotFound(e.to_string()))?;
                 &loaded
             }
         };
@@ -887,6 +887,9 @@ fn external_json(resolver: &CrossResolver, source: &str, digest: &str) -> Result
         "digest": digest,
         "status": res.status.as_str(),
     });
+    if res.is_withdrawn() {
+        value["withdrawn"] = json!(true);
+    }
     if res.status == bonsai::cross::CrossStatus::Dangling {
         value["dangling"] = json!(res
             .dangling
@@ -1373,6 +1376,7 @@ mod tests {
         assert_eq!(drifted["status"], "drifted-stale");
         assert_eq!(drifted["current_heads"], json!([new]));
         assert!(drifted["detail"].as_str().unwrap().contains("superseded"));
+        assert!(drifted.get("withdrawn").is_none(), "{drifted}");
         assert!(drifted["excerpt"]
             .as_str()
             .unwrap()
@@ -1383,10 +1387,16 @@ mod tests {
         // never present in the cited fold is target-dead.
         let withdrawn_res = call("other", &withdrawn).unwrap();
         assert_eq!(withdrawn_res["status"], "drifted-stale");
+        assert_eq!(withdrawn_res["withdrawn"], true);
+        assert!(
+            withdrawn_res.get("current_heads").is_none(),
+            "{withdrawn_res}"
+        );
         assert!(withdrawn_res["detail"]
             .as_str()
             .unwrap()
             .contains("withdrawn"));
+        assert!(resolved.get("withdrawn").is_none(), "{resolved}");
         let dead = call("other", &"a".repeat(64)).unwrap();
         assert_eq!(dead["status"], "target-dead");
         assert!(dead["detail"].as_str().unwrap().contains("not a live"));
@@ -1539,6 +1549,27 @@ mod tests {
         assert!(js.contains("'marked (' + level + ')'"));
         assert!(js.contains("escapeHtml(data.detail)"));
         assert!(js.contains("meta.outerHTML = renderNodeMeta(node, data);"));
+        assert!(js.contains(
+            "const EXTERNAL_STATUSES = ['resolved', 'drifted-stale', 'target-dead', 'dangling'];"
+        ));
+        assert!(js.contains("function externalStatusClass(status)"));
+        assert!(js.contains("externalStatusClass(data.status)"));
+        assert!(!js.contains("'ext-status-' + data.status"));
+        assert!(js.contains("Array.isArray(data.current_heads) && data.current_heads.length > 0"));
+        // The external branch never falls back to a local-only fetch, and it
+        // has a withdrawn placeholder that short-circuits content rendering.
+        let ext_start = js
+            .find("async function applyExternalDetail")
+            .expect("applyExternalDetail in app.js");
+        let ext_end = js[ext_start..]
+            .find("\nfunction ")
+            .map(|i| ext_start + i)
+            .unwrap_or(js.len());
+        let ext = &js[ext_start..ext_end];
+        assert!(ext.contains("await fetchContent(node.digest, node.trunk);"));
+        assert!(!ext.contains("fetchContent(node.digest)"));
+        assert!(ext.contains("data.withdrawn"));
+        assert!(ext.contains("(cross-Trunk target was withdrawn in "));
     }
 
     fn http_get(state: &Arc<State>, target: &str) -> (String, String) {

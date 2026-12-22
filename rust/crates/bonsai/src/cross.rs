@@ -25,6 +25,10 @@ use serde_json::{json, Value};
 use crate::query::{head_digest, live_arrivals_by_uri};
 use crate::Contract;
 
+/// Detail text the resolver sets when a foreign target was once arrived or
+/// believed in the cited Trunk but has since been withdrawn.
+pub const WITHDRAWN_DETAIL: &str = "target is not current (withdrawn)";
+
 /// Why a foreign pointer could not be resolved to a readable cited store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DanglingReason {
@@ -138,6 +142,12 @@ pub struct Resolution {
 impl Resolution {
     pub fn is_marked_sensitive(&self) -> bool {
         self.sensitivity.is_some()
+    }
+
+    /// Whether the target exists in the cited Trunk but was withdrawn
+    /// (reported as drifted-stale with [`WITHDRAWN_DETAIL`]).
+    pub fn is_withdrawn(&self) -> bool {
+        self.status == CrossStatus::DriftedStale && self.detail.as_deref() == Some(WITHDRAWN_DETAIL)
     }
 
     /// A clear placeholder for a foreign target that cannot be excerpted.
@@ -590,7 +600,7 @@ impl CrossResolver {
                 offset: span.offset,
                 length: span.length,
                 dangling: None,
-                detail: Some("target is not current (withdrawn)".to_string()),
+                detail: Some(WITHDRAWN_DETAIL.to_string()),
                 target_kind,
                 target_uri,
                 current_heads: heads,
@@ -844,5 +854,42 @@ fn span_excerpt(data: &[u8], limit: usize) -> String {
         format!("{}...", text.chars().take(limit).collect::<String>())
     } else {
         text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn resolution(status: CrossStatus, detail: Option<&str>) -> Resolution {
+        Resolution {
+            status,
+            trunk: "other".to_string(),
+            hash: "a".repeat(64),
+            offset: 0,
+            length: 4,
+            dangling: None,
+            detail: detail.map(str::to_string),
+            target_kind: Some("artifact"),
+            target_uri: None,
+            current_heads: Vec::new(),
+            excerpt: None,
+            sensitivity: None,
+            span_readable: true,
+        }
+    }
+
+    #[test]
+    fn is_withdrawn_requires_drifted_stale_and_withdrawn_detail() {
+        assert!(resolution(CrossStatus::DriftedStale, Some(WITHDRAWN_DETAIL)).is_withdrawn());
+        assert!(!resolution(
+            CrossStatus::DriftedStale,
+            Some("target is not current (superseded)")
+        )
+        .is_withdrawn());
+        assert!(!resolution(CrossStatus::DriftedStale, None).is_withdrawn());
+        assert!(!resolution(CrossStatus::TargetDead, Some(WITHDRAWN_DETAIL)).is_withdrawn());
+        assert!(!resolution(CrossStatus::Resolved, None).is_withdrawn());
+        assert!(!resolution(CrossStatus::Dangling, Some(WITHDRAWN_DETAIL)).is_withdrawn());
     }
 }

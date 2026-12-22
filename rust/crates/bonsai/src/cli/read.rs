@@ -735,19 +735,58 @@ pub fn cmd_check(
     Ok(if failing { EXIT_REFUSED } else { EXIT_OK })
 }
 
+/// The canonical registered Trunk whose store path equals `root`, or an empty
+/// name when zero or multiple registered Trunks match (or the path cannot be
+/// canonicalized). Used by `stale-evidence --root` so a vault gone-row check
+/// never falls back to an unrelated registry `current` Trunk.
+fn trunk_for_store_root(root: &std::path::Path) -> String {
+    let Ok(registry) = super::common::registry() else {
+        return String::new();
+    };
+    let Ok(root_canon) = std::fs::canonicalize(root) else {
+        return String::new();
+    };
+    let mut matches: Vec<String> = registry
+        .trunks
+        .iter()
+        .filter(|(_, path)| {
+            std::fs::canonicalize(path)
+                .map(|path_canon| path_canon == root_canon)
+                .unwrap_or(false)
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+    if matches.len() == 1 {
+        matches.pop().unwrap_or_default()
+    } else {
+        String::new()
+    }
+}
+
 pub fn cmd_stale_evidence(
     root: Option<&str>,
     trunk: Option<&str>,
     json: bool,
     full: bool,
 ) -> Result<i32, CliError> {
-    let contract = open(&store_root(root, trunk)?);
-    let trunk_name = trunk
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| std::env::var("BONSAI_TRUNK").ok().filter(|s| !s.is_empty()))
-        .or_else(|| super::common::registry().ok().and_then(|r| r.current))
-        .unwrap_or_default();
+    let store = store_root(root, trunk)?;
+    let contract = open(&store);
+    let trunk_name = if root.is_some() {
+        // `--root` names a store directly (and cannot be combined with
+        // `--trunk`): BONSAI_TRUNK still wins, otherwise match the store path
+        // against registered Trunks. Never fall back to `registry.current`.
+        std::env::var("BONSAI_TRUNK")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| trunk_for_store_root(&store))
+    } else {
+        trunk
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| std::env::var("BONSAI_TRUNK").ok().filter(|s| !s.is_empty()))
+            .or_else(|| super::common::registry().ok().and_then(|r| r.current))
+            .unwrap_or_default()
+    };
     let report = contract.stale_evidence_for(&trunk_name);
     if json {
         println!("{}", dumps(&report));

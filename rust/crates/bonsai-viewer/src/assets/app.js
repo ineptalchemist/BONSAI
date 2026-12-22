@@ -833,6 +833,13 @@ function externalSensitivityLabel(sensitivity) {
   return level ? 'marked (' + level + ')' : 'marked';
 }
 
+// Only the four resolver statuses may enter a CSS class name; anything else
+// falls back to a neutral class instead of interpolating data.status.
+const EXTERNAL_STATUSES = ['resolved', 'drifted-stale', 'target-dead', 'dangling'];
+function externalStatusClass(status) {
+  return EXTERNAL_STATUSES.includes(status) ? 'ext-status-' + status : 'ext-status-unknown';
+}
+
 /// Resolve a foreign node once per selection. Content is fetched only for a
 /// resolved/drifted-stale target, and always from the cited Trunk.
 async function loadExternalDetail(node, token) {
@@ -859,11 +866,12 @@ async function loadExternalDetail(node, token) {
 }
 
 async function applyExternalDetail(node, data, token) {
+  const statusClass = externalStatusClass(data.status);
   const statusBadge = document.getElementById('ext-status-badge');
   if (statusBadge) {
     statusBadge.hidden = false;
     statusBadge.textContent = data.status;
-    statusBadge.className = 'badge ext-status ext-status-' + data.status;
+    statusBadge.className = 'badge ext-status ' + statusClass;
   }
   const sensLabel = externalSensitivityLabel(data.sensitivity);
   if (sensLabel) {
@@ -878,19 +886,25 @@ async function applyExternalDetail(node, data, token) {
 
   const statusEl = document.getElementById('ext-status');
   if (statusEl) {
-    const parts = ['<span class="badge ext-status ext-status-' +
-      escapeHtml(data.status) + '">' + escapeHtml(data.status) + '</span>'];
+    const parts = ['<span class="badge ext-status ' + statusClass + '">' +
+      escapeHtml(data.status) + '</span>'];
     if (data.dangling) parts.push(' <span class="mono">' + escapeHtml(data.dangling) + '</span>');
     if (data.detail) parts.push(' — ' + escapeHtml(data.detail));
-    if (data.status === 'drifted-stale') {
+    if (data.status === 'drifted-stale' && Array.isArray(data.current_heads) && data.current_heads.length > 0) {
       parts.push(' — not the current head in ' + escapeHtml(node.trunk));
     }
     statusEl.innerHTML = parts.join('');
   }
   const excerptEl = document.getElementById('ext-excerpt');
-  if (excerptEl && data.excerpt) excerptEl.innerHTML = renderMarkdown(data.excerpt);
+  if (excerptEl && data.excerpt && !data.withdrawn) excerptEl.innerHTML = renderMarkdown(data.excerpt);
 
   const box = document.getElementById('content-box');
+  if (data.withdrawn) {
+    if (box) {
+      box.innerHTML = '<p>(cross-Trunk target was withdrawn in ' + escapeHtml(node.trunk) + ')</p>';
+    }
+    return;
+  }
   if (data.status !== 'resolved' && data.status !== 'drifted-stale') {
     if (box) {
       const reason = data.detail || data.dangling || data.status;

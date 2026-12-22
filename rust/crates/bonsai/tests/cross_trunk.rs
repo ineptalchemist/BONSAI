@@ -2101,6 +2101,79 @@ fn cli_stale_evidence_json_text_full_and_empty() {
 }
 
 #[test]
+fn cli_stale_evidence_root_matches_registered_trunk_by_store_path() {
+    let rig = Rig::new();
+    fs::create_dir_all(&rig.vault).unwrap();
+    let tracked_file = rig.vault.join("tracked.md");
+    fs::write(&tracked_file, "tracked body").unwrap();
+
+    let mut work = rig.open_work();
+    let work_art = arrive(&mut work, "tracked body", Some("vault/tracked.md"), None);
+    let work_claim = add_belief(&mut work, "root tracked claim");
+    add_link(&mut work, &work_claim, local(&work_art, 0, 7), "supports");
+    drop(work);
+
+    // A separate, unregistered store with the same vault URI: if --root fell
+    // back to registry.current (`work`), it would report this target as
+    // file-gone using work's vault roots.
+    let unregistered = rig.base.join("unregistered");
+    let mut unreg = Contract::open(&unregistered);
+    let unreg_art = arrive(&mut unreg, "tracked body", Some("vault/tracked.md"), None);
+    let unreg_claim = add_belief(&mut unreg, "unregistered claim");
+    add_link(
+        &mut unreg,
+        &unreg_claim,
+        local(&unreg_art, 0, 7),
+        "supports",
+    );
+    drop(unreg);
+
+    fs::remove_file(&tracked_file).unwrap();
+
+    let gone_row = |report: &Value, claim: &str, target: &str| -> bool {
+        report["rows"].as_array().unwrap().iter().any(|r| {
+            r["claim"] == claim && r["target"] == target && r["disposition"] == "file-gone"
+        })
+    };
+
+    // --root <work store>: canonical path matches the registered `work` Trunk.
+    let (code, out, err) = rig.run(&[
+        "--root",
+        rig.work.to_str().unwrap(),
+        "stale-evidence",
+        "--json",
+    ]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let report: Value = serde_json::from_str(out.trim()).unwrap();
+    assert!(gone_row(&report, &work_claim, &work_art), "report={report}");
+
+    // --root <unregistered store>: zero registered matches -> no vault rows.
+    let (code, out, err) = rig.run(&[
+        "--root",
+        unregistered.to_str().unwrap(),
+        "stale-evidence",
+        "--json",
+    ]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let report: Value = serde_json::from_str(out.trim()).unwrap();
+    assert!(
+        !report["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["disposition"] == "file-gone"),
+        "unregistered root leaked registry-current vault rows: {report}"
+    );
+    assert!(!gone_row(&report, &unreg_claim, &unreg_art), "{report}");
+
+    // --trunk work stays unchanged.
+    let (code, out, err) = rig.run(&["--trunk", "work", "stale-evidence", "--json"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let report: Value = serde_json::from_str(out.trim()).unwrap();
+    assert!(gone_row(&report, &work_claim, &work_art), "report={report}");
+}
+
+#[test]
 fn cli_text_views_name_foreign_target_trunk() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let rig = Rig::new();
@@ -2463,6 +2536,86 @@ fn approve_refuses_queued_proposal_when_cited_trunk_not_citable() {
     rig.write_registry_citable(&[], json!({ "other": false }));
 
     let (code, out, err) = rig.run(&["--trunk", "work", "--author", "human", "approve", proposal]);
+    assert_eq!(code, 1, "out={out} err={err}");
+    assert!(
+        err.contains("refused (approval-lineage-stale)"),
+        "err={err}"
+    );
+    assert!(
+        err.contains("not citable") && err.contains("other"),
+        "err={err}"
+    );
+
+    let work = rig.open_work();
+    let accepted_content = work
+        .log()
+        .events()
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.event_type,
+                bonsai_substrate::events::EventType::Link
+                    | bonsai_substrate::events::EventType::FactAdded
+                    | bonsai_substrate::events::EventType::FactReplaced
+            )
+        })
+        .count();
+    assert_eq!(accepted_content, 0);
+    let refusals = work
+        .log()
+        .events()
+        .iter()
+        .filter(|e| {
+            e.event_type == bonsai_substrate::events::EventType::RejectedClaim
+                && e.payload.get("reason").and_then(Value::as_str)
+                    == Some(bonsai_substrate::events::RejectReason::ApprovalLineageStale.as_str())
+        })
+        .count();
+    assert_eq!(refusals, 1);
+    assert!(work.fold_json(None)["facts"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn approve_edit_refuses_queued_proposal_when_cited_trunk_not_citable() {
+    let rig = Rig::new();
+    let mut other = rig.open_other();
+    let target = arrive(&mut other, "edit queued body", None, None);
+    drop(other);
+    let mut work = rig.open_work();
+    add_belief(&mut work, "approve edit citable claim");
+    drop(work);
+
+    let (code, _, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "agent",
+        "fact",
+        "edited.citable",
+        "value",
+        "1",
+        "--cite",
+        &format!("other:{target}:0:6"),
+    ]);
+    assert_eq!(code, 1, "err={err}");
+    let proposals = pending_proposals(&rig);
+    assert_eq!(proposals.len(), 1);
+    let proposal = &proposals[0];
+
+    rig.write_registry_citable(&[], json!({ "other": false }));
+
+    let edit_path = rig.base.join("fact-edit.json");
+    fs::write(&edit_path, r#"{"value":2}"#).unwrap();
+    let (code, out, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "approve",
+        proposal,
+        "--edit",
+        edit_path.to_str().unwrap(),
+    ]);
     assert_eq!(code, 1, "out={out} err={err}");
     assert!(
         err.contains("refused (approval-lineage-stale)"),

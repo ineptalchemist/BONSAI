@@ -3181,6 +3181,55 @@ fn cross_trunk_aliases_canonicalize_writes_and_guard_citable() {
 }
 
 #[test]
+fn cross_trunk_citable_false_self_alias_canonicalizes_local() {
+    let env = CrossEnv::new();
+    let mut c = Client::new(&env.cfg, "human");
+    c.init();
+
+    let local_doc = arrive_ok(&mut c, "a", "local alias body", "vault/local.md");
+    let claim = believe_ok(&mut c, "a", "self alias citable claim");
+
+    // citable:false is set on the canonical name `a`; the alias resolves to
+    // the citing Trunk's own store, so writes canonicalize to local pointers.
+    env.write_registry_citable(&[], json!({ "a": false }));
+    env.set_aliases(json!({ "selfalias": "a" }));
+
+    let r = c.call(
+        "cite",
+        json!({ "trunk": "a", "claim": claim, "target": local_doc, "target_trunk": "selfalias" }),
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+    let r = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "selfalias.fact", "value": "1",
+                "cites": [format!("selfalias:{local_doc}:0:5")] }),
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+
+    let folded = Contract::open(&env.a).fold_json(None);
+    let link = folded["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["target"]["hash"] == local_doc.as_str())
+        .expect("self alias link");
+    let target = link["target"].as_object().unwrap();
+    assert_eq!(target.len(), 3, "target={target:?}");
+    assert!(!target.contains_key("trunk"));
+    let fact = folded["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["claim"] == "selfalias.fact")
+        .expect("self alias fact");
+    let cite = fact["cites"][0].as_object().unwrap();
+    assert_eq!(cite.len(), 3, "cite={cite:?}");
+    assert!(!cite.contains_key("trunk"));
+}
+
+#[test]
 fn cross_trunk_aliases_resolve_existing_pointers_in_reads() {
     let env = CrossEnv::new();
     let mut c = Client::new(&env.cfg, "human");

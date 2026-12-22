@@ -975,4 +975,36 @@ mod tests {
         assert_eq!(registry.remove_alias("old").as_deref(), Some("work"));
         assert!(registry.remove_alias("old").is_none());
     }
+
+    #[test]
+    fn remove_drops_citable_and_alias_keyed_by_name() {
+        let mut registry = TrunkRegistry::default();
+        registry.add("work".to_string(), PathBuf::from("/tmp/work"));
+        registry.add("other".to_string(), PathBuf::from("/tmp/other"));
+        registry.citable.insert("work".to_string(), false);
+        registry.citable.insert("other".to_string(), false);
+        registry
+            .aliases
+            .insert("old".to_string(), "work".to_string());
+        // Load forbids this shape, but remove must keep the invariant even if
+        // the map is edited directly.
+        registry
+            .aliases
+            .insert("work".to_string(), "other".to_string());
+
+        registry.remove("work");
+
+        assert!(!registry.citable.contains_key("work"));
+        assert_eq!(registry.citable.get("other"), Some(&false));
+        assert!(
+            registry.is_citable("work"),
+            "removed Trunk defaults to citable"
+        );
+        assert!(!registry.aliases.contains_key("work"));
+        assert_eq!(
+            registry.aliases.get("old").map(String::as_str),
+            Some("work"),
+            "inbound alias is left dangling"
+        );
+    }
 }
