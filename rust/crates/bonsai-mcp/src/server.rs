@@ -9,13 +9,18 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use bonsai::cross::{
+    cross_trunk_report, foreign_refs_in_event, CrossResolver, CrossStatus, Dangling, Resolution,
+    ResolveContext,
+};
+use bonsai::error::short;
 use bonsai::query::{
     approved_proposals, declined_proposals, embedded_event, embedded_payload, head_digest,
     live_arrivals_by_uri, proposals, resolve_item, resolve_ref, resolve_topic, Resolved,
 };
 use bonsai::{
-    is_canonical_number, membership_key, ActivityOpts, AppendResult, Contract, ContractFold,
-    SearchHit, TrunkRegistry,
+    is_canonical_number, is_digest, membership_key, valid_name, ActivityOpts, AppendResult,
+    Contract, ContractFold, SearchHit, Span, TrunkRegistry,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::schemars;
@@ -130,6 +135,9 @@ struct HistoryParams {
 struct VerifyParams {
     /// A Trunk name (default: BONSAI_TRUNK).
     trunk: Option<String>,
+    /// Also verify every cited foreign Trunk read-only (chain + blobs + cited
+    /// spans), adding a `cross_trunk` report field.
+    cross_trunk: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -199,8 +207,13 @@ struct FactParams {
     value: String,
     /// Required for `choice`.
     reason: Option<String>,
-    /// Evidence refs, each "HASH[:OFFSET[:LENGTH]]".
+    /// Evidence refs, each "[TRUNK:]HASH[:OFFSET[:LENGTH]]". A Trunk prefix
+    /// cites content in that registered Trunk (validated resolved/current and
+    /// sensitivity-gated); a same-store prefix canonicalizes to a local pointer.
     cites: Option<Vec<String>>,
+    /// Permit citing a target marked sensitive in a cited Trunk. Refused for
+    /// the stamped `agent` author.
+    allow_sensitive: Option<bool>,
     trunk: Option<String>,
 }
 
@@ -218,8 +231,13 @@ struct CiteParams {
     /// The claim id (belief/artifact/fact) being grounded.
     claim: String,
     /// The evidence: an artifact digest, or an exact source URI resolved to
-    /// the current head (a fork is an error listing the heads).
+    /// the current head (a fork is an error listing the heads). Resolved in
+    /// `target_trunk` when given, otherwise in the citing Trunk.
     target: String,
+    /// Cite evidence in another registered Trunk: `target` is resolved to a
+    /// digest/head there and spans are read from its CAS. A target resolving
+    /// to the citing Trunk's own store canonicalizes to a local pointer.
+    target_trunk: Option<String>,
     offset: Option<i64>,
     length: Option<i64>,
     /// "supports" (default) or "contradicts".
@@ -230,6 +248,9 @@ struct CiteParams {
     historical: Option<bool>,
     /// Why a historical cite is legitimate (recorded as the link's reasonText).
     reason_text: Option<String>,
+    /// Permit citing a target marked sensitive in a cited Trunk. Refused for
+    /// the stamped `agent` author.
+    allow_sensitive: Option<bool>,
     trunk: Option<String>,
 }
 
@@ -492,40 +513,174 @@ fn truncate_utf8(s: &str, cap: usize) -> &str {
     &s[..end]
 }
 
-fn cite_spec(c: &Contract, spec: &str) -> Result<Value, String> {
+#[derive(Debug, Clone)]
+struct CiteSpec {
+    trunk: Option<String>,
+    hash: String,
+    offset: i64,
+    length: Option<i64>,
+}
+
+/// Parse `[TRUNK:]HASH[:OFFSET[:LENGTH]]` (mirrors the CLI parser, with the
+/// tool's `bad cite` diagnostics). A 64-hex digest never contains `:`, so a
+/// non-digest leading segment before a digest is the Trunk prefix. Malformed
+/// specs without a Trunk prefix keep the legacy local-pointer diagnostics.
+fn parse_cite_spec(spec: &str) -> Result<CiteSpec, String> {
     let parts: Vec<&str> = spec.split(':').collect();
-    if parts.len() > 3 {
+    let first = parts.first().copied().unwrap_or("");
+    let (trunk, hash, offset_raw, length_raw) = if is_digest(first) {
+        if parts.len() > 3 {
+            return Err(format!(
+                "bad cite {spec:?} (expected HASH[:OFFSET[:LENGTH]])"
+            ));
+        }
+        (None, first, parts.get(1).copied(), parts.get(2).copied())
+    } else if parts.len() >= 2 && is_digest(parts[1]) {
+        let name = parts[0];
+        if !valid_name(name) {
+            return Err(format!(
+                "bad cite {spec:?} (invalid Trunk name {name:?}; expected TRUNK:HASH[:OFFSET[:LENGTH]])"
+            ));
+        }
+        if parts.len() > 4 {
+            return Err(format!(
+                "bad cite {spec:?} (expected TRUNK:HASH[:OFFSET[:LENGTH]])"
+            ));
+        }
+        (
+            Some(name.to_string()),
+            parts[1],
+            parts.get(2).copied(),
+            parts.get(3).copied(),
+        )
+    } else if parts.len() >= 2 && valid_name(first) && parts[1].trim().parse::<i64>().is_err() {
         return Err(format!(
-            "bad cite {spec:?} (expected HASH[:OFFSET[:LENGTH]])"
+            "bad cite {spec:?} (HASH must be a 64-character lowercase hex digest; expected TRUNK:HASH[:OFFSET[:LENGTH]])"
         ));
-    }
-    let offset = if parts.len() > 1 && !parts[1].is_empty() {
-        parts[1]
-            .trim()
-            .parse::<i64>()
-            .map_err(|_| format!("bad cite {spec:?} (offsets must be integers)"))?
+    } else {
+        if parts.len() > 3 {
+            return Err(format!(
+                "bad cite {spec:?} (expected HASH[:OFFSET[:LENGTH]])"
+            ));
+        }
+        (None, first, parts.get(1).copied(), parts.get(2).copied())
+    };
+    let offset = if let Some(raw) = offset_raw {
+        if raw.is_empty() {
+            0
+        } else {
+            raw.trim()
+                .parse::<i64>()
+                .map_err(|_| format!("bad cite {spec:?} (offsets must be integers)"))?
+        }
     } else {
         0
     };
-    let len = if parts.len() > 2 && !parts[2].is_empty() {
-        Some(
-            parts[2]
-                .trim()
-                .parse::<i64>()
-                .map_err(|_| format!("bad cite {spec:?} (offsets must be integers)"))?,
-        )
+    let length = if let Some(raw) = length_raw {
+        if raw.is_empty() {
+            None
+        } else {
+            Some(
+                raw.trim()
+                    .parse::<i64>()
+                    .map_err(|_| format!("bad cite {spec:?} (offsets must be integers)"))?,
+            )
+        }
     } else {
         None
     };
-    let length = match len {
+    Ok(CiteSpec {
+        trunk,
+        hash: hash.to_string(),
+        offset,
+        length,
+    })
+}
+
+fn cite_spec(c: &Contract, spec: &str) -> Result<Value, String> {
+    let parsed = parse_cite_spec(spec)?;
+    let length = match parsed.length {
         Some(l) => l,
         None => {
-            c.blob_size(parts[0])
-                .ok_or_else(|| format!("no blob {} in the CAS", parts[0]))? as i64
-                - offset
+            c.blob_size(&parsed.hash)
+                .ok_or_else(|| format!("no blob {} in the CAS", parsed.hash))? as i64
+                - parsed.offset
         }
     };
-    Ok(json!({ "hash": parts[0], "offset": offset, "length": length }))
+    Ok(json!({ "hash": parsed.hash, "offset": parsed.offset, "length": length }))
+}
+
+fn dangling_error(trunk: &str, dangling: &Dangling) -> String {
+    format!(
+        "Trunk {:?}: dangling: {} ({})",
+        trunk,
+        dangling.reason.as_str(),
+        dangling.detail
+    )
+}
+
+fn target_dead_span_error(trunk: &str, hash: &str) -> String {
+    format!(
+        "cross-Trunk target {} in Trunk {:?} is target-dead: span out of bounds",
+        short(hash, false),
+        trunk
+    )
+}
+
+fn resolution_error(trunk: &str, res: &Resolution) -> String {
+    let short_hash = short(&res.hash, false);
+    match res.status {
+        CrossStatus::Dangling => format!(
+            "Trunk {:?}: dangling: {} ({})",
+            trunk,
+            res.dangling
+                .map(|r| r.as_str())
+                .unwrap_or("access-denied"),
+            res.detail.as_deref().unwrap_or("")
+        ),
+        CrossStatus::DriftedStale => format!(
+            "cross-Trunk target {short_hash} in Trunk {:?} is drifted-stale: target is not current; re-cite a current head or pass historical + reason_text for a link",
+            trunk
+        ),
+        CrossStatus::TargetDead => format!(
+            "cross-Trunk target {short_hash} in Trunk {:?} is target-dead: {}",
+            trunk,
+            res.detail.as_deref().unwrap_or("target is not usable")
+        ),
+        CrossStatus::Resolved => String::new(),
+    }
+}
+
+fn sensitivity_error(trunk: &str, res: &Resolution) -> String {
+    format!(
+        "cross-Trunk target {} in Trunk {:?} is marked sensitive; pass allow_sensitive: true on cite or fact to override",
+        short(&res.hash, false),
+        trunk
+    )
+}
+
+/// Validate every foreign pointer in a prepared event against the resolver:
+/// it must be `resolved` and not marked sensitive unless `allow_sensitive`.
+/// An agent author may never pass `allow_sensitive`.
+fn validate_foreign_event(
+    event: &Value,
+    resolver: &CrossResolver,
+    author: &str,
+    allow_sensitive: bool,
+) -> Result<(), String> {
+    if allow_sensitive && author == "agent" {
+        return Err("an agent may never pass --allow-sensitive".to_string());
+    }
+    for (trunk, span, context) in foreign_refs_in_event(event) {
+        let res = resolver.resolve(&span, context);
+        if !res.status.is_resolved() {
+            return Err(resolution_error(&trunk, &res));
+        }
+        if res.is_marked_sensitive() && !allow_sensitive {
+            return Err(sensitivity_error(&trunk, &res));
+        }
+    }
+    Ok(())
 }
 
 /// Resolve a cite target: a 64-hex digest as-is, or an exact source URI to the
@@ -770,6 +925,15 @@ impl BonsaiServer {
             ));
         }
         Ok(name)
+    }
+
+    /// The registered store path of a Trunk (used for self-Trunk
+    /// canonicalization comparisons; no store is opened or created).
+    fn citing_root(&self, name: &str) -> Result<PathBuf, String> {
+        self.registry()?
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("no Trunk named {name:?}; run `bonsai climb` to list them"))
     }
 
     fn with_contract<T>(
@@ -1381,7 +1545,64 @@ impl BonsaiServer {
                         })
                         .cloned();
                     match found {
-                        Some(v) => ok(json!({ "type": "fact", "entry": v })),
+                        Some(mut v) => {
+                            let mut out = json!({ "type": "fact", "entry": v.clone() });
+                            // Foreign cites resolve read-only in their own Trunk
+                            // (excerpt or placeholder + status), never through this
+                            // Trunk's CAS. Local-only facts keep their old shape.
+                            let fact = folded.facts.values().find(|f| {
+                                f.claim_id == claim_id && f.kind.as_str() == kind.as_str()
+                            });
+                            if let Some(cites) = fact.and_then(|f| f.cites.as_ref()) {
+                                if cites.iter().any(|s| !s.is_local()) {
+                                    let resolver = CrossResolver::load_best_effort();
+                                    let rendered: Vec<Value> = cites
+                                        .iter()
+                                        .map(|span| {
+                                            let mut pointer = span.to_pointer();
+                                            if !span.is_local() {
+                                                let res = resolver
+                                                    .resolve(span, ResolveContext::FactCite);
+                                                let text = res
+                                                    .excerpt
+                                                    .clone()
+                                                    .unwrap_or_else(|| res.placeholder());
+                                                if let Value::Object(map) = &mut pointer {
+                                                    map.insert(
+                                                        "text".to_string(),
+                                                        Value::String(text),
+                                                    );
+                                                    map.insert(
+                                                        "status".to_string(),
+                                                        Value::String(
+                                                            res.status.as_str().to_string(),
+                                                        ),
+                                                    );
+                                                    if res.status == CrossStatus::Dangling {
+                                                        map.insert(
+                                                            "dangling".to_string(),
+                                                            Value::String(
+                                                                res.dangling
+                                                                    .map(|r| r.as_str())
+                                                                    .unwrap_or("access-denied")
+                                                                    .to_string(),
+                                                            ),
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                            pointer
+                                        })
+                                        .collect();
+                                    if let Value::Object(map) = &mut v {
+                                        map.insert("cites".to_string(), json!(rendered.clone()));
+                                    }
+                                    out["entry"] = v;
+                                    out["cites"] = json!(rendered);
+                                }
+                            }
+                            ok(out)
+                        }
                         None => err(format!(
                             "fact {}/{} not in the fold",
                             kind.as_str(),
@@ -1425,18 +1646,23 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Verify the hash chain and every stored blob against its digest — a cheap health check. Returns chain_ok, content_ok, the folded event count, and the head hash. `trunk` defaults to `BONSAI_TRUNK` unless passed."
+        description = "Verify the hash chain and every stored blob against its digest — a cheap health check. Returns chain_ok, content_ok, the folded event count, and the head hash. Set `cross_trunk: true` to also check every cited foreign Trunk read-only (chain, blobs, cited spans), adding a `cross_trunk` report `{trunks: {<name>: \"resolved\" | {dangling: <reason>} | {cited_verify_failed: <why>}}, ok}`; chain_ok/content_ok/events/head stay local. `trunk` defaults to `BONSAI_TRUNK` unless passed."
     )]
     fn verify(&self, Parameters(p): Parameters<VerifyParams>) -> String {
         match self.with_contract(p.trunk.as_deref(), |c| {
             let chain_ok = c.verify(false);
             let content_ok = chain_ok && c.verify(true);
-            ok(json!({
+            let mut out = json!({
                 "chain_ok": chain_ok,
                 "content_ok": content_ok,
                 "events": c.fold(None).seq,
                 "head": c.head_hash(),
-            }))
+            });
+            if p.cross_trunk.unwrap_or(false) {
+                let resolver = CrossResolver::load_best_effort();
+                out["cross_trunk"] = cross_trunk_report(c.log(), &resolver);
+            }
+            ok(out)
         }) {
             Ok(s) => s,
             Err(e) => err(e),
@@ -1787,7 +2013,16 @@ impl BonsaiServer {
         })
     }
 
-    fn prepare_fact(&self, c: &mut Contract, p: &FactParams) -> Result<Prepared, String> {
+    fn prepare_fact(
+        &self,
+        c: &mut Contract,
+        p: &FactParams,
+        citing_trunk: &str,
+    ) -> Result<Prepared, String> {
+        let allow_sensitive = p.allow_sensitive.unwrap_or(false);
+        if allow_sensitive && self.author == "agent" {
+            return Err("an agent may never pass --allow-sensitive".to_string());
+        }
         // Mirror the CLI's `fact` verb: membership and track facts have
         // dedicated writers (`file`; the watcher's system actor), so an agent
         // must not hand-build one with an arbitrary claim key.
@@ -1805,17 +2040,73 @@ impl BonsaiServer {
         if let Some(r) = &p.reason {
             payload["reasonText"] = json!(r);
         }
+        let mut maybe_resolver: Option<CrossResolver> = None;
         if let Some(cites) = &p.cites {
             let mut arr = Vec::new();
             for spec in cites {
-                arr.push(cite_spec(c, spec)?);
+                let parsed = parse_cite_spec(spec)?;
+                if let Some(trunk_name) = parsed.trunk.as_deref() {
+                    if maybe_resolver.is_none() {
+                        maybe_resolver = Some(CrossResolver::load_best_effort());
+                    }
+                    let resolver = maybe_resolver.as_ref().expect("resolver loaded");
+                    let root = self.citing_root(citing_trunk)?;
+                    let same_store = resolver
+                        .is_same_store_root(trunk_name, &root)
+                        .map_err(|d| dangling_error(trunk_name, &d))?;
+                    if same_store {
+                        // Self-Trunk canonicalization: local 3-key pointer.
+                        let length = match parsed.length {
+                            Some(length) => length,
+                            None => match c.blob_size(&parsed.hash) {
+                                Some(sz) => sz as i64 - parsed.offset,
+                                None => return Err(format!("no blob {} in the CAS", parsed.hash)),
+                            },
+                        };
+                        arr.push(json!({
+                            "hash": parsed.hash,
+                            "offset": parsed.offset,
+                            "length": length,
+                        }));
+                    } else {
+                        let offset_u = usize::try_from(parsed.offset)
+                            .map_err(|_| target_dead_span_error(trunk_name, &parsed.hash))?;
+                        let length_i = match parsed.length {
+                            Some(length) => length,
+                            None => match resolver
+                                .blob_size(trunk_name, &parsed.hash)
+                                .map_err(|d| dangling_error(trunk_name, &d))?
+                            {
+                                Some(size) => size as i64 - parsed.offset,
+                                None => 0,
+                            },
+                        };
+                        if length_i < 0 {
+                            return Err(target_dead_span_error(trunk_name, &parsed.hash));
+                        }
+                        let span = Span::foreign(
+                            parsed.hash.clone(),
+                            offset_u,
+                            length_i as usize,
+                            trunk_name.to_string(),
+                        )
+                        .map_err(|e| format!("Trunk {:?}: {}", trunk_name, e))?;
+                        arr.push(span.to_pointer());
+                    }
+                } else {
+                    arr.push(cite_spec(c, spec)?);
+                }
             }
             if !arr.is_empty() {
                 payload["cites"] = Value::Array(arr);
             }
         }
+        let event = json!({ "type": "fact-added", "payload": payload });
+        if let Some(resolver) = &maybe_resolver {
+            validate_foreign_event(&event, resolver, &self.author, allow_sensitive)?;
+        }
         Ok(Prepared {
-            event: json!({ "type": "fact-added", "payload": payload }),
+            event,
             extra: None,
             schema_gated: true,
         })
@@ -1839,7 +2130,16 @@ impl BonsaiServer {
         })
     }
 
-    fn prepare_cite(&self, c: &mut Contract, p: &CiteParams) -> Result<Prepared, String> {
+    fn prepare_cite(
+        &self,
+        c: &mut Contract,
+        p: &CiteParams,
+        citing_trunk: &str,
+    ) -> Result<Prepared, String> {
+        let allow_sensitive = p.allow_sensitive.unwrap_or(false);
+        if allow_sensitive && self.author == "agent" {
+            return Err("an agent may never pass --allow-sensitive".to_string());
+        }
         let historical = p.historical.unwrap_or(false);
         let reason_ok = p
             .reason_text
@@ -1852,27 +2152,78 @@ impl BonsaiServer {
         if !historical && p.reason_text.is_some() {
             return Err("reason_text is only valid with historical: true".to_string());
         }
-        let target = resolve_cite_target(c, &p.target)?;
         let offset = p.offset.unwrap_or(0);
-        let length = match p.length {
-            Some(l) => l,
-            None => match c.blob_size(&target) {
-                Some(sz) => sz as i64 - offset,
-                None => return Err(format!("no blob {} in the CAS", target)),
-            },
-        };
         let relation = p.relation.clone().unwrap_or_else(|| "supports".to_string());
+        let mut maybe_resolver: Option<CrossResolver> = None;
+        let target_pointer;
+        if let Some(trunk_name) = p.target_trunk.as_deref() {
+            let resolver = CrossResolver::load_best_effort();
+            let root = self.citing_root(citing_trunk)?;
+            let same_store = resolver
+                .is_same_store_root(trunk_name, &root)
+                .map_err(|d| dangling_error(trunk_name, &d))?;
+            if same_store {
+                // Self-Trunk canonicalization: local 3-key pointer.
+                let target = resolve_cite_target(c, &p.target)?;
+                let length = match p.length {
+                    Some(l) => l,
+                    None => match c.blob_size(&target) {
+                        Some(sz) => sz as i64 - offset,
+                        None => return Err(format!("no blob {} in the CAS", target)),
+                    },
+                };
+                target_pointer = json!({ "hash": target, "offset": offset, "length": length });
+            } else {
+                let digest = resolver
+                    .resolve_target_digest(trunk_name, &p.target)
+                    .map_err(|e| format!("Trunk {:?}: {}", trunk_name, e))?;
+                let offset_u = usize::try_from(offset)
+                    .map_err(|_| target_dead_span_error(trunk_name, &digest))?;
+                let length_i = match p.length {
+                    Some(length) => length,
+                    None => match resolver
+                        .blob_size(trunk_name, &digest)
+                        .map_err(|d| dangling_error(trunk_name, &d))?
+                    {
+                        Some(size) => size as i64 - offset,
+                        None => 0,
+                    },
+                };
+                if length_i < 0 {
+                    return Err(target_dead_span_error(trunk_name, &digest));
+                }
+                let span =
+                    Span::foreign(digest, offset_u, length_i as usize, trunk_name.to_string())
+                        .map_err(|e| format!("Trunk {:?}: {}", trunk_name, e))?;
+                target_pointer = span.to_pointer();
+            }
+            maybe_resolver = Some(resolver);
+        } else {
+            let target = resolve_cite_target(c, &p.target)?;
+            let length = match p.length {
+                Some(l) => l,
+                None => match c.blob_size(&target) {
+                    Some(sz) => sz as i64 - offset,
+                    None => return Err(format!("no blob {} in the CAS", target)),
+                },
+            };
+            target_pointer = json!({ "hash": target, "offset": offset, "length": length });
+        }
         let mut payload = json!({
             "claim": p.claim,
-            "target": { "hash": target, "offset": offset, "length": length },
+            "target": target_pointer,
             "relation": relation,
         });
         if historical {
             payload["historical"] = json!(true);
             payload["reasonText"] = json!(p.reason_text.clone().unwrap_or_default());
         }
+        let event = json!({ "type": "link", "payload": payload });
+        if let Some(resolver) = &maybe_resolver {
+            validate_foreign_event(&event, resolver, &self.author, allow_sensitive)?;
+        }
         Ok(Prepared {
-            event: json!({ "type": "link", "payload": payload }),
+            event,
             extra: None,
             schema_gated: true,
         })
@@ -1911,6 +2262,7 @@ impl BonsaiServer {
         c: &mut Contract,
         tool: &str,
         args: &Value,
+        citing_trunk: &str,
     ) -> Result<Prepared, String> {
         fn parse<T: serde::de::DeserializeOwned>(tool: &str, args: &Value) -> Result<T, String> {
             serde_json::from_value(args.clone())
@@ -1920,9 +2272,9 @@ impl BonsaiServer {
             "topic" => Ok(self.prepare_topic(c, &parse(tool, args)?)),
             "arrive" => self.prepare_arrive(c, &parse(tool, args)?),
             "believe" => self.prepare_believe(c, &parse(tool, args)?),
-            "fact" => self.prepare_fact(c, &parse(tool, args)?),
+            "fact" => self.prepare_fact(c, &parse(tool, args)?, citing_trunk),
             "file" => self.prepare_file(c, &parse(tool, args)?),
-            "cite" => self.prepare_cite(c, &parse(tool, args)?),
+            "cite" => self.prepare_cite(c, &parse(tool, args)?, citing_trunk),
             "edge" => self.prepare_edge(c, &parse(tool, args)?),
             "withdraw" => self.prepare_withdraw(c, &parse(tool, args)?),
             other => Err(format!(
@@ -1994,14 +2346,14 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Add a keyed fact (kind: value/choice/name). value requires a cite; choice requires a reason. Use `file` for membership facts and let the watcher write track facts. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval."
+        description = "Add a keyed fact (kind: value/choice/name). value requires a cite; choice requires a reason. Each `cites` entry is `[TRUNK:]HASH[:OFFSET[:LENGTH]]`; a Trunk prefix cites content in that registered Trunk (validated resolved/current, length from its CAS, and sensitivity-gated unless `allow_sensitive: true`, which agents may never pass; a same-store prefix canonicalizes to a local pointer). Use `file` for membership facts and let the watcher write track facts. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval."
     )]
     fn fact(&self, Parameters(p): Parameters<FactParams>) -> String {
         let name = match self.trunk_name(p.trunk.as_deref()) {
             Ok(n) => n,
             Err(e) => return err(e),
         };
-        match self.with_contract(Some(&name), |c| match self.prepare_fact(c, &p) {
+        match self.with_contract(Some(&name), |c| match self.prepare_fact(c, &p, &name) {
             Ok(prep) => self.commit(&name, c, prep),
             Err(e) => err(e),
         }) {
@@ -2028,14 +2380,14 @@ impl BonsaiServer {
     }
 
     #[tool(
-        description = "Ground a claim in a span of an artifact (supports/contradicts). Defaults to the whole blob. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval."
+        description = "Ground a claim in a span of an artifact (supports/contradicts). Defaults to the whole blob. Pass `target_trunk` to cite evidence in another registered Trunk: `target` may be a digest or an exact source URI resolved to that Trunk's current head (a fork is an error), the span length comes from its CAS, and the target must resolve (not drifted-stale/target-dead/dangling) and not be marked sensitive unless `allow_sensitive: true` (agents may never pass it). A target resolving to the citing Trunk's own store canonicalizes to a local pointer. A refusal is not an error — the result carries `accepted:false` plus a `proposal` hash when queued for human approval."
     )]
     fn cite(&self, Parameters(p): Parameters<CiteParams>) -> String {
         let name = match self.trunk_name(p.trunk.as_deref()) {
             Ok(n) => n,
             Err(e) => return err(e),
         };
-        match self.with_contract(Some(&name), |c| match self.prepare_cite(c, &p) {
+        match self.with_contract(Some(&name), |c| match self.prepare_cite(c, &p, &name) {
             Ok(prep) => self.commit(&name, c, prep),
             Err(e) => err(e),
         }) {
@@ -2088,7 +2440,7 @@ impl BonsaiServer {
         };
         match self.with_contract(Some(&name), |c| {
             let hints = lint_hints(&p.tool, &p.args);
-            let prep = match self.prepare_by_tool(c, &p.tool, &p.args) {
+            let prep = match self.prepare_by_tool(c, &p.tool, &p.args, &name) {
                 Ok(prep) => prep,
                 // Input guards keep the tools' error shape, but still carry the
                 // representation hints — bad input is where they are most useful.

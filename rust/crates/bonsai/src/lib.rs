@@ -24,7 +24,6 @@ use bonsai_retrieval::recall::{recall as recall_records, Rated};
 use bonsai_retrieval::search::{search as search_records, Hit};
 use bonsai_substrate::cas::Cas;
 use bonsai_substrate::events::EventType;
-use bonsai_substrate::identity::Span;
 use bonsai_substrate::log::{Log, SharedMode};
 use serde_json::Value;
 
@@ -746,9 +745,9 @@ pub use bonsai_projection::fold::{membership_key, Fold as ContractFold};
 pub use bonsai_projection::schema::{AmbiguousSchema, EffectiveSchema, SchemaFiling};
 pub use bonsai_retrieval::recall::Rated as RecallRated;
 pub use bonsai_retrieval::search::Hit as SearchHit;
-pub use bonsai_substrate::identity::is_canonical_number;
+pub use bonsai_substrate::identity::{is_canonical_number, is_digest, Span};
 pub use bonsai_substrate::log::AppendResult;
-pub use bonsai_substrate::trunk::{default_config_path, TrunkRegistry};
+pub use bonsai_substrate::trunk::{default_config_path, valid_name, TrunkRegistry};
 
 pub mod cli;
 pub mod cross;

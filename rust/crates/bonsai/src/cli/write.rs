@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use bonsai_projection::batch::{batch_conflicts, batch_token};
 use bonsai_projection::fold::{lineage_component, membership_key, resolved_items};
 use bonsai_substrate::events::{
-    content_id, identity_projection, EventType, FactKind, LinkRelation, RejectReason, NOTE_MAX,
+    content_id, identity_projection, EventType, FactKind, RejectReason, NOTE_MAX,
 };
 use bonsai_substrate::identity::{
     canonical_json, claim_id, is_canonical_number, is_digest, py_repr_value, sha256_hex, Span,
@@ -31,7 +31,7 @@ use bonsai_substrate::trunk::{
 };
 use serde_json::Value;
 
-use crate::cross::{CrossResolver, CrossStatus, Dangling, Resolution, ResolveContext};
+use crate::cross::{foreign_refs_in_event, CrossResolver, CrossStatus, Dangling, Resolution};
 use crate::query::guess_mime;
 use crate::Contract;
 
@@ -328,54 +328,6 @@ fn sensitivity_error(trunk: &str, res: &Resolution) -> String {
         short(&res.hash, false),
         trunk
     )
-}
-
-fn foreign_refs_in_event(event: &Value) -> Vec<(String, Span, ResolveContext)> {
-    let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
-    let payload = event
-        .get("payload")
-        .cloned()
-        .unwrap_or(Value::Object(Default::default()));
-    let mut refs = Vec::new();
-    if event_type == "link" {
-        if let Some(span) = payload.get("target").and_then(Span::from_pointer) {
-            if let Some(trunk) = span.trunk.clone() {
-                let relation = LinkRelation::from_str(
-                    payload
-                        .get("relation")
-                        .and_then(Value::as_str)
-                        .unwrap_or("supports"),
-                )
-                .unwrap_or(LinkRelation::Supports);
-                let historical = payload
-                    .get("historical")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                refs.push((
-                    trunk,
-                    span,
-                    ResolveContext::Link {
-                        relation,
-                        historical,
-                    },
-                ));
-            }
-        }
-    } else if event_type == "fact-added" || event_type == "fact-replaced" {
-        for pointer in payload
-            .get("cites")
-            .and_then(Value::as_array)
-            .map(|a| a.as_slice())
-            .unwrap_or(&[])
-        {
-            if let Some(span) = Span::from_pointer(pointer) {
-                if let Some(trunk) = span.trunk.clone() {
-                    refs.push((trunk, span, ResolveContext::FactCite));
-                }
-            }
-        }
-    }
-    refs
 }
 
 fn validate_foreign_pointers(

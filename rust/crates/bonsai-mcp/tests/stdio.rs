@@ -3,12 +3,15 @@
 //! server must not be tested with a fire-and-forget batch). Each test gets an
 //! isolated Trunk via a temp `XDG_CONFIG_HOME`, so nothing touches real stores.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
+use bonsai::{AppendResult, Contract};
 use serde_json::{json, Value};
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -33,7 +36,7 @@ fn temp_trunk() -> PathBuf {
 struct Client {
     child: Child,
     stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    stdout: Option<BufReader<ChildStdout>>,
     next_id: i64,
 }
 
@@ -54,7 +57,7 @@ impl Client {
         Client {
             child,
             stdin,
-            stdout,
+            stdout: Some(stdout),
             next_id: 0,
         }
     }
@@ -69,9 +72,10 @@ impl Client {
         }
         writeln!(self.stdin, "{}", msg).unwrap();
         self.stdin.flush().unwrap();
+        let stdout = self.stdout.as_mut().expect("stdout available");
         loop {
             let mut line = String::new();
-            if self.stdout.read_line(&mut line).unwrap() == 0 {
+            if stdout.read_line(&mut line).unwrap() == 0 {
                 panic!("server closed stdout before responding to id {id}");
             }
             if let Ok(v) = serde_json::from_str::<Value>(line.trim()) {
@@ -110,6 +114,76 @@ impl Client {
             .as_str()
             .unwrap_or_else(|| panic!("no content for {name}: {r}"));
         serde_json::from_str(text).unwrap()
+    }
+
+    /// Send several tool calls back-to-back before reading, then wait (with a
+    /// timeout) for all responses — used to exercise opposing concurrent writes.
+    fn call_pair(&mut self, calls: Vec<(&str, Value)>) -> Vec<Value> {
+        let mut ids = Vec::new();
+        for (name, args) in &calls {
+            self.next_id += 1;
+            let id = self.next_id;
+            ids.push(id);
+            let msg = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": { "name": name, "arguments": args },
+            });
+            writeln!(self.stdin, "{}", msg).unwrap();
+        }
+        self.stdin.flush().unwrap();
+
+        let stdout = self.stdout.take().expect("stdout available");
+        let want: Vec<i64> = ids.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut stdout = stdout;
+            let mut remaining: Vec<i64> = want.clone();
+            while !remaining.is_empty() {
+                let mut line = String::new();
+                if stdout.read_line(&mut line).unwrap() == 0 {
+                    break;
+                }
+                if let Ok(v) = serde_json::from_str::<Value>(line.trim()) {
+                    if let Some(id) = v.get("id").and_then(Value::as_i64) {
+                        if let Some(pos) = remaining.iter().position(|want_id| *want_id == id) {
+                            remaining.remove(pos);
+                            let text = v["result"]["content"][0]["text"]
+                                .as_str()
+                                .unwrap_or_else(|| panic!("no content for id {id}: {v}"));
+                            let parsed = serde_json::from_str(text).unwrap();
+                            let _ = tx.send((id, parsed));
+                        }
+                    }
+                }
+            }
+            stdout
+        });
+
+        let mut received: HashMap<i64, Value> = HashMap::new();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while received.len() < ids.len() {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            match rx.recv_timeout(deadline - now) {
+                Ok((id, v)) => {
+                    received.insert(id, v);
+                }
+                Err(_) => break,
+            }
+        }
+        if received.len() != ids.len() {
+            let _ = self.child.kill();
+            let _ = reader.join();
+            panic!("timed out waiting for concurrent tool responses (possible deadlock)");
+        }
+        self.stdout = Some(reader.join().expect("stdout reader thread"));
+        ids.into_iter()
+            .map(|id| received.remove(&id).expect("received response"))
+            .collect()
     }
 }
 
@@ -1886,5 +1960,945 @@ fn schema_gate_requires_read_before_agent_writes() {
     assert_eq!(
         agent.call("topic", json!({ "id": "hugs", "name": "Hugs" }))["result"]["accepted"],
         true
+    );
+}
+
+// ---------------------------------------------------- cross-Trunk slice 3
+
+struct CrossEnv {
+    base: PathBuf,
+    cfg: PathBuf,
+    a: PathBuf,
+    b: PathBuf,
+    missing: PathBuf,
+}
+
+impl Drop for CrossEnv {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.base);
+    }
+}
+
+impl CrossEnv {
+    fn new() -> CrossEnv {
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let base =
+            std::env::temp_dir().join(format!("bonsai-mcp-cross-{}-{}", std::process::id(), n));
+        let _ = fs::remove_dir_all(&base);
+        let cfg = base.join("cfg");
+        let a = base.join("a");
+        let b = base.join("b");
+        let missing = base.join("missing");
+        fs::create_dir_all(cfg.join("bonsai")).unwrap();
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        let env = CrossEnv {
+            base,
+            cfg,
+            a,
+            b,
+            missing,
+        };
+        env.write_registry(&[]);
+        env
+    }
+
+    fn write_registry(&self, extras: &[(&str, &Path)]) {
+        let mut trunks = serde_json::Map::new();
+        trunks.insert("a".to_string(), json!(self.a.display().to_string()));
+        trunks.insert("b".to_string(), json!(self.b.display().to_string()));
+        trunks.insert(
+            "missing".to_string(),
+            json!(self.missing.display().to_string()),
+        );
+        for (name, path) in extras {
+            trunks.insert((*name).to_string(), json!(path.display().to_string()));
+        }
+        let registry = json!({ "current": "a", "trunks": trunks });
+        fs::write(
+            self.cfg.join("bonsai").join("trunks.json"),
+            registry.to_string(),
+        )
+        .unwrap();
+    }
+
+    fn mark(&self, store: &Path, digest: &str, level: Option<&str>) {
+        let mut contract = Contract::open(store);
+        let mut payload = json!({ "target": digest });
+        if let Some(level) = level {
+            payload["level"] = json!(level);
+        }
+        match contract.append(
+            &json!({ "type": "sensitivity-mark", "payload": payload }),
+            "root",
+        ) {
+            AppendResult::Accept(_) => {}
+            AppendResult::Reject(r) => panic!("mark refused: {:?}: {:?}", r.reason, r.detail),
+        }
+    }
+
+    fn append(&self, store: &Path, event: &Value) {
+        let mut contract = Contract::open(store);
+        match contract.append(event, "human") {
+            AppendResult::Accept(_) => {}
+            AppendResult::Reject(r) => panic!("append refused: {:?}: {:?}", r.reason, r.detail),
+        }
+    }
+
+    fn events(&self, store: &Path) -> usize {
+        Contract::open(store).log().events().len()
+    }
+}
+
+fn arrive_ok(c: &mut Client, trunk: &str, content: &str, uri: &str) -> String {
+    let r = c.call(
+        "arrive",
+        json!({ "trunk": trunk, "content": content, "kind": "note", "source_uri": uri }),
+    );
+    assert_eq!(r["ok"], true, "arrive failed: {r}");
+    assert_eq!(r["result"]["accepted"], true, "arrive refused: {r}");
+    r["result"]["digest"].as_str().unwrap().to_string()
+}
+
+fn believe_ok(c: &mut Client, trunk: &str, text: &str) -> String {
+    let r = c.call("believe", json!({ "trunk": trunk, "text": text }));
+    assert_eq!(r["ok"], true, "believe failed: {r}");
+    assert_eq!(r["result"]["accepted"], true, "believe refused: {r}");
+    r["result"]["digest"].as_str().unwrap().to_string()
+}
+
+fn fold_seq(c: &mut Client, trunk: &str) -> u64 {
+    c.call("fold", json!({ "trunk": trunk }))["result"]["seq"]
+        .as_u64()
+        .unwrap()
+}
+
+#[test]
+fn cross_trunk_cite_fact_and_self_canonicalization() {
+    let env = CrossEnv::new();
+    let mut c = Client::new(&env.cfg, "human");
+    c.init();
+
+    let b_doc = arrive_ok(&mut c, "b", "cited body text", "vault/cited.md");
+    let claim = believe_ok(&mut c, "a", "work claim");
+    let local_doc = arrive_ok(&mut c, "a", "local body", "vault/local.md");
+
+    // Cite a foreign digest and a foreign exact URI resolved to its head.
+    for target in [b_doc.clone(), "vault/cited.md".to_string()] {
+        let r = c.call(
+            "cite",
+            json!({ "trunk": "a", "claim": claim, "target": target, "target_trunk": "b" }),
+        );
+        assert_eq!(r["result"]["accepted"], true, "{r}");
+    }
+
+    // Fact cites with and without an explicit length (length from the cited CAS).
+    let r = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "cross.fact", "value": "1",
+                "cites": [format!("b:{b_doc}:0:6")] }),
+    );
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+    let r = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "cross.fact2", "value": "2",
+                "cites": [format!("b:{b_doc}")] }),
+    );
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+
+    // Self-Trunk targets canonicalize to local 3-key pointers.
+    for target in [local_doc.clone(), "vault/local.md".to_string()] {
+        let r = c.call(
+            "cite",
+            json!({ "trunk": "a", "claim": claim, "target": target, "target_trunk": "a" }),
+        );
+        assert_eq!(r["result"]["accepted"], true, "{r}");
+    }
+    let r = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "self.fact", "value": "1",
+                "cites": [format!("a:{local_doc}:0:5")] }),
+    );
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+
+    // A rolled-back/forked foreign URI has no citable current head: an error
+    // naming the Trunk, and nothing is appended.
+    let _ = arrive_ok(&mut c, "b", "rollback one", "vault/rb.md");
+    let _ = arrive_ok(&mut c, "b", "rollback two", "vault/rb.md");
+    let rollback = c.call(
+        "arrive",
+        json!({ "trunk": "b", "content": "rollback one", "kind": "note",
+                "source_uri": "vault/rb.md", "no_supersede": true }),
+    );
+    assert_eq!(rollback["result"]["accepted"], true, "{rollback}");
+    let before = fold_seq(&mut c, "a");
+    let forked = c.call(
+        "cite",
+        json!({ "trunk": "a", "claim": claim, "target": "vault/rb.md", "target_trunk": "b" }),
+    );
+    assert_eq!(forked["ok"], false, "{forked}");
+    let fork_err = forked["error"].as_str().unwrap();
+    assert!(
+        fork_err.contains("no current version") && fork_err.contains("b"),
+        "{forked}"
+    );
+    assert_eq!(fold_seq(&mut c, "a"), before);
+
+    let folded = c.call("fold", json!({ "trunk": "a", "full": true }))["result"].clone();
+    let links = folded["links"].as_array().unwrap();
+    let foreign_links: Vec<&Value> = links
+        .iter()
+        .filter(|l| l["target"].get("trunk").is_some())
+        .collect();
+    assert_eq!(foreign_links.len(), 2, "{folded}");
+    for link in &foreign_links {
+        let target = link["target"].as_object().unwrap();
+        assert_eq!(target.len(), 4);
+        assert_eq!(target["trunk"], "b");
+        assert_eq!(target["hash"], b_doc.as_str());
+        assert_eq!(target["offset"], 0);
+        assert_eq!(target["length"], "cited body text".len() as i64);
+    }
+    let self_links: Vec<&Value> = links
+        .iter()
+        .filter(|l| l["target"]["hash"] == local_doc.as_str())
+        .collect();
+    assert_eq!(self_links.len(), 2, "{folded}");
+    for link in &self_links {
+        let target = link["target"].as_object().unwrap();
+        assert_eq!(target.len(), 3, "self target must be local: {target:?}");
+        assert!(!target.contains_key("trunk"));
+    }
+
+    let facts = folded["facts"].as_array().unwrap();
+    let fact = facts.iter().find(|f| f["claim"] == "cross.fact").unwrap();
+    let cite = fact["cites"][0].as_object().unwrap();
+    assert_eq!(cite.len(), 4);
+    assert_eq!(cite["trunk"], "b");
+    assert_eq!(cite["hash"], b_doc.as_str());
+    assert_eq!(cite["offset"], 0);
+    assert_eq!(cite["length"], 6);
+    let fact2 = facts.iter().find(|f| f["claim"] == "cross.fact2").unwrap();
+    assert_eq!(fact2["cites"][0]["length"], "cited body text".len() as i64);
+    let self_fact = facts.iter().find(|f| f["claim"] == "self.fact").unwrap();
+    let self_cite = self_fact["cites"][0].as_object().unwrap();
+    assert_eq!(self_cite.len(), 3, "self cite must be local: {self_cite:?}");
+    assert!(!self_cite.contains_key("trunk"));
+    assert_eq!(self_cite["length"], 5);
+}
+
+#[test]
+fn cross_trunk_fact_cite_spec_parsing() {
+    let env = CrossEnv::new();
+    let mut c = Client::new(&env.cfg, "human");
+    c.init();
+    let digest = "a".repeat(64);
+
+    for spec in [format!(":{digest}"), format!("bad/name:{digest}")] {
+        let r = c.call(
+            "fact",
+            json!({ "trunk": "a", "kind": "value", "claim": "bad.spec", "value": "1",
+                    "cites": [spec] }),
+        );
+        assert_eq!(r["ok"], false, "{r}");
+        let err = r["error"].as_str().unwrap();
+        assert!(
+            err.contains("bad cite") && err.contains("invalid Trunk name"),
+            "spec={spec} err={err}"
+        );
+        assert!(!err.contains("trunk-unregistered"), "spec={spec} err={err}");
+    }
+
+    let r = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "bad.spec", "value": "1",
+                "cites": [format!("b:{}", digest.to_uppercase())] }),
+    );
+    assert_eq!(r["ok"], false, "{r}");
+    let err = r["error"].as_str().unwrap();
+    assert!(
+        err.contains("bad cite") && err.contains("lowercase hex digest"),
+        "err={err}"
+    );
+    assert!(!err.contains("offsets must be integers"), "err={err}");
+
+    // Legacy local specs keep their exact diagnostics.
+    let r = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "bad.spec", "value": "1",
+                "cites": [format!("{digest}:nope")] }),
+    );
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(
+        r["error"]
+            .as_str()
+            .unwrap()
+            .contains("offsets must be integers"),
+        "{r}"
+    );
+    let r = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "bad.spec", "value": "1",
+                "cites": [format!("{digest}:0:1:2")] }),
+    );
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(
+        r["error"]
+            .as_str()
+            .unwrap()
+            .contains("expected HASH[:OFFSET[:LENGTH]]"),
+        "{r}"
+    );
+    let r = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "bad.spec", "value": "1",
+                "cites": [format!("b:{digest}:0:1:2")] }),
+    );
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(
+        r["error"]
+            .as_str()
+            .unwrap()
+            .contains("expected TRUNK:HASH[:OFFSET[:LENGTH]]"),
+        "{r}"
+    );
+    // Preflight reports the same spec error.
+    let pf = c.call(
+        "preflight",
+        json!({ "trunk": "a", "tool": "fact",
+                "args": { "kind": "value", "claim": "bad.spec", "value": "1",
+                          "cites": [format!("b:{}", digest.to_uppercase())] } }),
+    );
+    assert_eq!(pf["ok"], false, "{pf}");
+    assert!(
+        pf["error"]
+            .as_str()
+            .unwrap()
+            .contains("lowercase hex digest"),
+        "{pf}"
+    );
+}
+
+#[test]
+fn cross_trunk_preflight_parity_and_no_append() {
+    let env = CrossEnv::new();
+    let mut c = Client::new(&env.cfg, "human");
+    c.init();
+
+    let old = arrive_ok(&mut c, "b", "version one body", "vault/s.md");
+    let new = arrive_ok(&mut c, "b", "version two body", "vault/s.md");
+    let claim = believe_ok(&mut c, "a", "parity claim");
+    let zero = "0".repeat(64);
+
+    // Valid cross-Trunk cite/fact: preflight accepts and appends nothing.
+    let cite_args = json!({ "trunk": "a", "claim": claim, "target": new, "target_trunk": "b" });
+    let before = fold_seq(&mut c, "a");
+    let pf = c.call(
+        "preflight",
+        json!({ "trunk": "a", "tool": "cite", "args": {
+            "claim": claim, "target": new, "target_trunk": "b"
+        }}),
+    );
+    assert_eq!(pf["result"]["accepted"], true, "{pf}");
+    assert_eq!(fold_seq(&mut c, "a"), before, "preflight must not append");
+    let wr = c.call("cite", cite_args);
+    assert_eq!(wr["result"]["accepted"], true, "{wr}");
+
+    let fact_args = json!({ "trunk": "a", "kind": "value", "claim": "pf.fact",
+        "value": "1", "cites": [format!("b:{new}:0:4")] });
+    let before = fold_seq(&mut c, "a");
+    let pf = c.call(
+        "preflight",
+        json!({ "trunk": "a", "tool": "fact", "args": {
+            "kind": "value", "claim": "pf.fact", "value": "1",
+            "cites": [format!("b:{new}:0:4")]
+        }}),
+    );
+    assert_eq!(pf["result"]["accepted"], true, "{pf}");
+    assert_eq!(fold_seq(&mut c, "a"), before);
+    let wr = c.call("fact", fact_args);
+    assert_eq!(wr["result"]["accepted"], true, "{wr}");
+
+    // Structured refusal cases: same verdict + same error from preflight/write.
+    let cite_cases = [
+        (
+            "target-dead",
+            json!({ "claim": claim, "target": zero, "target_trunk": "b" }),
+            "b",
+        ),
+        (
+            "trunk-unregistered",
+            json!({ "claim": claim, "target": new, "target_trunk": "nope" }),
+            "nope",
+        ),
+        (
+            "store-missing",
+            json!({ "claim": claim, "target": new, "target_trunk": "missing" }),
+            "missing",
+        ),
+        (
+            "span out of bounds",
+            json!({ "claim": claim, "target": new, "offset": 999, "length": 5, "target_trunk": "b" }),
+            "b",
+        ),
+        (
+            "drifted-stale",
+            json!({ "claim": claim, "target": old, "target_trunk": "b" }),
+            "b",
+        ),
+    ];
+    for (want, args, trunk) in &cite_cases {
+        let before = fold_seq(&mut c, "a");
+        let pf = c.call(
+            "preflight",
+            json!({ "trunk": "a", "tool": "cite", "args": args }),
+        );
+        let wr = c.call(
+            "cite",
+            json!({ "trunk": "a", "claim": args["claim"],
+            "target": args["target"], "offset": args.get("offset"), "length": args.get("length"),
+            "target_trunk": args["target_trunk"] }),
+        );
+        assert_eq!(pf["ok"], false, "preflight {want}: {pf}");
+        assert_eq!(wr["ok"], false, "write {want}: {wr}");
+        assert_eq!(pf["error"], wr["error"], "{want}");
+        let err = wr["error"].as_str().unwrap();
+        assert!(err.contains(want), "want={want} err={err}");
+        assert!(err.contains(trunk), "want={want} trunk={trunk} err={err}");
+        assert_eq!(fold_seq(&mut c, "a"), before, "{want} appended something");
+    }
+
+    let fact_cases = [
+        ("target-dead", format!("b:{zero}"), "b"),
+        ("trunk-unregistered", format!("nope:{new}"), "nope"),
+        ("store-missing", format!("missing:{new}"), "missing"),
+        ("span out of bounds", format!("b:{new}:999:5"), "b"),
+        ("drifted-stale", format!("b:{old}"), "b"),
+    ];
+    for (i, (want, spec, trunk)) in fact_cases.iter().enumerate() {
+        let before = fold_seq(&mut c, "a");
+        let claim_name = format!("pf.bad{i}");
+        let pf = c.call(
+            "preflight",
+            json!({ "trunk": "a", "tool": "fact", "args": {
+                "kind": "value", "claim": claim_name, "value": "1", "cites": [spec],
+            }}),
+        );
+        let wr = c.call(
+            "fact",
+            json!({ "trunk": "a", "kind": "value", "claim": claim_name, "value": "1",
+                    "cites": [spec] }),
+        );
+        assert_eq!(pf["ok"], false, "preflight {want}: {pf}");
+        assert_eq!(wr["ok"], false, "write {want}: {wr}");
+        assert_eq!(pf["error"], wr["error"], "{want}");
+        let err = wr["error"].as_str().unwrap();
+        assert!(err.contains(want), "want={want} err={err}");
+        assert!(err.contains(trunk), "want={want} trunk={trunk} err={err}");
+        assert_eq!(fold_seq(&mut c, "a"), before, "{want} appended something");
+    }
+    assert!(
+        !env.missing.exists(),
+        "refused prepare created missing store"
+    );
+}
+
+#[test]
+fn cross_trunk_sensitivity_guardrail_and_agent_guard() {
+    let env = CrossEnv::new();
+    let mut human = Client::new(&env.cfg, "human");
+    human.init();
+
+    let secret = arrive_ok(&mut human, "b", "secret data", "vault/secret.md");
+    let public = arrive_ok(&mut human, "b", "public data", "vault/public.md");
+    let claim = believe_ok(&mut human, "a", "sensitive claim");
+    env.mark(&env.b, &secret, Some("private"));
+
+    let before = env.events(&env.a);
+    let refused = human.call(
+        "cite",
+        json!({ "trunk": "a", "claim": claim, "target": secret, "target_trunk": "b" }),
+    );
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(
+        refused["error"].as_str().unwrap().contains("sensitive")
+            && refused["error"]
+                .as_str()
+                .unwrap()
+                .contains("allow_sensitive"),
+        "{refused}"
+    );
+    assert_eq!(env.events(&env.a), before);
+
+    let pf = human.call(
+        "preflight",
+        json!({ "trunk": "a", "tool": "cite", "args": {
+            "claim": claim, "target": secret, "target_trunk": "b"
+        }}),
+    );
+    assert_eq!(pf["ok"], false, "{pf}");
+    assert_eq!(pf["error"], refused["error"]);
+
+    let fact_refused = human.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "sens.fact", "value": "1",
+                "cites": [format!("b:{secret}")] }),
+    );
+    assert_eq!(fact_refused["ok"], false, "{fact_refused}");
+    assert!(
+        fact_refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("sensitive"),
+        "{fact_refused}"
+    );
+
+    // A human author can override and land the marked cite/fact.
+    let landed = human.call(
+        "cite",
+        json!({ "trunk": "a", "claim": claim, "target": secret, "target_trunk": "b",
+                "allow_sensitive": true }),
+    );
+    assert_eq!(landed["result"]["accepted"], true, "{landed}");
+    let landed_fact = human.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "sens.fact", "value": "1",
+                "cites": [format!("b:{secret}:0:6")], "allow_sensitive": true }),
+    );
+    assert_eq!(landed_fact["result"]["accepted"], true, "{landed_fact}");
+
+    // Unmarked target is allowed without the override.
+    let ok_public = human.call(
+        "cite",
+        json!({ "trunk": "a", "claim": claim, "target": public, "target_trunk": "b" }),
+    );
+    assert_eq!(ok_public["result"]["accepted"], true, "{ok_public}");
+
+    // An agent may never pass allow_sensitive, even on preflight.
+    let mut agent = Client::new(&env.cfg, "agent");
+    agent.init();
+    let agent_err = "an agent may never pass --allow-sensitive";
+    let r = agent.call(
+        "cite",
+        json!({ "trunk": "a", "claim": claim, "target": secret, "target_trunk": "b",
+                "allow_sensitive": true }),
+    );
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(r["error"], agent_err, "{r}");
+    let r = agent.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "agent.sens", "value": "1",
+                "cites": [format!("b:{secret}")], "allow_sensitive": true }),
+    );
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(r["error"], agent_err, "{r}");
+    let pf = agent.call(
+        "preflight",
+        json!({ "trunk": "a", "tool": "fact", "args": {
+            "kind": "value", "claim": "agent.sens", "value": "1",
+            "cites": [format!("b:{secret}")], "allow_sensitive": true
+        }}),
+    );
+    assert_eq!(pf["ok"], false, "{pf}");
+    assert_eq!(pf["error"], agent_err, "{pf}");
+}
+
+#[test]
+fn cross_trunk_reads_links_stale_evidence_and_view() {
+    let env = CrossEnv::new();
+    let mut c = Client::new(&env.cfg, "human");
+    c.init();
+
+    let b_art = arrive_ok(&mut c, "b", "other trunk evidence body", "vault/o.md");
+    let b_old = arrive_ok(&mut c, "b", "old target body", "vault/old.md");
+    let claim = believe_ok(&mut c, "a", "work belief");
+    let local_art = arrive_ok(&mut c, "a", "local body here", "vault/local.md");
+
+    let r = c.call(
+        "cite",
+        json!({ "trunk": "a", "claim": claim, "target": local_art }),
+    );
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+    let r = c.call(
+        "cite",
+        json!({ "trunk": "a", "claim": claim, "target": b_art, "target_trunk": "b" }),
+    );
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+    let r = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "view.foreign.resolved", "value": "1",
+                "cites": [format!("b:{b_art}:0:5")] }),
+    );
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+    let r = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "view.foreign.drift", "value": "1",
+                "cites": [format!("b:{b_old}:0:3")] }),
+    );
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+    let r = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "local.fact", "value": "1",
+                "cites": [format!("{local_art}:0:5")] }),
+    );
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+
+    // A direct dangling foreign link (the MCP write path refuses these).
+    let missing_hash = "e".repeat(64);
+    env.append(
+        &env.a,
+        &json!({
+            "type": "link",
+            "payload": {
+                "claim": claim,
+                "target": { "hash": missing_hash, "offset": 0, "length": 1, "trunk": "missing" },
+                "relation": "supports",
+            }
+        }),
+    );
+
+    // The old cited target is superseded: foreign commit becomes drifted-stale.
+    let b_new = arrive_ok(&mut c, "b", "old target body v2", "vault/old.md");
+    assert_ne!(b_new, b_old);
+
+    // links: foreign rows carry trunk/status; local rows keep their shape.
+    let links = c.call("links", json!({ "trunk": "a", "reference": claim }))["result"].clone();
+    let outgoing = links["outgoing"].as_array().unwrap();
+    let local_row = outgoing
+        .iter()
+        .find(|l| l["target"]["hash"] == local_art.as_str())
+        .expect("local row");
+    assert!(local_row["target"].get("trunk").is_none(), "{local_row}");
+    assert!(local_row.get("trunk").is_none(), "{local_row}");
+    assert!(local_row.get("status").is_none(), "{local_row}");
+    assert!(local_row["excerpt"].as_str().unwrap().contains("local"));
+    let foreign_row = outgoing
+        .iter()
+        .find(|l| l["target"]["hash"] == b_art.as_str())
+        .expect("foreign resolved row");
+    assert_eq!(foreign_row["trunk"], "b");
+    assert_eq!(foreign_row["status"], "resolved");
+    assert_eq!(foreign_row["target_uri"], "vault/o.md");
+    assert!(foreign_row["excerpt"]
+        .as_str()
+        .unwrap()
+        .contains("other trunk"));
+    let dangling_row = outgoing
+        .iter()
+        .find(|l| l["target"]["hash"] == missing_hash.as_str())
+        .expect("foreign dangling row");
+    assert_eq!(dangling_row["trunk"], "missing");
+    assert_eq!(dangling_row["status"], "dangling");
+    assert_eq!(dangling_row["dangling"], "store-missing");
+
+    // Incoming links remain local-only: the foreign collision does not appear.
+    let incoming = c.call("links", json!({ "trunk": "a", "reference": local_art }))["result"]
+        ["incoming"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(incoming.len(), 1, "{incoming:?}");
+    assert!(
+        incoming[0]["target"].get("trunk").is_none(),
+        "{:?}",
+        incoming[0]
+    );
+
+    // stale_evidence includes the foreign drifted-stale fact cite and the
+    // dangling foreign link.
+    let stale = c.call("stale_evidence", json!({ "trunk": "a" }))["result"].clone();
+    let rows = stale["rows"].as_array().unwrap();
+    let drifted = rows
+        .iter()
+        .find(|r| r["target"] == b_old.as_str())
+        .expect("drifted foreign fact row");
+    assert_eq!(drifted["trunk"], "b");
+    assert_eq!(drifted["status"], "drifted-stale");
+    assert_eq!(drifted["disposition"], "re-cite");
+    assert_eq!(drifted["current_heads"], json!([b_new.clone()]));
+    let dangling = rows
+        .iter()
+        .find(|r| r["target"] == missing_hash.as_str())
+        .expect("dangling foreign link row");
+    assert_eq!(dangling["trunk"], "missing");
+    assert_eq!(dangling["status"], "dangling");
+    assert_eq!(dangling["dangling"], "store-missing");
+
+    // view: foreign cites resolve via the cited Trunk (excerpt + status).
+    let view_res = c.call(
+        "view",
+        json!({ "trunk": "a", "reference": "view.foreign.resolved" }),
+    );
+    assert_eq!(view_res["ok"], true, "{view_res}");
+    let cites = view_res["result"]["cites"].as_array().unwrap();
+    assert_eq!(cites[0]["trunk"], "b");
+    assert_eq!(cites[0]["status"], "resolved");
+    assert_eq!(cites[0]["text"], "other");
+    assert_eq!(
+        view_res["result"]["entry"]["cites"][0]["status"],
+        "resolved"
+    );
+
+    // Local-only fact view keeps its old shape (no top-level cites / text).
+    let local_view = c.call("view", json!({ "trunk": "a", "reference": "local.fact" }));
+    assert_eq!(local_view["ok"], true, "{local_view}");
+    assert!(local_view["result"].get("cites").is_none(), "{local_view}");
+    assert!(
+        local_view["result"]["entry"]["cites"][0]
+            .get("text")
+            .is_none(),
+        "{local_view}"
+    );
+
+    // A foreign dangling cite whose digest collides with a local blob uses a
+    // placeholder and never reads the citing CAS.
+    let secret_text = "LOCAL SECRET DO NOT READ";
+    let colliding = {
+        let contract = Contract::open(&env.a);
+        contract.put(secret_text.as_bytes())
+    };
+    env.append(
+        &env.a,
+        &json!({
+            "type": "fact-added",
+            "payload": {
+                "claim": "view.foreign.dangling",
+                "kind": "value",
+                "value": 2,
+                "cites": [{ "hash": colliding, "offset": 0,
+                            "length": secret_text.len(), "trunk": "nope" }],
+            }
+        }),
+    );
+    let dangling_view = c.call(
+        "view",
+        json!({ "trunk": "a", "reference": "view.foreign.dangling" }),
+    );
+    assert_eq!(dangling_view["ok"], true, "{dangling_view}");
+    let cites = dangling_view["result"]["cites"].as_array().unwrap();
+    assert_eq!(cites[0]["trunk"], "nope");
+    assert_eq!(cites[0]["status"], "dangling");
+    assert_eq!(cites[0]["dangling"], "trunk-unregistered");
+    let text = cites[0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("unavailable") && !text.contains("LOCAL SECRET"),
+        "placeholder={text}"
+    );
+}
+
+#[test]
+fn cross_trunk_verify_report() {
+    let env = CrossEnv::new();
+    let mut c = Client::new(&env.cfg, "human");
+    c.init();
+
+    let b_art = arrive_ok(&mut c, "b", "verified body", "vault/v.md");
+    let claim = believe_ok(&mut c, "a", "verify claim");
+    let r = c.call(
+        "cite",
+        json!({ "trunk": "a", "claim": claim, "target": b_art, "target_trunk": "b" }),
+    );
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+    let r = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "verify.fact", "value": "1",
+                "cites": [format!("b:{b_art}:0:4")] }),
+    );
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+
+    // Default verify stays local and has no cross_trunk field.
+    let local = c.call("verify", json!({ "trunk": "a" }));
+    assert_eq!(local["result"]["chain_ok"], true, "{local}");
+    assert_eq!(local["result"]["content_ok"], true, "{local}");
+    assert!(local["result"].get("cross_trunk").is_none(), "{local}");
+
+    let crossed = c.call("verify", json!({ "trunk": "a", "cross_trunk": true }));
+    assert_eq!(crossed["result"]["chain_ok"], true, "{crossed}");
+    assert_eq!(crossed["result"]["content_ok"], true, "{crossed}");
+    assert_eq!(crossed["result"]["cross_trunk"]["ok"], true, "{crossed}");
+    assert_eq!(
+        crossed["result"]["cross_trunk"]["trunks"]["b"], "resolved",
+        "{crossed}"
+    );
+
+    // Tamper the cited Trunk's blob: cited-verify-failed; default stays local.
+    let blob = env.b.join("cas").join(&b_art[..2]).join(&b_art[2..]);
+    fs::write(&blob, b"tampered").unwrap();
+    let local = c.call("verify", json!({ "trunk": "a" }));
+    assert_eq!(local["result"]["chain_ok"], true, "{local}");
+    assert_eq!(local["result"]["content_ok"], true, "{local}");
+    assert!(local["result"].get("cross_trunk").is_none(), "{local}");
+    let crossed = c.call("verify", json!({ "trunk": "a", "cross_trunk": true }));
+    assert_eq!(crossed["result"]["cross_trunk"]["ok"], false, "{crossed}");
+    let entry = &crossed["result"]["cross_trunk"]["trunks"]["b"];
+    let why = entry["cited_verify_failed"].as_str().unwrap_or_else(|| {
+        panic!("expected cited_verify_failed entry, got {entry}");
+    });
+    assert!(!why.is_empty(), "{entry}");
+
+    // Dangling Trunk and unreadable cited span in a second rig; default verify
+    // is unaffected by dangling foreign refs.
+    let env2 = CrossEnv::new();
+    let mut c2 = Client::new(&env2.cfg, "human");
+    c2.init();
+    let b_good = arrive_ok(&mut c2, "b", "good body", "vault/g.md");
+    let claim2 = believe_ok(&mut c2, "a", "dangling claim");
+    env2.append(
+        &env2.a,
+        &json!({
+            "type": "link",
+            "payload": {
+                "claim": claim2,
+                "target": { "hash": "f".repeat(64), "offset": 0, "length": 1, "trunk": "nope" },
+                "relation": "supports",
+            }
+        }),
+    );
+    env2.append(
+        &env2.a,
+        &json!({
+            "type": "link",
+            "payload": {
+                "claim": claim2,
+                "target": { "hash": b_good, "offset": 999, "length": 5, "trunk": "b" },
+                "relation": "supports",
+            }
+        }),
+    );
+    let local2 = c2.call("verify", json!({ "trunk": "a" }));
+    assert_eq!(local2["result"]["chain_ok"], true, "{local2}");
+    assert!(local2["result"].get("cross_trunk").is_none(), "{local2}");
+    let crossed2 = c2.call("verify", json!({ "trunk": "a", "cross_trunk": true }));
+    assert_eq!(crossed2["result"]["cross_trunk"]["ok"], false, "{crossed2}");
+    assert_eq!(
+        crossed2["result"]["cross_trunk"]["trunks"]["nope"]["dangling"], "trunk-unregistered",
+        "{crossed2}"
+    );
+    let span_fail = &crossed2["result"]["cross_trunk"]["trunks"]["b"];
+    let why = span_fail["cited_verify_failed"]
+        .as_str()
+        .unwrap_or_else(|| panic!("expected cited_verify_failed, got {span_fail}"));
+    assert!(why.contains("span"), "{span_fail}");
+}
+
+#[test]
+fn cross_trunk_ghost_store_stays_absent() {
+    let env = CrossEnv::new();
+    let mut c = Client::new(&env.cfg, "human");
+    c.init();
+    let claim = believe_ok(&mut c, "a", "ghost claim");
+    let zero = "e".repeat(64);
+    let before = fold_seq(&mut c, "a");
+
+    let r = c.call(
+        "cite",
+        json!({ "trunk": "a", "claim": claim, "target": zero, "target_trunk": "missing" }),
+    );
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(
+        r["error"].as_str().unwrap().contains("missing")
+            && r["error"].as_str().unwrap().contains("store-missing"),
+        "{r}"
+    );
+    assert!(!env.missing.exists(), "refused cite created missing store");
+
+    let r = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "ghost.fact", "value": "1",
+                "cites": [format!("missing:{zero}")] }),
+    );
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(
+        r["error"].as_str().unwrap().contains("store-missing"),
+        "{r}"
+    );
+    assert!(!env.missing.exists(), "refused fact created missing store");
+
+    let pf = c.call(
+        "preflight",
+        json!({ "trunk": "a", "tool": "cite", "args": {
+            "claim": claim, "target": zero, "target_trunk": "missing"
+        }}),
+    );
+    assert_eq!(pf["ok"], false, "{pf}");
+    assert!(
+        pf["error"].as_str().unwrap().contains("store-missing"),
+        "{pf}"
+    );
+    assert!(!env.missing.exists(), "preflight created missing store");
+    assert_eq!(fold_seq(&mut c, "a"), before);
+
+    env.append(
+        &env.a,
+        &json!({
+            "type": "link",
+            "payload": {
+                "claim": claim,
+                "target": { "hash": zero, "offset": 0, "length": 1, "trunk": "missing" },
+                "relation": "supports",
+            }
+        }),
+    );
+    let local = c.call("verify", json!({ "trunk": "a" }));
+    assert_eq!(local["result"]["chain_ok"], true, "{local}");
+    assert!(local["result"].get("cross_trunk").is_none(), "{local}");
+    let crossed = c.call("verify", json!({ "trunk": "a", "cross_trunk": true }));
+    assert_eq!(crossed["result"]["cross_trunk"]["ok"], false, "{crossed}");
+    assert_eq!(
+        crossed["result"]["cross_trunk"]["trunks"]["missing"]["dangling"], "store-missing",
+        "{crossed}"
+    );
+    assert!(!env.missing.exists(), "verify created missing store");
+}
+
+#[test]
+fn opposing_cross_trunk_cites_do_not_deadlock() {
+    let env = CrossEnv::new();
+    let mut c = Client::new(&env.cfg, "human");
+    c.init();
+
+    let art_b = arrive_ok(&mut c, "b", "b body text", "vault/b.md");
+    let claim_a = believe_ok(&mut c, "a", "a claim");
+    let art_a = arrive_ok(&mut c, "a", "a body text", "vault/a.md");
+    let claim_b = believe_ok(&mut c, "b", "b claim");
+
+    let responses = c.call_pair(vec![
+        (
+            "cite",
+            json!({ "trunk": "a", "claim": claim_a, "target": art_b, "target_trunk": "b" }),
+        ),
+        (
+            "cite",
+            json!({ "trunk": "b", "claim": claim_b, "target": art_a, "target_trunk": "a" }),
+        ),
+    ]);
+    assert_eq!(
+        responses[0]["result"]["accepted"], true,
+        "{:?}",
+        responses[0]
+    );
+    assert_eq!(
+        responses[1]["result"]["accepted"], true,
+        "{:?}",
+        responses[1]
+    );
+
+    let fa = c.call("fold", json!({ "trunk": "a", "full": true }))["result"].clone();
+    assert!(
+        fa["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| { l["target"]["trunk"] == "b" && l["target"]["hash"] == art_b.as_str() }),
+        "{fa}"
+    );
+    let fb = c.call("fold", json!({ "trunk": "b", "full": true }))["result"].clone();
+    assert!(
+        fb["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| { l["target"]["trunk"] == "a" && l["target"]["hash"] == art_a.as_str() }),
+        "{fb}"
     );
 }

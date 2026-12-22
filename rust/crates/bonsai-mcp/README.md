@@ -63,12 +63,24 @@ Register it in `~/.config/opencode/opencode.jsonc`:
   `topic` to scope to one topic. Findings carry `code`/`severity`/`subject`/`message`.
 - `orient` — one-call session opener: `{ trunk: {policy, topics}, schema, check }`. With
   `trunk:"all"`, a per-Trunk `{policy, purpose}` orientation list.
+- `verify` — chain/content health for one Trunk; `cross_trunk: true` also checks each
+  cited foreign Trunk read-only (chain, blobs, cited spans) and adds a `cross_trunk`
+  report (`{trunks: {<name>: "resolved" | {dangling} | {cited_verify_failed}}, ok}`).
+- `links`, `stale_evidence`, `view` — foreign citations resolve read-only in their cited
+  Trunk (status/excerpt or placeholder), never through the citing Trunk's CAS.
 - `queue` — pending agent proposals (read-only).
 
 **Write** (server-stamped author, gate-mediated)
 - `topic`, `arrive` (auto-supersedes a prior live artifact with the same
   `source_uri`), `believe`, `fact`, `file` (membership), `cite` (evidence link),
   `edge`, `withdraw`.
+- `cite` accepts `target_trunk` (cite evidence in another registered Trunk; `target`
+  may be a digest or exact source URI resolved to that Trunk's current head) and
+  `allow_sensitive`; `fact` `cites` accept `[TRUNK:]HASH[:OFFSET[:LENGTH]]` and
+  `allow_sensitive`. Foreign targets must resolve (current, readable span) and are
+  refused when marked sensitive unless `allow_sensitive: true` — which an `agent`
+  author may never pass. Same-store targets canonicalize to local pointers. `preflight`
+  runs the same preparation, so it reports the identical verdict without appending.
 
 A gate refusal is a successful tool result (`accepted:false`, reason, proposal
 hash), not a protocol error.

@@ -11,15 +11,16 @@
 //! Opened stores are cached per resolver (one operation), never across one.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use bonsai_projection::fold::{artifact_heads, Fold};
 use bonsai_substrate::events::{EventType, LinkRelation};
 use bonsai_substrate::identity::{is_digest, Span};
+use bonsai_substrate::log::Log;
 use bonsai_substrate::trunk::TrunkRegistry;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::query::{head_digest, live_arrivals_by_uri};
 use crate::Contract;
@@ -638,6 +639,123 @@ impl CrossResolver {
     pub fn registered_path(&self, trunk: &str) -> Result<PathBuf, Dangling> {
         self.registry_lookup(trunk)
     }
+}
+
+/// Foreign pointer references in one prospective event (`link`, or
+/// `fact-added` / `fact-replaced`), in the order the event carries them.
+/// Shared by the CLI and MCP write validation so both apply the same rules.
+pub fn foreign_refs_in_event(event: &Value) -> Vec<(String, Span, ResolveContext)> {
+    let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
+    let payload = event
+        .get("payload")
+        .cloned()
+        .unwrap_or(Value::Object(Default::default()));
+    let mut refs = Vec::new();
+    if event_type == "link" {
+        if let Some(span) = payload.get("target").and_then(Span::from_pointer) {
+            if let Some(trunk) = span.trunk.clone() {
+                let relation = LinkRelation::from_str(
+                    payload
+                        .get("relation")
+                        .and_then(Value::as_str)
+                        .unwrap_or("supports"),
+                )
+                .unwrap_or(LinkRelation::Supports);
+                let historical = payload
+                    .get("historical")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                refs.push((
+                    trunk,
+                    span,
+                    ResolveContext::Link {
+                        relation,
+                        historical,
+                    },
+                ));
+            }
+        }
+    } else if event_type == "fact-added" || event_type == "fact-replaced" {
+        for pointer in payload
+            .get("cites")
+            .and_then(Value::as_array)
+            .map(|a| a.as_slice())
+            .unwrap_or(&[])
+        {
+            if let Some(span) = Span::from_pointer(pointer) {
+                if let Some(trunk) = span.trunk.clone() {
+                    refs.push((trunk, span, ResolveContext::FactCite));
+                }
+            }
+        }
+    }
+    refs
+}
+
+/// Distinct foreign Trunks referenced by a log's link targets and fact cites,
+/// with their cited spans sorted and deduped. Read-only; used by
+/// `verify --cross-trunk` in both the CLI and the MCP server.
+pub fn foreign_trunks(log: &Log) -> BTreeMap<String, Vec<Span>> {
+    let mut referenced: BTreeMap<String, Vec<Span>> = BTreeMap::new();
+    for event in log.events() {
+        match event.event_type {
+            EventType::Link => {
+                if let Some(span) = event
+                    .payload
+                    .get("target")
+                    .and_then(Span::from_pointer)
+                    .filter(|s| !s.is_local())
+                {
+                    if let Some(name) = span.trunk.clone() {
+                        referenced.entry(name).or_default().push(span);
+                    }
+                }
+            }
+            EventType::FactAdded | EventType::FactReplaced => {
+                for pointer in event
+                    .payload
+                    .get("cites")
+                    .and_then(Value::as_array)
+                    .map(|a| a.as_slice())
+                    .unwrap_or(&[])
+                {
+                    if let Some(span) = Span::from_pointer(pointer).filter(|s| !s.is_local()) {
+                        if let Some(name) = span.trunk.clone() {
+                            referenced.entry(name).or_default().push(span);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for spans in referenced.values_mut() {
+        spans.sort_by(|a, b| (&a.hash, a.offset, a.length).cmp(&(&b.hash, b.offset, b.length)));
+        spans.dedup_by(|a, b| a.hash == b.hash && a.offset == b.offset && a.length == b.length);
+    }
+    referenced
+}
+
+/// The `cross_trunk` verification report for a log: one entry per distinct
+/// cited foreign Trunk, checked read-only (chain + blobs + cited spans).
+pub fn cross_trunk_report(log: &Log, resolver: &CrossResolver) -> Value {
+    let mut trunks = serde_json::Map::new();
+    let mut ok = true;
+    for (name, spans) in foreign_trunks(log) {
+        let entry = match resolver.verify_trunk(&name, &spans) {
+            TrunkCheck::Resolved => json!("resolved"),
+            TrunkCheck::Dangling(dangling) => {
+                ok = false;
+                json!({ "dangling": dangling.reason.as_str() })
+            }
+            TrunkCheck::CitedVerifyFailed(why) => {
+                ok = false;
+                json!({ "cited_verify_failed": why })
+            }
+        };
+        trunks.insert(name, entry);
+    }
+    json!({ "trunks": Value::Object(trunks), "ok": ok })
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {

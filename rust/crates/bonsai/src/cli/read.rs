@@ -3,8 +3,8 @@
 // points; grouping them into structs buys nothing here.
 #![allow(clippy::too_many_arguments)]
 
-use bonsai_substrate::identity::{py_repr_str, Span};
-use std::collections::{BTreeMap, HashSet};
+use bonsai_substrate::identity::py_repr_str;
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use bonsai_projection::checkpoint::fold_to_json;
@@ -16,7 +16,7 @@ use bonsai_retrieval::recall::recall_result;
 use bonsai_substrate::events::{EventType, FactKind};
 use serde_json::Value;
 
-use crate::cross::{CrossResolver, TrunkCheck};
+use crate::cross::{foreign_trunks, CrossResolver, TrunkCheck};
 use crate::pyjson::dumps;
 
 use super::common::{open, short, store_root, CliError, EXIT_OK, EXIT_REFUSED, EXIT_USAGE};
@@ -213,43 +213,8 @@ pub fn cmd_verify(
         return Ok(EXIT_OK);
     }
     let resolver = CrossResolver::load_best_effort();
-    let mut referenced: BTreeMap<String, Vec<Span>> = BTreeMap::new();
-    for event in contract.log().events() {
-        match event.event_type {
-            EventType::Link => {
-                if let Some(span) = event
-                    .payload
-                    .get("target")
-                    .and_then(Span::from_pointer)
-                    .filter(|s| !s.is_local())
-                {
-                    if let Some(name) = span.trunk.clone() {
-                        referenced.entry(name).or_default().push(span);
-                    }
-                }
-            }
-            EventType::FactAdded | EventType::FactReplaced => {
-                for pointer in event
-                    .payload
-                    .get("cites")
-                    .and_then(Value::as_array)
-                    .map(|a| a.as_slice())
-                    .unwrap_or(&[])
-                {
-                    if let Some(span) = Span::from_pointer(pointer).filter(|s| !s.is_local()) {
-                        if let Some(name) = span.trunk.clone() {
-                            referenced.entry(name).or_default().push(span);
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
     let mut failed = false;
-    for (name, mut spans) in referenced {
-        spans.sort_by(|a, b| (&a.hash, a.offset, a.length).cmp(&(&b.hash, b.offset, b.length)));
-        spans.dedup_by(|a, b| a.hash == b.hash && a.offset == b.offset && a.length == b.length);
+    for (name, spans) in foreign_trunks(contract.log()) {
         match resolver.verify_trunk(&name, &spans) {
             TrunkCheck::Resolved => println!("cross-trunk {name}: resolved"),
             TrunkCheck::Dangling(dangling) => {
