@@ -10,6 +10,7 @@
   --artifact: #7bc96f;
   --belief: #f5c542;
   --fact: #3fb6b0;
+  --external: #c084fc;
   --missing: #7a7f88;
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
@@ -345,7 +346,12 @@ svg#graph { display: block; width: 100%; height: 100%; user-select: none; }
 .badge.kind-artifact { border-color: var(--artifact); color: var(--artifact); }
 .badge.kind-belief { border-color: var(--belief); color: var(--belief); }
 .badge.kind-fact { border-color: var(--fact); color: var(--fact); }
+.badge.kind-external { border-color: var(--external); color: var(--external); }
 .badge.stale { border-color: #d04545; color: #d04545; }
+.badge.ext-status-resolved { border-color: var(--artifact); color: var(--artifact); }
+.badge.ext-status-drifted-stale { border-color: var(--belief); color: var(--belief); }
+.badge.ext-status-target-dead { border-color: #d04545; color: #d04545; }
+.badge.ext-status-dangling { border-color: var(--missing); color: var(--missing); }
 
 .detail .section-title {
   font-size: 11px;
@@ -417,6 +423,7 @@ svg#graph { display: block; width: 100%; height: 100%; user-select: none; }
 .member-kind.kind-belief { border-color: var(--belief); color: var(--belief); }
 .member-kind.kind-fact { border-color: var(--fact); color: var(--fact); }
 .member-kind.kind-topic { border-color: var(--topic); color: var(--topic); }
+.member-kind.kind-external { border-color: var(--external); color: var(--external); }
 .member-kind.kind-missing { color: var(--missing); }
 .member-head .digest {
   margin-left: auto;

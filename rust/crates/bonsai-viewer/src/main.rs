@@ -15,6 +15,9 @@
 //!       ?hops=<n>              neighborhood radius (default 1; needs focus)
 //!       ?seq=<n>               fold only through this sequence number
 //!   GET /api/content?digest=…  raw bytes for an artifact/belief digest
+//!       ?source_trunk=<name>   read the blob from the cited Trunk's CAS only
+//!   GET /api/external?trunk=<viewing>&source=<cited>&digest=<hex>
+//!       resolve a foreign Trunk target read-only (status, excerpt, metadata)
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -24,7 +27,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use bonsai::{local_graph, store_counts, Contract, TrunkRegistry};
+use bonsai::cross::{CrossResolver, ResolveContext};
+use bonsai::{is_digest, local_graph, store_counts, valid_name, Contract, Span, TrunkRegistry};
 use serde_json::{json, Value};
 
 mod assets;
@@ -54,6 +58,9 @@ struct State {
     /// DNS-rebinding Host check (which only guards the loopback case) is
     /// skipped: a remote client legitimately sends the bound address as Host.
     allow_remote: bool,
+    /// Optional registry override (tests): production loads the default
+    /// registry on demand, and `--root` mode has no registry at all.
+    registry: Option<TrunkRegistry>,
 }
 
 fn main() {
@@ -71,6 +78,7 @@ fn main() {
         trunk: cfg.trunk.clone(),
         seq: cfg.seq,
         allow_remote: cfg.allow_remote,
+        registry: None,
     });
 
     describe_stores(&state);
@@ -248,7 +256,14 @@ fn resolve_store(state: &State, requested: Option<&str>) -> Result<(String, Path
     if let Some(root) = &state.root {
         return Ok(("root".to_string(), root.clone()));
     }
-    let registry = TrunkRegistry::load(None).map_err(|e| e.to_string())?;
+    let loaded;
+    let registry: &TrunkRegistry = match &state.registry {
+        Some(registry) => registry,
+        None => {
+            loaded = TrunkRegistry::load(None).map_err(|e| e.to_string())?;
+            &loaded
+        }
+    };
     let name = requested
         .map(str::to_string)
         .or_else(|| state.trunk.clone())
@@ -261,7 +276,7 @@ fn resolve_store(state: &State, requested: Option<&str>) -> Result<(String, Path
             } else {
                 return Err(format!(
                     "no trunk selected; choose one (available: {})",
-                    trunk_names(&registry).join(", ")
+                    trunk_names(registry).join(", ")
                 ));
             }
         }
@@ -270,7 +285,7 @@ fn resolve_store(state: &State, requested: Option<&str>) -> Result<(String, Path
         Some(path) => Ok((name, path.clone())),
         None => Err(format!(
             "unknown trunk {name:?} (available: {})",
-            trunk_names(&registry).join(", ")
+            trunk_names(registry).join(", ")
         )),
     }
 }
@@ -418,6 +433,7 @@ fn handle(mut stream: TcpStream, state: &State) {
             }
         }
         "/api/content" => respond_content(&mut stream, state, &query),
+        "/api/external" => respond_json(&mut stream, api_external(state, &query)),
         _ => respond(
             &mut stream,
             "404 Not Found",
@@ -547,13 +563,14 @@ fn respond_json(stream: &mut TcpStream, result: Result<Value, String>) {
 fn respond_content(stream: &mut TcpStream, state: &State, query: &HashMap<String, String>) {
     let trunk = query.get("trunk").map(String::as_str);
     let digest = query.get("digest").cloned().unwrap_or_default();
-    match api_content(state, trunk, &digest) {
+    let source_trunk = query.get("source_trunk").map(String::as_str);
+    match api_content(state, trunk, &digest, source_trunk) {
         Ok((content_type, body)) => respond(stream, "200 OK", &content_type, &body),
         Err(err) => respond(
             stream,
-            "404 Not Found",
+            err.status(),
             "application/json",
-            json!({ "error": err }).to_string().as_bytes(),
+            json!({ "error": err.message() }).to_string().as_bytes(),
         ),
     }
 }
@@ -688,16 +705,90 @@ fn api_graph(
     }))
 }
 
+/// Why a content request failed, with the HTTP status the router reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ContentError {
+    BadRequest(String),
+    NotFound(String),
+}
+
+impl ContentError {
+    fn status(&self) -> &'static str {
+        match self {
+            ContentError::BadRequest(_) => "400 Bad Request",
+            ContentError::NotFound(_) => "404 Not Found",
+        }
+    }
+
+    fn message(&self) -> &str {
+        match self {
+            ContentError::BadRequest(message) | ContentError::NotFound(message) => message,
+        }
+    }
+}
+
 fn api_content(
     state: &State,
     trunk: Option<&str>,
     digest: &str,
-) -> Result<(String, Vec<u8>), String> {
+    source_trunk: Option<&str>,
+) -> Result<(String, Vec<u8>), ContentError> {
     if digest.is_empty() {
-        return Err("missing digest".to_string());
+        return Err(ContentError::NotFound("missing digest".to_string()));
     }
-    let (_name, path) = resolve_store(state, trunk)?;
-    let contract = open_store(&path)?;
+    if let Some(source) = source_trunk {
+        if state.root.is_some() {
+            return Err(ContentError::BadRequest(
+                "cross-Trunk content needs the Trunk registry (viewer started with --root)"
+                    .to_string(),
+            ));
+        }
+        let loaded;
+        let registry: &TrunkRegistry = match &state.registry {
+            Some(registry) => registry,
+            None => {
+                loaded = TrunkRegistry::load(None)
+                    .map_err(|e| ContentError::BadRequest(e.to_string()))?;
+                &loaded
+            }
+        };
+        return content_from_registry(registry, digest, source);
+    }
+    let (_name, path) = resolve_store(state, trunk).map_err(ContentError::NotFound)?;
+    let contract = open_store(&path).map_err(ContentError::NotFound)?;
+    blob_from_contract(&contract, digest, None)
+}
+
+/// Read a blob from a cited Trunk's CAS only (registry name lookup, read-only
+/// open, never a fallback to the viewing Trunk and never a store creation).
+fn content_from_registry(
+    registry: &TrunkRegistry,
+    digest: &str,
+    source: &str,
+) -> Result<(String, Vec<u8>), ContentError> {
+    if !valid_name(source) {
+        return Err(ContentError::BadRequest(format!(
+            "invalid source Trunk name {source:?}"
+        )));
+    }
+    let path = match registry.get(source) {
+        Some(path) => path,
+        None => {
+            return Err(ContentError::BadRequest(format!(
+                "unknown trunk {source:?} (available: {})",
+                trunk_names(registry).join(", ")
+            )))
+        }
+    };
+    let contract = open_store(path).map_err(ContentError::NotFound)?;
+    blob_from_contract(&contract, digest, Some(source))
+}
+
+fn blob_from_contract(
+    contract: &Contract,
+    digest: &str,
+    source: Option<&str>,
+) -> Result<(String, Vec<u8>), ContentError> {
     match contract.resolve(digest) {
         Some(bytes) => {
             let content_type = if std::str::from_utf8(&bytes).is_ok() {
@@ -707,8 +798,100 @@ fn api_content(
             };
             Ok((content_type.to_string(), bytes))
         }
-        None => Err(format!("no blob {digest} in the CAS")),
+        None => {
+            let where_ = match source {
+                Some(name) => format!(" in Trunk {name:?}"),
+                None => String::new(),
+            };
+            Err(ContentError::NotFound(format!(
+                "no blob {digest}{where_} in the CAS"
+            )))
+        }
     }
+}
+
+/// Validate the `/api/external` target parameters. A syntactically valid but
+/// unregistered Trunk is a 200 `dangling` result, not a 400.
+fn validate_external_target(source: &str, digest: &str) -> Result<(), String> {
+    if source.is_empty() {
+        return Err("missing source".to_string());
+    }
+    if !valid_name(source) {
+        return Err(format!("invalid source Trunk name {source:?}"));
+    }
+    if digest.is_empty() {
+        return Err("missing digest".to_string());
+    }
+    if !is_digest(digest) {
+        return Err(format!(
+            "invalid digest {digest:?} (expected 64-hex sha256)"
+        ));
+    }
+    Ok(())
+}
+
+fn api_external(state: &State, query: &HashMap<String, String>) -> Result<Value, String> {
+    let source = query.get("source").map(String::as_str).unwrap_or("");
+    let digest = query.get("digest").map(String::as_str).unwrap_or("");
+    validate_external_target(source, digest)?;
+    if state.root.is_some() {
+        return Ok(json!({
+            "trunk": source,
+            "digest": digest,
+            "status": "dangling",
+            "dangling": "trunk-unregistered",
+            "detail": "external Trunks are unavailable in --root mode (no Trunk registry)",
+        }));
+    }
+    let resolver = match &state.registry {
+        Some(registry) => CrossResolver::from_registry(registry.clone()),
+        None => CrossResolver::load_best_effort(),
+    };
+    external_json(&resolver, source, digest)
+}
+
+/// Resolve one foreign target read-only through the facade resolver. The span
+/// covers the whole cited blob so a readable target gets an excerpt; a missing
+/// blob simply yields `target-dead`/`dangling` from the resolver.
+fn external_json(resolver: &CrossResolver, source: &str, digest: &str) -> Result<Value, String> {
+    validate_external_target(source, digest)?;
+    let length = resolver
+        .blob_size(source, digest)
+        .ok()
+        .flatten()
+        .unwrap_or(0);
+    let span =
+        Span::foreign(digest.to_string(), 0, length, source.to_string()).map_err(str::to_string)?;
+    // `contradicts` accepts both artifacts and beliefs, which is what a
+    // foreign target node may point at regardless of the originating link.
+    let res = resolver.resolve(&span, ResolveContext::contradicts());
+    let mut value = json!({
+        "trunk": source,
+        "digest": digest,
+        "status": res.status.as_str(),
+    });
+    if res.status == bonsai::cross::CrossStatus::Dangling {
+        value["dangling"] = json!(res
+            .dangling
+            .map(|reason| reason.as_str())
+            .unwrap_or("access-denied"));
+    }
+    if let Some(detail) = &res.detail {
+        value["detail"] = json!(detail);
+    }
+    if let Some(uri) = &res.target_uri {
+        value["target_uri"] = json!(uri);
+    }
+    if !res.current_heads.is_empty() {
+        value["current_heads"] = json!(res.current_heads);
+    }
+    if let Some(excerpt) = &res.excerpt {
+        value["excerpt"] = json!(excerpt);
+    }
+    if let Some(level) = &res.sensitivity {
+        value["sensitivity"] = json!({ "level": level });
+    }
+    Ok(value)
 }
 
 /// The first paragraph under the `## Purpose` heading of a Trunk's `_root`
@@ -936,6 +1119,7 @@ mod tests {
             trunk: None,
             seq: None,
             allow_remote: false,
+            registry: None,
         };
         let response = api_graph(
             &state,
@@ -961,9 +1145,462 @@ mod tests {
                 && edge["target"] == format!("artifact:{digest}")
         }));
 
-        let (content_type, body) = api_content(&state, None, &digest).unwrap();
+        let (content_type, body) = api_content(&state, None, &digest, None).unwrap();
         assert!(content_type.starts_with("text/plain"));
         assert_eq!(body, text.as_bytes());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ------------------------------------------------------ cross-Trunk viewer
+
+    use std::path::Path;
+
+    fn temp_base(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "bonsai-viewer-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn registry_with(entries: &[(&str, &Path)]) -> TrunkRegistry {
+        let mut registry = TrunkRegistry::default();
+        for (name, path) in entries {
+            registry.add((*name).to_string(), path.to_path_buf());
+        }
+        registry
+    }
+
+    fn accept_event(contract: &mut Contract, event: &Value, author: &str) -> String {
+        match contract.append(event, author) {
+            bonsai::AppendResult::Accept(accepted) => accepted.event.hash,
+            bonsai::AppendResult::Reject(rejected) => panic!(
+                "expected accept, got {:?}: {:?}",
+                rejected.reason, rejected.detail
+            ),
+        }
+    }
+
+    fn arrive(
+        contract: &mut Contract,
+        text: &str,
+        uri: Option<&str>,
+        supersedes: Option<&str>,
+    ) -> String {
+        let digest = contract.put(text.as_bytes());
+        let mut payload = json!({"sha256": digest, "size": text.len()});
+        if let Some(uri) = uri {
+            payload["source_uri"] = json!(uri);
+        }
+        if let Some(supersedes) = supersedes {
+            payload["supersedes"] = json!(supersedes);
+        }
+        accept_event(
+            contract,
+            &json!({"type": "artifact-arrived", "payload": payload}),
+            "human",
+        );
+        digest
+    }
+
+    fn add_belief(contract: &mut Contract, text: &str) -> String {
+        let digest = contract.put(text.as_bytes());
+        accept_event(
+            contract,
+            &json!({"type": "belief-added", "payload": {"sha256": digest}}),
+            "human",
+        );
+        digest
+    }
+
+    fn mark_sensitive(contract: &mut Contract, digest: &str, level: Option<&str>) {
+        let mut payload = json!({"target": digest});
+        if let Some(level) = level {
+            payload["level"] = json!(level);
+        }
+        accept_event(
+            contract,
+            &json!({"type": "sensitivity-mark", "payload": payload}),
+            "root",
+        );
+    }
+
+    fn tree_snapshot(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+        fn walk(root: &Path, dir: &Path, out: &mut Vec<(PathBuf, Option<Vec<u8>>)>) {
+            let mut entries: Vec<_> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|entry| entry.unwrap())
+                .collect();
+            entries.sort_by_key(|entry| entry.file_name());
+            for entry in entries {
+                let path = entry.path();
+                let rel = path.strip_prefix(root).unwrap().to_path_buf();
+                if std::fs::symlink_metadata(&path).unwrap().is_dir() {
+                    out.push((rel, None));
+                    walk(root, &path, out);
+                } else {
+                    out.push((rel, Some(std::fs::read(&path).unwrap())));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(root, root, &mut out);
+        out
+    }
+
+    fn query(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+            .collect()
+    }
+
+    fn root_state(root: PathBuf) -> State {
+        State {
+            root: Some(root),
+            trunk: None,
+            seq: None,
+            allow_remote: false,
+            registry: None,
+        }
+    }
+
+    #[test]
+    fn api_external_reports_status_excerpt_and_dangling_reasons() {
+        let base = temp_base("external");
+        let other = base.join("other");
+        let mut other_c = Contract::open(&other);
+        let live = arrive(
+            &mut other_c,
+            "alpha beta gamma delta",
+            Some("vault/doc.md"),
+            None,
+        );
+        let old = arrive(&mut other_c, "old version body", Some("vault/old.md"), None);
+        let new = arrive(
+            &mut other_c,
+            "new version body",
+            Some("vault/old.md"),
+            Some(&old),
+        );
+        let marked = arrive(&mut other_c, "secret body text", None, None);
+        mark_sensitive(&mut other_c, &marked, Some("secret"));
+        let unlevelled = arrive(&mut other_c, "unlevelled secret", None, None);
+        mark_sensitive(&mut other_c, &unlevelled, None);
+        let belief = add_belief(&mut other_c, "cited belief body");
+        let withdrawn = arrive(&mut other_c, "withdrawn body text", None, None);
+        let withdrawn_event = other_c
+            .log()
+            .events()
+            .into_iter()
+            .find(|event| {
+                event.payload.get("sha256").and_then(Value::as_str) == Some(withdrawn.as_str())
+            })
+            .unwrap()
+            .hash;
+        accept_event(
+            &mut other_c,
+            &json!({"type": "withdraw", "payload": {"target": withdrawn_event, "reason": "replaced"}}),
+            "human",
+        );
+        drop(other_c);
+
+        let missing = base.join("missing-store");
+        let corrupt = base.join("corrupt");
+        std::fs::create_dir_all(&corrupt).unwrap();
+        let mut corrupt_db = b"SQLite format 3\0".to_vec();
+        corrupt_db.extend_from_slice(b"garbage body that is not a sqlite database page");
+        std::fs::write(corrupt.join("log.db"), corrupt_db).unwrap();
+
+        let registry = registry_with(&[
+            ("other", &other),
+            ("missing", &missing),
+            ("corrupt", &corrupt),
+        ]);
+        let state = State {
+            root: None,
+            trunk: Some("other".into()),
+            seq: None,
+            allow_remote: false,
+            registry: Some(registry),
+        };
+        let call = |source: &str, digest: &str| {
+            api_external(
+                &state,
+                &query(&[("trunk", "other"), ("source", source), ("digest", digest)]),
+            )
+        };
+
+        let resolved = call("other", &live).unwrap();
+        assert_eq!(resolved["status"], "resolved");
+        assert_eq!(resolved["trunk"], "other");
+        assert_eq!(resolved["digest"], live);
+        assert_eq!(resolved["target_uri"], "vault/doc.md");
+        assert!(resolved["excerpt"]
+            .as_str()
+            .unwrap()
+            .contains("alpha beta gamma delta"));
+        assert!(resolved.get("dangling").is_none());
+
+        // A belief target resolves too (the viewer does not know the
+        // originating relation, so artifacts and beliefs are both accepted).
+        let resolved_belief = call("other", &belief).unwrap();
+        assert_eq!(resolved_belief["status"], "resolved");
+
+        let drifted = call("other", &old).unwrap();
+        assert_eq!(drifted["status"], "drifted-stale");
+        assert_eq!(drifted["current_heads"], json!([new]));
+        assert!(drifted["detail"].as_str().unwrap().contains("superseded"));
+        assert!(drifted["excerpt"]
+            .as_str()
+            .unwrap()
+            .contains("old version body"));
+
+        // Existing resolver semantics: a withdrawn target that was once
+        // arrived is drifted-stale with a "withdrawn" detail, while a digest
+        // never present in the cited fold is target-dead.
+        let withdrawn_res = call("other", &withdrawn).unwrap();
+        assert_eq!(withdrawn_res["status"], "drifted-stale");
+        assert!(withdrawn_res["detail"]
+            .as_str()
+            .unwrap()
+            .contains("withdrawn"));
+        let dead = call("other", &"a".repeat(64)).unwrap();
+        assert_eq!(dead["status"], "target-dead");
+        assert!(dead["detail"].as_str().unwrap().contains("not a live"));
+
+        let secret = call("other", &marked).unwrap();
+        assert_eq!(secret["status"], "resolved");
+        assert_eq!(secret["sensitivity"]["level"], "secret");
+        let plain_mark = call("other", &unlevelled).unwrap();
+        assert!(plain_mark["sensitivity"].is_object());
+        assert!(plain_mark["sensitivity"]["level"].is_null());
+
+        let unregistered = call("ghost", &live).unwrap();
+        assert_eq!(unregistered["status"], "dangling");
+        assert_eq!(unregistered["dangling"], "trunk-unregistered");
+
+        let missing_res = call("missing", &live).unwrap();
+        assert_eq!(missing_res["status"], "dangling");
+        assert_eq!(missing_res["dangling"], "store-missing");
+        assert!(!missing.exists(), "viewer must not create a missing store");
+
+        let corrupt_res = call("corrupt", &live).unwrap();
+        assert_eq!(corrupt_res["status"], "dangling");
+        assert_eq!(corrupt_res["dangling"], "access-denied");
+
+        assert!(call("other", "not-a-digest").is_err());
+        assert!(call("../other", &live).is_err());
+        assert!(api_external(&state, &query(&[("trunk", "other"), ("source", "other")])).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn api_content_reads_cited_trunk_without_fallback_or_mutation() {
+        let base = temp_base("content");
+        let work = base.join("work");
+        let other = base.join("other");
+        let work_c = Contract::open(&work);
+        let local_text = "local work body";
+        let local_digest = work_c.put(local_text.as_bytes());
+        let other_c = Contract::open(&other);
+        let foreign_text = "foreign cited body";
+        let foreign_digest = other_c.put(foreign_text.as_bytes());
+        drop(work_c);
+        drop(other_c);
+
+        let readonly = Contract::open_readonly(&work).unwrap();
+        assert!(readonly.resolve(&foreign_digest).is_none());
+        drop(readonly);
+
+        let registry = registry_with(&[("work", &work), ("other", &other)]);
+        let state = State {
+            root: None,
+            trunk: Some("work".into()),
+            seq: None,
+            allow_remote: false,
+            registry: Some(registry),
+        };
+        let work_before = tree_snapshot(&work);
+        let other_before = tree_snapshot(&other);
+
+        let (content_type, body) =
+            api_content(&state, Some("work"), &foreign_digest, Some("other")).unwrap();
+        assert!(content_type.starts_with("text/plain"));
+        assert_eq!(body, foreign_text.as_bytes());
+
+        // Local content (no source_trunk) is unchanged.
+        let (_, local_body) = api_content(&state, Some("work"), &local_digest, None).unwrap();
+        assert_eq!(local_body, local_text.as_bytes());
+
+        // A blob that exists only locally must not be served from the cited
+        // Trunk's CAS, and a missing blob is a 404-style error.
+        let err = api_content(&state, Some("work"), &local_digest, Some("other")).unwrap_err();
+        assert_eq!(err.status(), "404 Not Found");
+        assert!(err.message().contains("no blob"));
+
+        let err = api_content(&state, Some("work"), &"b".repeat(64), Some("other")).unwrap_err();
+        assert_eq!(err.status(), "404 Not Found");
+        assert!(err.message().contains("no blob"));
+
+        let err = api_content(&state, Some("work"), &foreign_digest, Some("ghost")).unwrap_err();
+        assert_eq!(err.status(), "400 Bad Request");
+        assert!(err.message().contains("unknown trunk"));
+
+        let err = api_content(&state, Some("work"), &foreign_digest, Some("../other")).unwrap_err();
+        assert_eq!(err.status(), "400 Bad Request");
+
+        // --root mode has no registry, so cited content is refused.
+        let root = root_state(work.clone());
+        let err = api_content(&root, None, &foreign_digest, Some("other")).unwrap_err();
+        assert_eq!(err.status(), "400 Bad Request");
+        assert!(err.message().contains("--root"));
+
+        assert_eq!(work_before, tree_snapshot(&work), "work store mutated");
+        assert_eq!(other_before, tree_snapshot(&other), "cited store mutated");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn api_external_in_root_mode_is_dangling_without_registry_use() {
+        let base = temp_base("root-external");
+        let other = base.join("other");
+        let mut other_c = Contract::open(&other);
+        let live = arrive(&mut other_c, "alpha beta gamma", Some("vault/doc.md"), None);
+        drop(other_c);
+        let registry = registry_with(&[("other", &other)]);
+
+        // Even when a registry override is present, --root mode ignores it.
+        let state = State {
+            root: Some(base.clone()),
+            trunk: None,
+            seq: None,
+            allow_remote: false,
+            registry: Some(registry),
+        };
+        let res = api_external(
+            &state,
+            &query(&[("trunk", "root"), ("source", "other"), ("digest", &live)]),
+        )
+        .unwrap();
+        assert_eq!(res["status"], "dangling");
+        assert_eq!(res["dangling"], "trunk-unregistered");
+        assert!(res["detail"].as_str().unwrap().contains("--root"));
+
+        // Param validation still applies in root mode.
+        assert!(api_external(
+            &state,
+            &query(&[("trunk", "root"), ("source", "other"), ("digest", "nope")])
+        )
+        .is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn client_renders_external_nodes_from_the_cited_trunk() {
+        let js = assets::APP_JS;
+        assert!(js.contains("external: '#c084fc'"));
+        assert!(js.contains("if (node.kind === 'external') return KIND_COLOR.external;"));
+        assert!(
+            js.contains("else if (node.kind === 'external') body = renderExternalDetail(node);")
+        );
+        assert!(js.contains("'/api/external?trunk='"));
+        assert!(js.contains("'&source=' + encodeURIComponent(node.trunk)"));
+        assert!(js.contains("function fetchContent(digest, sourceTrunk)"));
+        assert!(js.contains(
+            "if (sourceTrunk) url += '&source_trunk=' + encodeURIComponent(sourceTrunk);"
+        ));
+        assert!(js.contains("await fetchContent(node.digest, node.trunk);"));
+        assert!(js.contains("data.status !== 'resolved' && data.status !== 'drifted-stale'"));
+        assert!(js.contains("'marked (' + level + ')'"));
+        assert!(js.contains("escapeHtml(data.detail)"));
+        assert!(js.contains("meta.outerHTML = renderNodeMeta(node, data);"));
+    }
+
+    fn http_get(state: &Arc<State>, target: &str) -> (String, String) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let state = Arc::clone(state);
+        let worker = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            handle(stream, &state);
+        });
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let request =
+            format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        client.write_all(request.as_bytes()).unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        worker.join().unwrap();
+        let (head, body) = response.split_once("\r\n\r\n").unwrap();
+        (head.lines().next().unwrap().to_string(), body.to_string())
+    }
+
+    #[test]
+    fn router_dispatches_external_and_cited_content() {
+        let base = temp_base("router");
+        let other = base.join("other");
+        let mut other_c = Contract::open(&other);
+        let live = arrive(&mut other_c, "router cited body", Some("vault/r.md"), None);
+        drop(other_c);
+        let registry = registry_with(&[("other", &other)]);
+        let state = Arc::new(State {
+            root: None,
+            trunk: Some("other".into()),
+            seq: None,
+            allow_remote: false,
+            registry: Some(registry),
+        });
+
+        let (status, body) = http_get(
+            &state,
+            &format!("/api/external?trunk=other&source=other&digest={live}"),
+        );
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        let json: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["status"], "resolved");
+        assert!(json["excerpt"]
+            .as_str()
+            .unwrap()
+            .contains("router cited body"));
+
+        let (status, body) = http_get(
+            &state,
+            &format!("/api/content?trunk=other&digest={live}&source_trunk=other"),
+        );
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert_eq!(body, "router cited body");
+
+        let (status, body) = http_get(
+            &state,
+            &format!("/api/content?trunk=other&digest={live}&source_trunk=ghost"),
+        );
+        assert_eq!(status, "HTTP/1.1 400 Bad Request");
+        assert!(body.contains("unknown trunk"));
+
+        let root = Arc::new(root_state(base.clone()));
+        let (status, body) = http_get(
+            &root,
+            &format!("/api/external?trunk=root&source=other&digest={live}"),
+        );
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        let json: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["status"], "dangling");
+        assert_eq!(json["dangling"], "trunk-unregistered");
+
+        let (status, _) = http_get(
+            &root,
+            &format!("/api/content?trunk=root&digest={live}&source_trunk=other"),
+        );
+        assert_eq!(status, "HTTP/1.1 400 Bad Request");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

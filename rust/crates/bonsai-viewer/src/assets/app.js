@@ -15,6 +15,8 @@
  *   GET /api/graph?trunk=…&scope=topics                       -> topic DAG
  *   GET /api/graph?trunk=…&focus=topic:X&hops=1               -> local fan
  *   GET /api/content?trunk=…&digest=…                         -> raw note text
+ *   GET /api/content?trunk=…&digest=…&source_trunk=…          -> cited Trunk blob
+ *   GET /api/external?trunk=…&source=…&digest=…               -> foreign target status
  */
 
 /* global dagre */
@@ -37,6 +39,7 @@ const KIND_COLOR = {
   artifact: '#7bc96f',
   belief: '#f5c542',
   fact: '#3fb6b0',
+  external: '#c084fc',
   missing: '#7a7f88',
 };
 
@@ -123,6 +126,7 @@ function nodeColor(node) {
   if (node.kind === 'artifact') return ARTIFACT_COLOR[node.artifact_kind] || KIND_COLOR.artifact;
   if (node.kind === 'belief') return STANDING_COLOR[node.standing] || KIND_COLOR.belief;
   if (node.kind === 'fact') return KIND_COLOR.fact;
+  if (node.kind === 'external') return KIND_COLOR.external;
   return KIND_COLOR.missing;
 }
 
@@ -774,6 +778,11 @@ async function renderDetail(node) {
   const badges = [
     '<span class="badge kind-' + escapeHtml(node.kind) + '">' + escapeHtml(node.kind) + '</span>',
   ];
+  if (node.kind === 'external') {
+    if (node.trunk) badges.push('<span class="badge" title="cited Trunk">' + escapeHtml(node.trunk) + '</span>');
+    badges.push('<span class="badge ext-status" id="ext-status-badge" hidden></span>');
+    badges.push('<span class="badge" id="ext-sens-badge" hidden></span>');
+  }
   if (node.artifact_kind) badges.push('<span class="badge">' + escapeHtml(node.artifact_kind) + '</span>');
   if (node.fact_kind) badges.push('<span class="badge">' + escapeHtml(node.fact_kind) + '</span>');
   if (node.standing) badges.push('<span class="badge">' + escapeHtml(node.standing) + '</span>');
@@ -784,6 +793,7 @@ async function renderDetail(node) {
   if (node.kind === 'topic') body = renderTopicDetail(node);
   else if (node.kind === 'fact') body = renderFactDetail(node);
   else if (node.kind === 'missing') body = '<p class="markdown">(unresolved reference — not live in this fold)</p>';
+  else if (node.kind === 'external') body = renderExternalDetail(node);
   else body = '<div class="markdown" id="content-box">loading…</div>';
 
   detailEl.innerHTML =
@@ -806,12 +816,113 @@ async function renderDetail(node) {
       const box = document.getElementById('content-box');
       if (box) box.textContent = 'error: ' + err.message;
     }
+  } else if (node.kind === 'external') {
+    await loadExternalDetail(node, token);
   }
 }
 
-function renderNodeMeta(node) {
+function renderExternalDetail(node) {
+  return '<div class="external-status" id="ext-status">resolving foreign target…</div>' +
+    '<div class="markdown" id="ext-excerpt"></div>' +
+    '<div class="markdown" id="content-box"></div>';
+}
+
+function externalSensitivityLabel(sensitivity) {
+  if (!sensitivity) return null;
+  const level = sensitivity.level;
+  return level ? 'marked (' + level + ')' : 'marked';
+}
+
+/// Resolve a foreign node once per selection. Content is fetched only for a
+/// resolved/drifted-stale target, and always from the cited Trunk.
+async function loadExternalDetail(node, token) {
+  let data;
+  try {
+    const url = '/api/external?trunk=' + encodeURIComponent(state.trunk) +
+      '&source=' + encodeURIComponent(node.trunk) +
+      '&digest=' + encodeURIComponent(node.digest);
+    const res = await fetch(url);
+    let payload = null;
+    try { payload = await res.json(); } catch (e) { /* ignore */ }
+    if (!res.ok || (payload && payload.error)) {
+      throw new Error((payload && payload.error) || ('external resolution failed (' + res.status + ')'));
+    }
+    data = payload;
+  } catch (err) {
+    if (token !== state.contentToken) return;
+    const statusEl = document.getElementById('ext-status');
+    if (statusEl) statusEl.textContent = 'error: ' + err.message;
+    return;
+  }
+  if (token !== state.contentToken) return;
+  await applyExternalDetail(node, data, token);
+}
+
+async function applyExternalDetail(node, data, token) {
+  const statusBadge = document.getElementById('ext-status-badge');
+  if (statusBadge) {
+    statusBadge.hidden = false;
+    statusBadge.textContent = data.status;
+    statusBadge.className = 'badge ext-status ext-status-' + data.status;
+  }
+  const sensLabel = externalSensitivityLabel(data.sensitivity);
+  if (sensLabel) {
+    const sensBadge = document.getElementById('ext-sens-badge');
+    if (sensBadge) {
+      sensBadge.hidden = false;
+      sensBadge.textContent = sensLabel;
+    }
+  }
+  const meta = document.getElementById('detail-meta');
+  if (meta) meta.outerHTML = renderNodeMeta(node, data);
+
+  const statusEl = document.getElementById('ext-status');
+  if (statusEl) {
+    const parts = ['<span class="badge ext-status ext-status-' +
+      escapeHtml(data.status) + '">' + escapeHtml(data.status) + '</span>'];
+    if (data.dangling) parts.push(' <span class="mono">' + escapeHtml(data.dangling) + '</span>');
+    if (data.detail) parts.push(' — ' + escapeHtml(data.detail));
+    if (data.status === 'drifted-stale') {
+      parts.push(' — not the current head in ' + escapeHtml(node.trunk));
+    }
+    statusEl.innerHTML = parts.join('');
+  }
+  const excerptEl = document.getElementById('ext-excerpt');
+  if (excerptEl && data.excerpt) excerptEl.innerHTML = renderMarkdown(data.excerpt);
+
+  const box = document.getElementById('content-box');
+  if (data.status !== 'resolved' && data.status !== 'drifted-stale') {
+    if (box) {
+      const reason = data.detail || data.dangling || data.status;
+      box.innerHTML = '<p>(cross-Trunk content unavailable: ' + escapeHtml(reason) + ')</p>';
+    }
+    return;
+  }
+  try {
+    const text = await fetchContent(node.digest, node.trunk);
+    if (token !== state.contentToken) return;
+    const current = document.getElementById('content-box');
+    if (current) current.innerHTML = renderMarkdown(text);
+  } catch (err) {
+    if (token !== state.contentToken) return;
+    const current = document.getElementById('content-box');
+    if (current) current.textContent = 'error: ' + err.message;
+  }
+}
+
+function renderNodeMeta(node, ext) {
   const rows = [];
-  if (node.kind === 'artifact' || node.kind === 'belief') {
+  if (node.kind === 'external') {
+    if (node.trunk) rows.push(['trunk', node.trunk, false]);
+    if (node.digest) rows.push(['digest', node.digest, true]);
+    if (ext) {
+      if (ext.target_uri) rows.push(['target', ext.target_uri, true]);
+      if (ext.current_heads && ext.current_heads.length) {
+        rows.push(['current heads', ext.current_heads.join(', '), true]);
+      }
+      if (ext.detail) rows.push(['detail', ext.detail, false]);
+    }
+  } else if (node.kind === 'artifact' || node.kind === 'belief') {
     const digest = nodeDigest(node);
     if (digest) rows.push(['digest', digest, true]);
   } else if (node.kind === 'fact') {
@@ -822,7 +933,7 @@ function renderNodeMeta(node) {
   if (node.author) rows.push(['author', node.author, false]);
   if (node.seq !== undefined && node.seq !== null) rows.push(['seq', String(node.seq), false]);
   if (!rows.length) return '';
-  return '<dl class="detail-meta">' +
+  return '<dl class="detail-meta" id="detail-meta">' +
     rows.map(([key, value, mono]) =>
       '<div><dt>' + escapeHtml(key) + '</dt><dd' + (mono ? ' class="mono"' : '') + '>' +
         escapeHtml(value) + '</dd></div>').join('') +
@@ -905,9 +1016,10 @@ function wireDetailLinks() {
   }
 }
 
-async function fetchContent(digest) {
-  const url = '/api/content?trunk=' + encodeURIComponent(state.trunk) +
+async function fetchContent(digest, sourceTrunk) {
+  let url = '/api/content?trunk=' + encodeURIComponent(state.trunk) +
     '&digest=' + encodeURIComponent(digest);
+  if (sourceTrunk) url += '&source_trunk=' + encodeURIComponent(sourceTrunk);
   const res = await fetch(url);
   if (!res.ok) {
     let message = 'content unavailable (' + res.status + ')';
