@@ -28,6 +28,8 @@ use bonsai_substrate::identity::Span;
 use bonsai_substrate::log::{Log, SharedMode};
 use serde_json::Value;
 
+use crate::cross::{CrossResolver, CrossStatus, ResolveContext};
+
 /// Longest node excerpt the knowledge graph carries for artifacts and beliefs.
 const GRAPH_EXCERPT_CHARS: usize = 180;
 
@@ -356,14 +358,156 @@ impl Contract {
 
     /// Standing groundings whose cited target has drifted from its current
     /// head — the re-grounding worklist (derived; nothing stored). Historical
-    /// cites are included, marked so they are not actioned.
+    /// cites are included, marked so they are not actioned. Foreign pointers
+    /// add rows for non-resolved statuses (drifted-stale, target-dead,
+    /// dangling); local projection rows are unchanged.
     pub fn stale_evidence(&self) -> Value {
-        stale_evidence_proj(&self.log, &self.fold(None))
+        let folded = self.fold(None);
+        let mut report = stale_evidence_proj(&self.log, &folded);
+        let resolver = CrossResolver::load_best_effort();
+        let foreign_rows = self.cross_stale_rows(&folded, &resolver);
+        if foreign_rows.is_empty() {
+            return report;
+        }
+        if let Some(rows) = report.get_mut("rows").and_then(Value::as_array_mut) {
+            rows.extend(foreign_rows);
+            rows.sort_by(|a, b| {
+                let key = |row: &Value| {
+                    (
+                        row["claim_kind"].as_str().unwrap_or("").to_string(),
+                        row["claim"].as_str().unwrap_or("").to_string(),
+                        row["target"].as_str().unwrap_or("").to_string(),
+                        row.get("trunk")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        row.get("status")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                    )
+                };
+                key(a).cmp(&key(b))
+            });
+        }
+        report
+    }
+
+    /// Foreign link/fact-cite rows whose resolution status is not `resolved`.
+    fn cross_stale_rows(&self, folded: &Fold, resolver: &CrossResolver) -> Vec<Value> {
+        let mut rows: Vec<Value> = Vec::new();
+        let fact_claims: HashSet<&str> =
+            folded.facts.values().map(|f| f.claim_id.as_str()).collect();
+
+        let push_row = |claim: &str,
+                        claim_kind: &str,
+                        span: &Span,
+                        seq: u64,
+                        fact_kind: Option<&str>,
+                        context: ResolveContext,
+                        rows: &mut Vec<Value>| {
+            let res = resolver.resolve(span, context);
+            if res.status == CrossStatus::Resolved {
+                return;
+            }
+            let (disposition, dangling) = match res.status {
+                CrossStatus::DriftedStale => ("re-cite", None),
+                CrossStatus::TargetDead => ("target-dead", None),
+                CrossStatus::Dangling => (
+                    "dangling",
+                    Some(res.dangling.map(|r| r.as_str()).unwrap_or("access-denied")),
+                ),
+                CrossStatus::Resolved => return,
+            };
+            let mut row = serde_json::json!({
+                "claim": claim,
+                "claim_kind": claim_kind,
+                "target": span.hash,
+                "target_kind": res.target_kind.unwrap_or("dead"),
+                "target_uri": res.target_uri,
+                "current_heads": res.current_heads,
+                "conflicts": [],
+                "disposition": disposition,
+                "event": self.log.event_at(seq).map(|e| e.hash).unwrap_or_default(),
+                "seq": seq,
+                "trunk": res.trunk,
+                "status": res.status.as_str(),
+            });
+            if let Some(reason) = dangling {
+                row["dangling"] = Value::String(reason.to_string());
+            }
+            if let Some(kind) = fact_kind {
+                row["fact_kind"] = Value::String(kind.to_string());
+                row["citable"] = Value::Bool(
+                    !row["current_heads"]
+                        .as_array()
+                        .map(|a| a.is_empty())
+                        .unwrap_or(true),
+                );
+            }
+            rows.push(row);
+        };
+
+        for link in &folded.links {
+            if link.target.is_local() {
+                continue;
+            }
+            let claim_kind = if folded.beliefs.contains_key(&link.claim) {
+                "belief"
+            } else if fact_claims.contains(link.claim.as_str()) {
+                "fact"
+            } else {
+                continue;
+            };
+            let historical = self
+                .log
+                .event_at(link.seq)
+                .map(|e| {
+                    e.payload
+                        .get("historical")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                })
+                .unwrap_or(false);
+            push_row(
+                &link.claim,
+                claim_kind,
+                &link.target,
+                link.seq,
+                None,
+                ResolveContext::Link {
+                    relation: link.relation,
+                    historical,
+                },
+                &mut rows,
+            );
+        }
+        for fact in folded.facts.values() {
+            let Some(cites) = &fact.cites else {
+                continue;
+            };
+            for span in cites {
+                if span.is_local() {
+                    continue;
+                }
+                push_row(
+                    &fact.claim_id,
+                    "fact",
+                    span,
+                    fact.seq,
+                    Some(fact.kind.as_str()),
+                    ResolveContext::FactCite,
+                    &mut rows,
+                );
+            }
+        }
+        rows
     }
 
     /// Outgoing and incoming evidence links anchored at a belief, artifact, or
     /// fact — the "who grounds what" question. Mirrors `bonsai links --json`;
-    /// a topic has no link anchor (use ``view``).
+    /// a topic has no link anchor (use ``view``). Incoming rows only include
+    /// local pointers; foreign rows resolve read-only against the cited Trunk.
     pub fn links(&self, reference: &str, kind_hint: Option<&str>) -> Result<Value, String> {
         let folded = self.fold(None);
         let resolved = crate::query::resolve_ref(&folded, reference, kind_hint, None, true)
@@ -378,17 +522,18 @@ impl Contract {
             crate::query::Resolved::Artifact { digest } => (digest, "artifact"),
             crate::query::Resolved::Fact { claim_id, .. } => (claim_id, "fact"),
         };
+        let resolver = CrossResolver::load_best_effort();
         let outgoing: Vec<Value> = folded
             .links
             .iter()
             .filter(|l| l.claim == anchor)
-            .map(|l| self.link_json(l, &folded))
+            .map(|l| self.link_json(l, &folded, &resolver))
             .collect();
         let incoming: Vec<Value> = folded
             .links
             .iter()
-            .filter(|l| l.target.hash == anchor)
-            .map(|l| self.link_json(l, &folded))
+            .filter(|l| l.target.is_local() && l.target.hash == anchor)
+            .map(|l| self.link_json(l, &folded, &resolver))
             .collect();
         Ok(serde_json::json!({
             "seq": folded.seq,
@@ -400,15 +545,7 @@ impl Contract {
     }
 
     /// One evidence link rendered the way `bonsai links --json` renders it.
-    fn link_json(&self, link: &Link, folded: &Fold) -> Value {
-        let target_type = if folded.artifacts.contains_key(&link.target.hash) {
-            "artifact"
-        } else if folded.beliefs.contains_key(&link.target.hash) {
-            "belief"
-        } else {
-            ""
-        };
-        let (stale, current_heads) = link_staleness(folded, link);
+    fn link_json(&self, link: &Link, folded: &Fold, resolver: &CrossResolver) -> Value {
         let historical = self
             .log()
             .event_at(link.seq)
@@ -419,6 +556,55 @@ impl Contract {
                     .unwrap_or(false)
             })
             .unwrap_or(false);
+        if !link.target.is_local() {
+            let res = resolver.resolve(
+                &link.target,
+                ResolveContext::Link {
+                    relation: link.relation,
+                    historical,
+                },
+            );
+            let mut value = serde_json::json!({
+                "claim": link.claim,
+                "relation": link.relation.as_str(),
+                "target": link.target.to_pointer(),
+                "target_kind": link.target_kind.map(|k| k.as_str()),
+                "target_type": Value::Null,
+                "stale": res.status == CrossStatus::DriftedStale,
+                "historical": historical,
+                "current_heads": res.current_heads,
+                "author": link.author,
+                "event_seq": link.seq,
+                "trunk": res.trunk,
+                "status": res.status.as_str(),
+            });
+            if res.status == CrossStatus::Dangling {
+                value["dangling"] = Value::String(
+                    res.dangling
+                        .map(|r| r.as_str())
+                        .unwrap_or("access-denied")
+                        .to_string(),
+                );
+            }
+            if let Some(uri) = &res.target_uri {
+                value["target_uri"] = Value::String(uri.clone());
+            }
+            if let Some(excerpt) = &res.excerpt {
+                value["excerpt"] = Value::String(excerpt.clone());
+            }
+            if let Some(level) = &res.sensitivity {
+                value["target_sensitivity"] = serde_json::json!({ "level": level });
+            }
+            return value;
+        }
+        let target_type = if folded.artifacts.contains_key(&link.target.hash) {
+            "artifact"
+        } else if folded.beliefs.contains_key(&link.target.hash) {
+            "belief"
+        } else {
+            ""
+        };
+        let (stale, current_heads) = link_staleness(folded, link);
         serde_json::json!({
             "claim": link.claim,
             "relation": link.relation.as_str(),
@@ -434,8 +620,11 @@ impl Contract {
         })
     }
 
-    /// Whitespace-collapsed text of a span, clipped to ``limit`` chars.
+    /// Whitespace-collapsed text of a local span, clipped to ``limit`` chars.
     fn span_text(&self, span: &Span, limit: usize) -> String {
+        if !span.is_local() {
+            return "(foreign target unavailable)".to_string();
+        }
         match self.read_span(&span.hash, span.offset, span.length) {
             Some(data) => {
                 let text = String::from_utf8_lossy(&data)
@@ -562,6 +751,7 @@ pub use bonsai_substrate::log::AppendResult;
 pub use bonsai_substrate::trunk::{default_config_path, TrunkRegistry};
 
 pub mod cli;
+pub mod cross;
 pub mod error;
 pub mod ops;
 pub mod pyjson;

@@ -3,8 +3,8 @@
 // points; grouping them into structs buys nothing here.
 #![allow(clippy::too_many_arguments)]
 
-use bonsai_substrate::identity::py_repr_str;
-use std::collections::HashSet;
+use bonsai_substrate::identity::{py_repr_str, Span};
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
 use bonsai_projection::checkpoint::fold_to_json;
@@ -16,6 +16,7 @@ use bonsai_retrieval::recall::recall_result;
 use bonsai_substrate::events::{EventType, FactKind};
 use serde_json::Value;
 
+use crate::cross::{CrossResolver, TrunkCheck};
 use crate::pyjson::dumps;
 
 use super::common::{open, short, store_root, CliError, EXIT_OK, EXIT_REFUSED, EXIT_USAGE};
@@ -185,7 +186,11 @@ fn unified_diff(left: &str, right: &str, fromfile: &str, tofile: &str) -> Vec<St
     out
 }
 
-pub fn cmd_verify(root: Option<&str>, trunk: Option<&str>) -> Result<i32, CliError> {
+pub fn cmd_verify(
+    root: Option<&str>,
+    trunk: Option<&str>,
+    cross_trunk: bool,
+) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     if !contract.verify(false) {
         println!("CHAIN BROKEN: verify() failed");
@@ -204,7 +209,60 @@ pub fn cmd_verify(root: Option<&str>, trunk: Option<&str>) -> Result<i32, CliErr
     }
     println!("chain ok: {} events{suffix}", folded.seq);
     println!("content ok: every artifact and belief blob hashes to its digest");
-    Ok(EXIT_OK)
+    if !cross_trunk {
+        return Ok(EXIT_OK);
+    }
+    let resolver = CrossResolver::load_best_effort();
+    let mut referenced: BTreeMap<String, Vec<Span>> = BTreeMap::new();
+    for event in contract.log().events() {
+        match event.event_type {
+            EventType::Link => {
+                if let Some(span) = event
+                    .payload
+                    .get("target")
+                    .and_then(Span::from_pointer)
+                    .filter(|s| !s.is_local())
+                {
+                    if let Some(name) = span.trunk.clone() {
+                        referenced.entry(name).or_default().push(span);
+                    }
+                }
+            }
+            EventType::FactAdded | EventType::FactReplaced => {
+                for pointer in event
+                    .payload
+                    .get("cites")
+                    .and_then(Value::as_array)
+                    .map(|a| a.as_slice())
+                    .unwrap_or(&[])
+                {
+                    if let Some(span) = Span::from_pointer(pointer).filter(|s| !s.is_local()) {
+                        if let Some(name) = span.trunk.clone() {
+                            referenced.entry(name).or_default().push(span);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut failed = false;
+    for (name, mut spans) in referenced {
+        spans.sort_by(|a, b| (&a.hash, a.offset, a.length).cmp(&(&b.hash, b.offset, b.length)));
+        spans.dedup_by(|a, b| a.hash == b.hash && a.offset == b.offset && a.length == b.length);
+        match resolver.verify_trunk(&name, &spans) {
+            TrunkCheck::Resolved => println!("cross-trunk {name}: resolved"),
+            TrunkCheck::Dangling(dangling) => {
+                println!("cross-trunk {name}: dangling: {}", dangling.reason.as_str());
+                failed = true;
+            }
+            TrunkCheck::CitedVerifyFailed(why) => {
+                println!("cross-trunk {name}: cited-verify-failed: {why}");
+                failed = true;
+            }
+        }
+    }
+    Ok(if failed { EXIT_REFUSED } else { EXIT_OK })
 }
 
 pub fn cmd_fold(
@@ -1036,6 +1094,7 @@ pub fn cmd_view(
 ) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(None);
+    let resolver = CrossResolver::load_best_effort();
     let resolved = super::resolve::resolve_ref(&folded, reference, ty, fact_kind, false)?;
     let is_tracked = match &resolved {
         Resolved::Artifact { digest } => {
@@ -1058,7 +1117,7 @@ pub fn cmd_view(
                 super::format::topic_json(&folded.topics[id], &folded, &contract)
             }
             Resolved::Belief { digest } => {
-                super::format::belief_json(&folded.beliefs[digest], &folded, &contract)
+                super::format::belief_json(&folded.beliefs[digest], &folded, &contract, &resolver)
             }
             Resolved::Artifact { digest } => {
                 let mut p = super::format::artifact_json(
@@ -1066,6 +1125,7 @@ pub fn cmd_view(
                     &folded,
                     contract.log(),
                     &contract,
+                    &resolver,
                 );
                 if let Value::Object(map) = &mut p {
                     map.insert("tracked".to_string(), serde_json::Value::Bool(is_tracked));
@@ -1074,7 +1134,7 @@ pub fn cmd_view(
             }
             Resolved::Fact { kind, claim_id } => {
                 let fact = &folded.facts[&(*kind, claim_id.clone())];
-                super::format::fact_json(fact, &folded, contract.log(), &contract)
+                super::format::fact_json(fact, &folded, contract.log(), &contract, &resolver)
             }
         };
         println!("{}", dumps(&payload));
@@ -1092,6 +1152,7 @@ pub fn cmd_view(
                 &folded,
                 contract.log(),
                 &contract,
+                &resolver,
                 full
             )
         ),
@@ -1103,6 +1164,7 @@ pub fn cmd_view(
                     &folded,
                     contract.log(),
                     &contract,
+                    &resolver,
                     full
                 )
             );
@@ -1114,7 +1176,7 @@ pub fn cmd_view(
             let fact = &folded.facts[&(*kind, claim_id.clone())];
             println!(
                 "{}",
-                super::format::fact_text(fact, &folded, contract.log(), &contract, full)
+                super::format::fact_text(fact, &folded, contract.log(), &contract, &resolver, full)
             );
         }
     }
@@ -1131,6 +1193,7 @@ pub fn cmd_links(
 ) -> Result<i32, CliError> {
     let contract = open(&store_root(root, trunk)?);
     let folded = contract.fold(None);
+    let resolver = CrossResolver::load_best_effort();
     let resolved = super::resolve::resolve_ref(&folded, reference, ty, None, true)?;
     let anchor = match &resolved {
         Resolved::Topic { .. } => {
@@ -1146,14 +1209,14 @@ pub fn cmd_links(
     let incoming: Vec<&Link> = folded
         .links
         .iter()
-        .filter(|l| l.target.hash == anchor)
+        .filter(|l| l.target.is_local() && l.target.hash == anchor)
         .collect();
     if json {
         let payload = serde_json::json!({
             "seq": folded.seq, "ref": anchor,
             "type": match &resolved { Resolved::Fact{..} => "fact", Resolved::Belief{..} => "belief", Resolved::Artifact{..} => "artifact", _ => "" },
-            "outgoing": outgoing.iter().map(|l| super::format::link_json(l, &folded, &contract)).collect::<Vec<_>>(),
-            "incoming": incoming.iter().map(|l| super::format::link_json(l, &folded, &contract)).collect::<Vec<_>>(),
+            "outgoing": outgoing.iter().map(|l| super::format::link_json(l, &folded, &contract, &resolver)).collect::<Vec<_>>(),
+            "incoming": incoming.iter().map(|l| super::format::link_json(l, &folded, &contract, &resolver)).collect::<Vec<_>>(),
         });
         println!("{}", dumps(&payload));
         return Ok(EXIT_OK);
@@ -1166,23 +1229,64 @@ pub fn cmd_links(
     let mut lines = vec![format!("links for {}  ({label})", short(&anchor, full))];
     lines.push(format!("  outgoing ({})", outgoing.len()));
     for link in &outgoing {
-        lines.push(format!(
-            "    {:<12} -> {}  [{}]  seq {}  \"{}\"",
-            link.relation.as_str(),
-            short(&link.target.hash, full),
-            super::format::link_target_label(&folded, link),
-            link.seq,
-            super::format::span_text(&contract, &link.target, 120)
-        ));
+        let historical = contract
+            .log()
+            .event_at(link.seq)
+            .map(|e| {
+                e.payload
+                    .get("historical")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false);
+        let context = crate::cross::ResolveContext::Link {
+            relation: link.relation,
+            historical,
+        };
+        if link.target.is_local() {
+            lines.push(format!(
+                "    {:<12} -> {}  [{}]  seq {}  \"{}\"",
+                link.relation.as_str(),
+                short(&link.target.hash, full),
+                super::format::link_target_label(&folded, link),
+                link.seq,
+                super::format::span_text(&contract, &resolver, &link.target, context, 120)
+            ));
+        } else {
+            let res = resolver.resolve(&link.target, context);
+            lines.push(format!(
+                "    {:<12} -> {}:{}  [{}]  seq {}  \"{}\"",
+                link.relation.as_str(),
+                link.target.trunk.as_deref().unwrap_or(""),
+                short(&link.target.hash, full),
+                res.status.as_str(),
+                link.seq,
+                super::format::span_text(&contract, &resolver, &link.target, context, 120)
+            ));
+        }
     }
     lines.push(format!("  incoming ({})", incoming.len()));
     for link in &incoming {
+        let historical = contract
+            .log()
+            .event_at(link.seq)
+            .map(|e| {
+                e.payload
+                    .get("historical")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false);
+        let context = crate::cross::ResolveContext::Link {
+            relation: link.relation,
+            historical,
+        };
         lines.push(format!(
             "    {:<12} <- {}  seq {}  \"{}\"",
             link.relation.as_str(),
             short(&link.claim, full),
             link.seq,
-            super::format::span_text(&contract, &link.target, 120)
+            super::format::span_text(&contract, &resolver, &link.target, context, 120)
         ));
     }
     println!("{}", lines.join("\n"));

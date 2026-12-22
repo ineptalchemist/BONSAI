@@ -253,6 +253,13 @@ impl Span {
         Ok(span)
     }
 
+    /// Whether this pointer addresses content in the local Trunk (no `trunk`
+    /// qualifier). Local lookups must guard on this so a foreign pointer whose
+    /// digest collides with local content never matches the local CAS/fold.
+    pub fn is_local(&self) -> bool {
+        self.trunk.is_none()
+    }
+
     pub fn to_pointer(&self) -> Value {
         let mut pointer = serde_json::Map::new();
         pointer.insert("hash".to_string(), Value::String(self.hash.clone()));

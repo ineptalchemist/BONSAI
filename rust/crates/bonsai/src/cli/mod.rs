@@ -111,6 +111,13 @@ pub enum Command {
         /// Why a historical cite is legitimate (recorded as the link's reasonText).
         #[arg(long)]
         text: Option<String>,
+        /// Cite evidence in another registered Trunk (TARGET may be a digest or
+        /// an exact source URI resolved to the current head in that Trunk).
+        #[arg(long, value_name = "NAME")]
+        target_trunk: Option<String>,
+        /// Allow a cross-Trunk cite whose target is marked sensitive.
+        #[arg(long)]
+        allow_sensitive: bool,
     },
     Topic {
         id: String,
@@ -134,6 +141,9 @@ pub enum Command {
         cite: Vec<String>,
         #[arg(long)]
         reason: Option<String>,
+        /// Allow a cross-Trunk cite whose target is marked sensitive.
+        #[arg(long)]
+        allow_sensitive: bool,
     },
     Link {
         topic: String,
@@ -292,6 +302,9 @@ pub enum Command {
         plan: Option<String>,
         #[arg(long)]
         full: bool,
+        /// Allow approving a cross-Trunk proposal whose target is marked sensitive.
+        #[arg(long)]
+        allow_sensitive: bool,
     },
     Decline {
         proposal: String,
@@ -402,7 +415,11 @@ pub enum Command {
         a: String,
         b: String,
     },
-    Verify,
+    Verify {
+        /// Also verify every cited Trunk read-only (foreign links/fact cites).
+        #[arg(long)]
+        cross_trunk: bool,
+    },
     Check {
         #[arg(long)]
         topic: Option<String>,
@@ -439,7 +456,7 @@ fn dispatch(cli: Cli) -> Result<i32, CliError> {
     let trunk = cli.trunk.as_deref();
     let author = cli.author.as_deref();
     match cli.command {
-        Verify => read::cmd_verify(root, trunk),
+        Verify { cross_trunk } => read::cmd_verify(root, trunk, cross_trunk),
         Fold { seq, json, full } => read::cmd_fold(root, trunk, seq, json, full),
         Graph { seq, format, full } => read::cmd_graph(root, trunk, seq, &format, full),
         Log { tail, full } => read::cmd_log(root, trunk, tail, full),
@@ -604,6 +621,8 @@ fn dispatch(cli: Cli) -> Result<i32, CliError> {
             relation,
             historical,
             text,
+            target_trunk,
+            allow_sensitive,
         } => Ok(write::cmd_cite(
             root,
             trunk,
@@ -615,6 +634,8 @@ fn dispatch(cli: Cli) -> Result<i32, CliError> {
             relation.as_deref(),
             historical,
             text.as_deref(),
+            target_trunk.as_deref(),
+            allow_sensitive,
         )),
         Topic { id, name } => Ok(write::cmd_topic(root, trunk, author, &id, name.as_deref())),
         Subtopic { parent, child } => Ok(write::cmd_subtopic(root, trunk, author, &parent, &child)),
@@ -625,6 +646,7 @@ fn dispatch(cli: Cli) -> Result<i32, CliError> {
             value,
             cite,
             reason,
+            allow_sensitive,
         } => Ok(write::cmd_fact(
             root,
             trunk,
@@ -634,6 +656,7 @@ fn dispatch(cli: Cli) -> Result<i32, CliError> {
             &value,
             cite,
             reason.as_deref(),
+            allow_sensitive,
         )),
         Link {
             topic,
@@ -741,6 +764,7 @@ fn dispatch(cli: Cli) -> Result<i32, CliError> {
             dry_run,
             plan,
             full,
+            allow_sensitive,
         } => Ok(write::cmd_approve(
             root,
             trunk,
@@ -759,6 +783,7 @@ fn dispatch(cli: Cli) -> Result<i32, CliError> {
             dry_run,
             plan.as_deref(),
             full,
+            allow_sensitive,
         )),
         Decline { proposal, text } => Ok(write::cmd_decline(
             root,

@@ -10,6 +10,7 @@ use bonsai_substrate::identity::{claim_id, py_repr_str, py_repr_value, Span};
 use bonsai_substrate::log::Log;
 use serde_json::{json, Value};
 
+use crate::cross::{CrossResolver, CrossStatus, ResolveContext};
 use crate::pyjson::dumps_compact_utf8;
 use crate::Contract;
 
@@ -40,7 +41,20 @@ fn clip(text: &str, limit: usize) -> String {
     }
 }
 
-pub fn span_text(contract: &Contract, span: &Span, limit: usize) -> String {
+pub fn span_text(
+    contract: &Contract,
+    resolver: &CrossResolver,
+    span: &Span,
+    context: ResolveContext,
+    limit: usize,
+) -> String {
+    if !span.is_local() {
+        let res = resolver.resolve(span, context);
+        return match res.excerpt {
+            Some(text) => clip(&text, limit),
+            None => res.placeholder(),
+        };
+    }
     match contract.read_span(&span.hash, span.offset, span.length) {
         Some(data) => clip(
             &String::from_utf8_lossy(&data)
@@ -69,7 +83,26 @@ fn sensitivity_suffix(sensitivity: Option<&str>) -> String {
     }
 }
 
+fn link_context(log: &Log, link: &Link) -> ResolveContext {
+    let historical = log
+        .event_at(link.seq)
+        .map(|e| {
+            e.payload
+                .get("historical")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        })
+        .unwrap_or(false);
+    ResolveContext::Link {
+        relation: link.relation,
+        historical,
+    }
+}
+
 pub fn link_target_label(folded: &Fold, link: &Link) -> &'static str {
+    if !link.target.is_local() {
+        return "external";
+    }
     if let Some(kind) = link.target_kind {
         return kind.as_str();
     }
@@ -668,15 +701,12 @@ fn sensitivity_json(folded: &Fold, digest: &str) -> Value {
     }
 }
 
-pub fn link_json(link: &Link, folded: &Fold, contract: &Contract) -> Value {
-    let target_type = if folded.artifacts.contains_key(&link.target.hash) {
-        "artifact"
-    } else if folded.beliefs.contains_key(&link.target.hash) {
-        "belief"
-    } else {
-        ""
-    };
-    let (stale, current_heads) = bonsai_projection::stale::link_staleness(folded, link);
+pub fn link_json(
+    link: &Link,
+    folded: &Fold,
+    contract: &Contract,
+    resolver: &CrossResolver,
+) -> Value {
     let historical = contract
         .log()
         .event_at(link.seq)
@@ -687,6 +717,55 @@ pub fn link_json(link: &Link, folded: &Fold, contract: &Contract) -> Value {
                 .unwrap_or(false)
         })
         .unwrap_or(false);
+    if !link.target.is_local() {
+        let res = resolver.resolve(
+            &link.target,
+            ResolveContext::Link {
+                relation: link.relation,
+                historical,
+            },
+        );
+        let mut value = json!({
+            "claim": link.claim,
+            "relation": link.relation.as_str(),
+            "target": link.target.to_pointer(),
+            "target_kind": link.target_kind.map(|k| k.as_str()),
+            "target_type": Value::Null,
+            "stale": res.status == CrossStatus::DriftedStale,
+            "historical": historical,
+            "current_heads": res.current_heads,
+            "author": link.author,
+            "event_seq": link.seq,
+            "trunk": res.trunk,
+            "status": res.status.as_str(),
+        });
+        if res.status == CrossStatus::Dangling {
+            value["dangling"] = Value::String(
+                res.dangling
+                    .map(|r| r.as_str())
+                    .unwrap_or("access-denied")
+                    .to_string(),
+            );
+        }
+        if let Some(uri) = &res.target_uri {
+            value["target_uri"] = Value::String(uri.clone());
+        }
+        if let Some(excerpt) = &res.excerpt {
+            value["excerpt"] = Value::String(excerpt.clone());
+        }
+        if let Some(level) = &res.sensitivity {
+            value["target_sensitivity"] = json!({ "level": level });
+        }
+        return value;
+    }
+    let target_type = if folded.artifacts.contains_key(&link.target.hash) {
+        "artifact"
+    } else if folded.beliefs.contains_key(&link.target.hash) {
+        "belief"
+    } else {
+        ""
+    };
+    let (stale, current_heads) = bonsai_projection::stale::link_staleness(folded, link);
     json!({
         "claim": link.claim,
         "relation": link.relation.as_str(),
@@ -696,7 +775,7 @@ pub fn link_json(link: &Link, folded: &Fold, contract: &Contract) -> Value {
         "stale": stale,
         "historical": historical,
         "current_heads": current_heads,
-        "excerpt": span_text(contract, &link.target, 120),
+        "excerpt": span_text(contract, resolver, &link.target, ResolveContext::Link { relation: link.relation, historical }, 120),
         "author": link.author,
         "event_seq": link.seq,
     })
@@ -731,6 +810,7 @@ fn stale_supports<'a>(folded: &'a Fold, claim: &str) -> Vec<&'a Link> {
         .filter(|l| {
             l.claim == claim
                 && l.relation == LinkRelation::Supports
+                && l.target.is_local()
                 && folded.artifacts.contains_key(&l.target.hash)
                 && !folded.artifacts[&l.target.hash].current
         })
@@ -932,6 +1012,7 @@ pub fn belief_json(
     belief: &bonsai_projection::fold::Belief,
     folded: &Fold,
     contract: &Contract,
+    resolver: &CrossResolver,
 ) -> Value {
     let prov = folded
         .provenance
@@ -955,8 +1036,8 @@ pub fn belief_json(
         "sensitivity": sensitivity_json(folded, &belief.digest),
         "prose": belief_prose(contract, &belief.digest),
         "linked_in": linked_in(folded, &belief.digest),
-        "links": belief_links(folded, &belief.digest).iter().map(|l| link_json(l, folded, contract)).collect::<Vec<_>>(),
-        "links_in": folded.links.iter().filter(|l| l.target.hash == belief.digest).map(|l| link_json(l, folded, contract)).collect::<Vec<_>>(),
+        "links": belief_links(folded, &belief.digest).iter().map(|l| link_json(l, folded, contract, resolver)).collect::<Vec<_>>(),
+        "links_in": folded.links.iter().filter(|l| l.target.is_local() && l.target.hash == belief.digest).map(|l| link_json(l, folded, contract, resolver)).collect::<Vec<_>>(),
     }).pipe_provenance(prov)
 }
 
@@ -965,6 +1046,7 @@ pub fn artifact_json(
     folded: &Fold,
     log: &Log,
     contract: &Contract,
+    resolver: &CrossResolver,
 ) -> Value {
     let prov = folded
         .provenance
@@ -972,7 +1054,7 @@ pub fn artifact_json(
     let incoming: Vec<&Link> = folded
         .links
         .iter()
-        .filter(|l| l.target.hash == artifact.digest)
+        .filter(|l| l.target.is_local() && l.target.hash == artifact.digest)
         .collect();
     json!({
         "seq": folded.seq, "type": "artifact", "digest": artifact.digest,
@@ -982,7 +1064,7 @@ pub fn artifact_json(
         "superseded_by": folded.superseded_by.get(&artifact.digest).cloned().unwrap_or_default(),
         "sensitivity": sensitivity_json(folded, &artifact.digest),
         "linked_in": linked_in(folded, &artifact.digest),
-        "links_in": incoming.iter().map(|l| link_json(l, folded, contract)).collect::<Vec<_>>(),
+        "links_in": incoming.iter().map(|l| link_json(l, folded, contract, resolver)).collect::<Vec<_>>(),
         "versions": artifact.source_uri.as_deref().map(|uri| artifact_versions(log, folded, uri)).unwrap_or_default(),
     }).pipe_provenance(prov)
 }
@@ -1044,6 +1126,7 @@ pub fn fact_json(
     folded: &Fold,
     log: &Log,
     contract: &Contract,
+    resolver: &CrossResolver,
 ) -> Value {
     let pair = if fact.kind == FactKind::Membership {
         parse_membership_key(&fact.claim)
@@ -1060,11 +1143,32 @@ pub fn fact_json(
             c.iter()
                 .map(|s| {
                     let mut p = s.to_pointer();
-                    if let Value::Object(map) = &mut p {
-                        map.insert(
-                            "text".to_string(),
-                            Value::String(span_text(contract, s, 120)),
-                        );
+                    if s.is_local() {
+                        let text = span_text(contract, resolver, s, ResolveContext::FactCite, 120);
+                        if let Value::Object(map) = &mut p {
+                            map.insert("text".to_string(), Value::String(text));
+                        }
+                    } else {
+                        let res = resolver.resolve(s, ResolveContext::FactCite);
+                        let text = res.excerpt.clone().unwrap_or_else(|| res.placeholder());
+                        if let Value::Object(map) = &mut p {
+                            map.insert("text".to_string(), Value::String(text));
+                            map.insert(
+                                "status".to_string(),
+                                Value::String(res.status.as_str().to_string()),
+                            );
+                            if res.status == CrossStatus::Dangling {
+                                map.insert(
+                                    "dangling".to_string(),
+                                    Value::String(
+                                        res.dangling
+                                            .map(|r| r.as_str())
+                                            .unwrap_or("access-denied")
+                                            .to_string(),
+                                    ),
+                                );
+                            }
+                        }
                     }
                     p
                 })
@@ -1079,7 +1183,7 @@ pub fn fact_json(
         "sensitivity": sensitivity_json(folded, &fact.claim_id),
         "linked_in": linked_in(folded, &fact.claim_id),
         "cites": cites,
-        "links": folded.links.iter().filter(|l| l.claim == fact.claim_id).map(|l| link_json(l, folded, contract)).collect::<Vec<_>>(),
+        "links": folded.links.iter().filter(|l| l.claim == fact.claim_id).map(|l| link_json(l, folded, contract, resolver)).collect::<Vec<_>>(),
         "history": fact_history(folded, log, fact),
     }).pipe_provenance(prov)
 }
@@ -1252,6 +1356,7 @@ pub fn belief_text(
     folded: &Fold,
     log: &Log,
     contract: &Contract,
+    resolver: &CrossResolver,
     full: bool,
 ) -> String {
     let mut lines = vec![format!(
@@ -1320,13 +1425,19 @@ pub fn belief_text(
             link.relation.as_str(),
             short(&link.target.hash, full),
             link_target_label(folded, link),
-            span_text(contract, &link.target, 120)
+            span_text(
+                contract,
+                resolver,
+                &link.target,
+                link_context(log, link),
+                120
+            )
         ));
     }
     let incoming: Vec<&Link> = folded
         .links
         .iter()
-        .filter(|l| l.target.hash == belief.digest)
+        .filter(|l| l.target.is_local() && l.target.hash == belief.digest)
         .collect();
     lines.push(format!("  links in ({})", incoming.len()));
     for link in incoming {
@@ -1339,7 +1450,13 @@ pub fn belief_text(
             "    {:<12} <- {}  {span}  \"{}\"",
             link.relation.as_str(),
             short(&link.claim, full),
-            span_text(contract, &link.target, 120)
+            span_text(
+                contract,
+                resolver,
+                &link.target,
+                link_context(log, link),
+                120
+            )
         ));
     }
     lines.join("\n")
@@ -1350,6 +1467,7 @@ pub fn artifact_text(
     folded: &Fold,
     log: &Log,
     contract: &Contract,
+    resolver: &CrossResolver,
     full: bool,
 ) -> String {
     let mut lines = vec![format!(
@@ -1407,7 +1525,7 @@ pub fn artifact_text(
     let incoming: Vec<&Link> = folded
         .links
         .iter()
-        .filter(|l| l.target.hash == artifact.digest)
+        .filter(|l| l.target.is_local() && l.target.hash == artifact.digest)
         .collect();
     lines.push(format!("  links in ({})", incoming.len()));
     for link in incoming {
@@ -1420,7 +1538,13 @@ pub fn artifact_text(
             "    {:<12} {} -> {span}  \"{}\"",
             link.relation.as_str(),
             short(&link.claim, full),
-            span_text(contract, &link.target, 120)
+            span_text(
+                contract,
+                resolver,
+                &link.target,
+                link_context(log, link),
+                120
+            )
         ));
     }
     if let Some(uri) = &artifact.source_uri {
@@ -1455,6 +1579,7 @@ pub fn fact_text(
     folded: &Fold,
     log: &Log,
     contract: &Contract,
+    resolver: &CrossResolver,
     full: bool,
 ) -> String {
     let pair = if fact.kind == FactKind::Membership {
@@ -1504,7 +1629,7 @@ pub fn fact_text(
                 short(&span.hash, full),
                 span.offset,
                 span.offset + span.length,
-                span_text(contract, span, 120)
+                span_text(contract, resolver, span, ResolveContext::FactCite, 120)
             ));
         }
     }
@@ -1526,7 +1651,13 @@ pub fn fact_text(
                 link.relation.as_str(),
                 short(&link.target.hash, full),
                 link_target_label(folded, link),
-                span_text(contract, &link.target, 120)
+                span_text(
+                    contract,
+                    resolver,
+                    &link.target,
+                    link_context(log, link),
+                    120
+                )
             ));
         }
     }

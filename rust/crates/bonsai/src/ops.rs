@@ -1119,6 +1119,9 @@ pub fn gone_rows(
     };
 
     for link in &folded.links {
+        if !link.target.is_local() {
+            continue;
+        }
         let claim_kind = if folded.beliefs.contains_key(&link.claim) {
             "belief"
         } else if fact_claims.contains(link.claim.as_str()) {
@@ -1140,6 +1143,9 @@ pub fn gone_rows(
             continue;
         };
         for span in cites {
+            if !span.is_local() {
+                continue;
+            }
             push(
                 &fact.claim_id,
                 "fact",

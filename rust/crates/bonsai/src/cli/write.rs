@@ -20,10 +20,10 @@ use std::path::{Path, PathBuf};
 use bonsai_projection::batch::{batch_conflicts, batch_token};
 use bonsai_projection::fold::{lineage_component, membership_key, resolved_items};
 use bonsai_substrate::events::{
-    content_id, identity_projection, EventType, FactKind, RejectReason, NOTE_MAX,
+    content_id, identity_projection, EventType, FactKind, LinkRelation, RejectReason, NOTE_MAX,
 };
 use bonsai_substrate::identity::{
-    canonical_json, claim_id, is_canonical_number, py_repr_value, sha256_hex,
+    canonical_json, claim_id, is_canonical_number, is_digest, py_repr_value, sha256_hex, Span,
 };
 use bonsai_substrate::log::{event_count, AppendResult, Log};
 use bonsai_substrate::trunk::{
@@ -31,6 +31,7 @@ use bonsai_substrate::trunk::{
 };
 use serde_json::Value;
 
+use crate::cross::{CrossResolver, CrossStatus, Dangling, Resolution, ResolveContext};
 use crate::query::guess_mime;
 use crate::Contract;
 
@@ -40,9 +41,9 @@ use super::common::{
 };
 use super::format::summarize_event;
 use super::resolve::{
-    approved_proposals, embedded_event, embedded_payload, latest_arrivals, live_arrivals_by_uri,
-    match_digest_prefix, proposal_label, proposals, resolve_item, resolve_proposal, resolve_topic,
-    uri_key,
+    approved_proposals, embedded_event, embedded_payload, head_digest, latest_arrivals,
+    live_arrivals_by_uri, match_digest_prefix, proposal_label, proposals, resolve_item,
+    resolve_proposal, resolve_topic, uri_key,
 };
 
 // guess_mime lives in `crate::query` (shared by ops and the MCP server).
@@ -179,36 +180,237 @@ fn parse_scalar(text: &str) -> Result<Value, CliError> {
     }
 }
 
-fn parse_cite(contract: &Contract, spec: &str) -> Result<Value, CliError> {
+#[derive(Debug, Clone)]
+struct CiteSpec {
+    trunk: Option<String>,
+    hash: String,
+    offset: i64,
+    length: Option<i64>,
+}
+
+/// Parse `[TRUNK:]HASH[:OFFSET[:LENGTH]]`. A 64-hex digest never contains
+/// `:`, so a non-digest leading segment before a digest is the Trunk prefix.
+/// Malformed specs without a Trunk prefix keep the legacy diagnostics.
+fn parse_cite_spec(spec: &str) -> Result<CiteSpec, CliError> {
     let parts: Vec<&str> = spec.split(':').collect();
-    if parts.len() > 3 {
+    let first = parts.first().copied().unwrap_or("");
+    let (trunk, hash, offset_raw, length_raw) = if is_digest(first) {
+        if parts.len() > 3 {
+            return Err(CliError(format!(
+                "bad --cite {} (expected HASH[:OFFSET[:LENGTH]])",
+                py_repr_str(spec)
+            )));
+        }
+        (None, first, parts.get(1).copied(), parts.get(2).copied())
+    } else if parts.len() >= 2 && is_digest(parts[1]) {
+        let name = parts[0];
+        if !valid_name(name) {
+            return Err(CliError(format!(
+                "bad --cite {} (invalid Trunk name {:?}; expected TRUNK:HASH[:OFFSET[:LENGTH]])",
+                py_repr_str(spec),
+                name
+            )));
+        }
+        if parts.len() > 4 {
+            return Err(CliError(format!(
+                "bad --cite {} (expected TRUNK:HASH[:OFFSET[:LENGTH]])",
+                py_repr_str(spec)
+            )));
+        }
+        (
+            Some(name.to_string()),
+            parts[1],
+            parts.get(2).copied(),
+            parts.get(3).copied(),
+        )
+    } else if parts.len() >= 2 && valid_name(first) && parts[1].trim().parse::<i64>().is_err() {
+        // A valid Trunk name followed by something that is not a digest
+        // (e.g. an uppercase or malformed digest) is a trunk-qualified spec
+        // with a bad digest, not a local pointer with a bad offset.
         return Err(CliError(format!(
-            "bad --cite {} (expected HASH[:OFFSET[:LENGTH]])",
+            "bad --cite {} (HASH must be a 64-character lowercase hex digest; expected TRUNK:HASH[:OFFSET[:LENGTH]])",
             py_repr_str(spec)
         )));
-    }
-    let offset = if parts.len() > 1 && !parts[1].is_empty() {
-        parts[1].trim().parse::<i64>().map_err(|_| {
-            CliError(format!(
-                "bad --cite {} (offsets must be integers)",
+    } else {
+        if parts.len() > 3 {
+            return Err(CliError(format!(
+                "bad --cite {} (expected HASH[:OFFSET[:LENGTH]])",
                 py_repr_str(spec)
-            ))
-        })?
+            )));
+        }
+        (None, first, parts.get(1).copied(), parts.get(2).copied())
+    };
+    let offset = if let Some(raw) = offset_raw {
+        if raw.is_empty() {
+            0
+        } else {
+            raw.trim().parse::<i64>().map_err(|_| {
+                CliError(format!(
+                    "bad --cite {} (offsets must be integers)",
+                    py_repr_str(spec)
+                ))
+            })?
+        }
     } else {
         0
     };
-    let length = if parts.len() > 2 && !parts[2].is_empty() {
-        Some(parts[2].trim().parse::<i64>().map_err(|_| {
-            CliError(format!(
-                "bad --cite {} (offsets must be integers)",
-                py_repr_str(spec)
-            ))
-        })?)
+    let length = if let Some(raw) = length_raw {
+        if raw.is_empty() {
+            None
+        } else {
+            Some(raw.trim().parse::<i64>().map_err(|_| {
+                CliError(format!(
+                    "bad --cite {} (offsets must be integers)",
+                    py_repr_str(spec)
+                ))
+            })?)
+        }
     } else {
         None
     };
-    let length = length.unwrap_or(super::common::blob_size(contract, parts[0])? as i64 - offset);
-    Ok(serde_json::json!({"hash": parts[0], "offset": offset, "length": length}))
+    Ok(CiteSpec {
+        trunk,
+        hash: hash.to_string(),
+        offset,
+        length,
+    })
+}
+
+fn parse_cite(contract: &Contract, spec: &str) -> Result<Value, CliError> {
+    let parsed = parse_cite_spec(spec)?;
+    let length = match parsed.length {
+        Some(length) => length,
+        None => super::common::blob_size(contract, &parsed.hash)? as i64 - parsed.offset,
+    };
+    Ok(serde_json::json!({
+        "hash": parsed.hash,
+        "offset": parsed.offset,
+        "length": length
+    }))
+}
+
+fn dangling_cli_error(trunk: &str, dangling: &Dangling) -> CliError {
+    CliError(format!(
+        "Trunk {:?}: dangling: {} ({})",
+        trunk,
+        dangling.reason.as_str(),
+        dangling.detail
+    ))
+}
+
+fn resolution_error(trunk: &str, res: &Resolution) -> String {
+    let short_hash = short(&res.hash, false);
+    match res.status {
+        CrossStatus::Dangling => format!(
+            "Trunk {:?}: dangling: {} ({})",
+            trunk,
+            res.dangling
+                .map(|r| r.as_str())
+                .unwrap_or("access-denied"),
+            res.detail.as_deref().unwrap_or("")
+        ),
+        CrossStatus::DriftedStale => format!(
+            "cross-Trunk target {short_hash} in Trunk {:?} is drifted-stale: target is not current; re-cite a current head or pass --historical --text for a link",
+            trunk
+        ),
+        CrossStatus::TargetDead => format!(
+            "cross-Trunk target {short_hash} in Trunk {:?} is target-dead: {}",
+            trunk,
+            res.detail.as_deref().unwrap_or("target is not usable")
+        ),
+        CrossStatus::Resolved => String::new(),
+    }
+}
+
+fn sensitivity_error(trunk: &str, res: &Resolution) -> String {
+    format!(
+        "cross-Trunk target {} in Trunk {:?} is marked sensitive; pass --allow-sensitive on cite, fact, or approve to override",
+        short(&res.hash, false),
+        trunk
+    )
+}
+
+fn foreign_refs_in_event(event: &Value) -> Vec<(String, Span, ResolveContext)> {
+    let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
+    let payload = event
+        .get("payload")
+        .cloned()
+        .unwrap_or(Value::Object(Default::default()));
+    let mut refs = Vec::new();
+    if event_type == "link" {
+        if let Some(span) = payload.get("target").and_then(Span::from_pointer) {
+            if let Some(trunk) = span.trunk.clone() {
+                let relation = LinkRelation::from_str(
+                    payload
+                        .get("relation")
+                        .and_then(Value::as_str)
+                        .unwrap_or("supports"),
+                )
+                .unwrap_or(LinkRelation::Supports);
+                let historical = payload
+                    .get("historical")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                refs.push((
+                    trunk,
+                    span,
+                    ResolveContext::Link {
+                        relation,
+                        historical,
+                    },
+                ));
+            }
+        }
+    } else if event_type == "fact-added" || event_type == "fact-replaced" {
+        for pointer in payload
+            .get("cites")
+            .and_then(Value::as_array)
+            .map(|a| a.as_slice())
+            .unwrap_or(&[])
+        {
+            if let Some(span) = Span::from_pointer(pointer) {
+                if let Some(trunk) = span.trunk.clone() {
+                    refs.push((trunk, span, ResolveContext::FactCite));
+                }
+            }
+        }
+    }
+    refs
+}
+
+fn validate_foreign_pointers(
+    event: &Value,
+    resolver: &CrossResolver,
+    author: &str,
+    allow_sensitive: bool,
+) -> Result<(), String> {
+    if allow_sensitive && author == "agent" {
+        return Err("an agent may never pass --allow-sensitive".to_string());
+    }
+    for (trunk, span, context) in foreign_refs_in_event(event) {
+        let res = resolver.resolve(&span, context);
+        if !res.status.is_resolved() {
+            return Err(resolution_error(&trunk, &res));
+        }
+        if res.is_marked_sensitive() && !allow_sensitive {
+            return Err(sensitivity_error(&trunk, &res));
+        }
+    }
+    Ok(())
+}
+
+fn resolve_cite_target_local(contract: &Contract, target: &str) -> Result<String, CliError> {
+    if is_digest(target) {
+        return Ok(target.to_string());
+    }
+    let folded = contract.fold(None);
+    let live = live_arrivals_by_uri(contract.log());
+    if !live.contains_key(target) {
+        return Err(CliError(format!(
+            "cite target must be a lowercase artifact digest or an exact source URI (no suffix matching); no live artifact matches {target:?}"
+        )));
+    }
+    head_digest(&folded, &live, target)
 }
 
 fn resolve_artifact_ref(
@@ -747,15 +949,83 @@ pub fn cmd_cite(
     relation: Option<&str>,
     historical: bool,
     text: Option<&str>,
+    target_trunk: Option<&str>,
+    allow_sensitive: bool,
 ) -> i32 {
     match (|| -> Result<_, CliError> {
         let author = author(author_)?.to_string();
+        if allow_sensitive && author == "agent" {
+            return Err(CliError("an agent may never pass --allow-sensitive".into()));
+        }
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
         let offset = offset.unwrap_or(0);
-        let length = length.unwrap_or(super::common::blob_size(&contract, target)? as i64 - offset);
         let relation = relation.unwrap_or("supports");
-        let mut payload = serde_json::json!({"claim": claim, "target": {"hash": target, "offset": offset, "length": length}, "relation": relation});
+        let mut resolver: Option<CrossResolver> = None;
+        let target_pointer;
+        if let Some(trunk_name) = target_trunk {
+            let resolver_instance = CrossResolver::load_best_effort();
+            let same_store = resolver_instance
+                .is_same_store_root(trunk_name, &r)
+                .map_err(|d| dangling_cli_error(trunk_name, &d))?;
+            if same_store {
+                // Self-Trunk canonicalization: store the local 3-key pointer.
+                let digest = resolve_cite_target_local(&contract, target)?;
+                let length = match length {
+                    Some(length) => length,
+                    None => super::common::blob_size(&contract, &digest)? as i64 - offset,
+                };
+                target_pointer = serde_json::json!({
+                    "hash": digest, "offset": offset, "length": length
+                });
+            } else {
+                let digest = resolver_instance
+                    .resolve_target_digest(trunk_name, target)
+                    .map_err(|e| CliError(format!("Trunk {:?}: {}", trunk_name, e)))?;
+                let offset_u = usize::try_from(offset).map_err(|_| {
+                    CliError(format!(
+                        "cross-Trunk target {} in Trunk {:?} is target-dead: span out of bounds",
+                        short(&digest, false),
+                        trunk_name
+                    ))
+                })?;
+                let length_i = match length {
+                    Some(length) => length,
+                    None => match resolver_instance
+                        .blob_size(trunk_name, &digest)
+                        .map_err(|d| dangling_cli_error(trunk_name, &d))?
+                    {
+                        Some(size) => size as i64 - offset,
+                        None => 0,
+                    },
+                };
+                if length_i < 0 {
+                    return Err(CliError(format!(
+                        "cross-Trunk target {} in Trunk {:?} is target-dead: span out of bounds",
+                        short(&digest, false),
+                        trunk_name
+                    )));
+                }
+                let span =
+                    Span::foreign(digest, offset_u, length_i as usize, trunk_name.to_string())
+                        .map_err(|e| CliError(format!("Trunk {:?}: {}", trunk_name, e)))?;
+                target_pointer = span.to_pointer();
+            }
+            resolver = Some(resolver_instance);
+        } else {
+            let length = match length {
+                Some(length) => length,
+                None => super::common::blob_size(&contract, target)? as i64 - offset,
+            };
+            target_pointer = serde_json::json!({
+                "hash": target, "offset": offset, "length": length
+            });
+        }
+        let mut payload = serde_json::json!({
+            "claim": claim,
+            "target": target_pointer,
+            "relation": relation
+        });
         if historical {
             let reason = text.unwrap_or("").trim();
             if reason.is_empty() {
@@ -768,12 +1038,12 @@ pub fn cmd_cite(
         } else if text.is_some() {
             return Err(CliError("--text is only valid with --historical".into()));
         }
-        Ok(write(
-            &mut contract,
-            &serde_json::json!({"type": "link", "payload": payload}),
-            &author,
-            &r,
-        ))
+        let event = serde_json::json!({"type": "link", "payload": payload});
+        if let Some(resolver) = &resolver {
+            validate_foreign_pointers(&event, resolver, &author, allow_sensitive)
+                .map_err(CliError)?;
+        }
+        Ok(write(&mut contract, &event, &author, &r))
     })() {
         Ok(code) => code,
         Err(e) => {
@@ -873,9 +1143,13 @@ pub fn cmd_fact(
     value: &str,
     cite: Vec<String>,
     reason: Option<&str>,
+    allow_sensitive: bool,
 ) -> i32 {
     match (|| -> Result<_, CliError> {
         let author = author(author_)?.to_string();
+        if allow_sensitive && author == "agent" {
+            return Err(CliError("an agent may never pass --allow-sensitive".into()));
+        }
         let r = store_root(root, trunk)?;
         let mut contract = open(&r);
         let mut payload =
@@ -883,19 +1157,78 @@ pub fn cmd_fact(
         if let Some(reason) = reason {
             payload["reasonText"] = Value::String(reason.to_string());
         }
+        let mut resolver: Option<CrossResolver> = None;
         if !cite.is_empty() {
-            let cites: Vec<Value> = cite
-                .iter()
-                .map(|c| parse_cite(&contract, c))
-                .collect::<Result<_, _>>()?;
+            let mut cites: Vec<Value> = Vec::new();
+            let mut maybe_resolver: Option<CrossResolver> = None;
+            for spec in &cite {
+                let parsed = parse_cite_spec(spec)?;
+                if let Some(trunk_name) = &parsed.trunk {
+                    let resolver_instance =
+                        maybe_resolver.get_or_insert_with(CrossResolver::load_best_effort);
+                    let same_store = resolver_instance
+                        .is_same_store_root(trunk_name, &r)
+                        .map_err(|d| dangling_cli_error(trunk_name, &d))?;
+                    if same_store {
+                        let length = match parsed.length {
+                            Some(length) => length,
+                            None => {
+                                super::common::blob_size(&contract, &parsed.hash)? as i64
+                                    - parsed.offset
+                            }
+                        };
+                        cites.push(serde_json::json!({
+                            "hash": parsed.hash,
+                            "offset": parsed.offset,
+                            "length": length
+                        }));
+                    } else {
+                        let offset_u = usize::try_from(parsed.offset).map_err(|_| {
+                            CliError(format!(
+                                "cross-Trunk target {} in Trunk {:?} is target-dead: span out of bounds",
+                                short(&parsed.hash, false),
+                                trunk_name
+                            ))
+                        })?;
+                        let length_i = match parsed.length {
+                            Some(length) => length,
+                            None => match resolver_instance
+                                .blob_size(trunk_name, &parsed.hash)
+                                .map_err(|d| dangling_cli_error(trunk_name, &d))?
+                            {
+                                Some(size) => size as i64 - parsed.offset,
+                                None => 0,
+                            },
+                        };
+                        if length_i < 0 {
+                            return Err(CliError(format!(
+                                "cross-Trunk target {} in Trunk {:?} is target-dead: span out of bounds",
+                                short(&parsed.hash, false),
+                                trunk_name
+                            )));
+                        }
+                        let span = Span::foreign(
+                            parsed.hash.clone(),
+                            offset_u,
+                            length_i as usize,
+                            trunk_name.clone(),
+                        )
+                        .map_err(|e| CliError(format!("Trunk {:?}: {}", trunk_name, e)))?;
+                        cites.push(span.to_pointer());
+                    }
+                } else {
+                    cites.push(parse_cite(&contract, spec)?);
+                }
+            }
+            resolver = maybe_resolver;
             payload["cites"] = Value::Array(cites);
         }
-        Ok(write(
-            &mut contract,
-            &serde_json::json!({"type": "fact-added", "payload": payload}),
-            &author,
-            &r,
-        ))
+        let event = serde_json::json!({"type": "fact-added", "payload": payload});
+        if let Some(resolver) = &resolver {
+            validate_foreign_pointers(&event, resolver, &author, allow_sensitive)
+                .map_err(CliError)?;
+        }
+        Ok(write(&mut contract, &event, &author, &r))
     })() {
         Ok(code) => code,
         Err(e) => {
@@ -2185,6 +2518,7 @@ pub fn cmd_review(root: Option<&str>, trunk: Option<&str>, author_: Option<&str>
                         false,
                         None,
                         false,
+                        false,
                     );
                     if code == EXIT_OK {
                         approved += 1;
@@ -2254,9 +2588,13 @@ pub fn cmd_approve(
     dry_run: bool,
     plan: Option<&str>,
     full: bool,
+    allow_sensitive: bool,
 ) -> i32 {
     match (|| -> Result<_, CliError> {
         let author = author(author_)?.to_string();
+        if allow_sensitive && author == "agent" {
+            return Err(CliError("an agent may never pass --allow-sensitive".into()));
+        }
         if author == "agent" {
             return Err(CliError("approve requires --author human or root".into()));
         }
@@ -2269,8 +2607,21 @@ pub fn cmd_approve(
         }
         if batch {
             return approve_batch(
-                root, trunk, &author, uri, ty, limit, dry_run, plan, note, full, edit, proposal,
-                digest, last,
+                root,
+                trunk,
+                &author,
+                uri,
+                ty,
+                limit,
+                dry_run,
+                plan,
+                note,
+                full,
+                edit,
+                proposal,
+                digest,
+                last,
+                allow_sensitive,
             );
         }
         if plan.is_some() || dry_run {
@@ -2374,6 +2725,40 @@ pub fn cmd_approve(
             };
             eprintln!("refused (approval-lineage-stale): {stale}; re-propose against the current head (recorded {rec_hash})");
             return Ok(EXIT_REFUSED);
+        }
+        // Re-run the cross-Trunk validity/currency/sensitivity check on the
+        // proposal payload before accepting it: a foreign cite that drifted
+        // while queued must not land as unlinked accepted content.
+        let cross_resolver = CrossResolver::load_best_effort();
+        if let Err(detail) =
+            validate_foreign_pointers(&event, &cross_resolver, &author, allow_sensitive)
+        {
+            let mut attempt = serde_json::json!({"type": "approval", "payload": {"proposal": proposal_hash.clone()}});
+            if let Some(role) = role {
+                attempt["payload"]["role"] = Value::String(role.to_string());
+            }
+            let recorded = contract.record_refusal(
+                &attempt,
+                &author,
+                RejectReason::ApprovalLineageStale,
+                Some(&detail),
+            );
+            let rec_hash = match &recorded {
+                AppendResult::Reject(r) => r
+                    .proposal
+                    .as_deref()
+                    .map(|p| &p[..p.len().min(12)])
+                    .unwrap_or(""),
+                AppendResult::Accept(_) => "",
+            };
+            eprintln!("refused (approval-lineage-stale): {detail} (recorded {rec_hash})");
+            // A dangling cited store is reported as a usage-style failure
+            // while still recording the refusal above.
+            return Ok(if detail.contains(": dangling: ") {
+                super::common::EXIT_USAGE
+            } else {
+                EXIT_REFUSED
+            });
         }
         println!(
             "proposal {}: {}",
@@ -2562,10 +2947,18 @@ fn coauthor_event(
             )));
         }
         let mut payload = serde_json::json!({"claim": payload_in.get("claim").cloned().unwrap_or(Value::Null), "kind": payload_in.get("kind").cloned().unwrap_or(Value::Null)});
-        for field in ["value", "reasonText", "cites"] {
+        for field in ["value", "reasonText"] {
             if let Some(v) = edited.get(field) {
                 payload[field] = v.clone();
             }
+        }
+        // Pass cites through unchanged (including foreign pointers with a
+        // `trunk` qualifier); keep the proposal's cites when the edit omits
+        // the field.
+        if let Some(cites) = edited.get("cites") {
+            payload["cites"] = cites.clone();
+        } else if let Some(cites) = payload_in.get("cites") {
+            payload["cites"] = cites.clone();
         }
         if canonical_json(&payload).is_err() {
             return Err(CliError(
@@ -2719,6 +3112,7 @@ fn batch_command(
     limit: Option<i64>,
     note: Option<&str>,
     token: &str,
+    allow_sensitive: bool,
 ) -> String {
     let mut parts: Vec<String> = vec!["bonsai".to_string()];
     if let Some(root) = root {
@@ -2746,6 +3140,9 @@ fn batch_command(
         parts.push("--note".to_string());
         parts.push(note.to_string());
     }
+    if allow_sensitive {
+        parts.push("--allow-sensitive".to_string());
+    }
     parts.push("--plan".to_string());
     parts.push(token.to_string());
     parts
@@ -2771,6 +3168,7 @@ fn approve_batch(
     proposal: Option<&str>,
     digest: Option<&str>,
     last: bool,
+    allow_sensitive: bool,
 ) -> Result<i32, CliError> {
     if edit.is_some() {
         return Err(CliError(
@@ -2879,7 +3277,17 @@ fn approve_batch(
         if !safe.is_empty() {
             println!(
                 "dry run, nothing approved; next: {}",
-                batch_command(root, trunk, author, ty, uri, limit, note, &token)
+                batch_command(
+                    root,
+                    trunk,
+                    author,
+                    ty,
+                    uri,
+                    limit,
+                    note,
+                    &token,
+                    allow_sensitive
+                )
             );
         } else {
             println!("dry run, nothing approved; resolve the conflicts first");
@@ -2894,6 +3302,7 @@ fn approve_batch(
     }
 
     let folded = contract.fold(None);
+    let cross_resolver = CrossResolver::load_best_effort();
     let mut claimed: HashSet<String> = HashSet::new();
     let mut landed = 0usize;
     let mut failures: Vec<(String, String)> = Vec::new();
@@ -2943,6 +3352,18 @@ fn approve_batch(
                 Some(&stale),
             );
             failures.push((event.hash.clone(), stale));
+            continue;
+        }
+        if let Err(detail) =
+            validate_foreign_pointers(&embedded, &cross_resolver, author, allow_sensitive)
+        {
+            contract.record_refusal(
+                &attempt,
+                author,
+                RejectReason::ApprovalLineageStale,
+                Some(&detail),
+            );
+            failures.push((event.hash.clone(), detail));
             continue;
         }
         if let Some(t) = &target {
