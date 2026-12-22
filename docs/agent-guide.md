@@ -99,6 +99,48 @@ Two rules keep that cheapness honest:
   a permalink). Re-ingest with the same handle — a different spelling arrives a
   second artifact instead of superseding the first.
 
+## Cross-Trunk evidence
+
+A cite may name evidence in another registered Trunk. Through the MCP server:
+
+- `cite` takes `target_trunk` — `target` (a digest or an exact source URI) is
+  resolved to that Trunk's current head — and `allow_sensitive`.
+- `fact` cites are each `[TRUNK:]HASH[:OFFSET[:LENGTH]]`; a Trunk prefix cites
+  that Trunk, and a prefix naming the citing Trunk's own store canonicalizes
+  to a local pointer.
+- `preflight` runs the same preparation the write will, so its verdict is the
+  write's verdict — use it before proposing.
+- `verify` accepts `cross_trunk: true` and adds a `cross_trunk` report.
+
+The gate rules, as hard as the author rule:
+
+- **Never pass `allow_sensitive` (or the CLI's `--allow-sensitive`).** A
+  foreign target marked sensitive is refused on write; only a human or root
+  author may override, and only on their own command. An agent passing the
+  flag is refused outright.
+- A foreign target must resolve: current, span in bounds, target live. A
+  drifted, dead, or dangling target is refused with the reason and nothing is
+  appended. The human's `approve` re-checks queued cross-Trunk proposals, so a
+  proposal that went stale while queued is refused there too.
+- Reads are safe and need no override: `view`, `links`, and `stale_evidence`
+  resolve foreign targets read-only in their cited Trunk (`view` and `links`
+  also show the excerpt); `stale_evidence` lists drifted groundings with their
+  status and dangling reason. A belief whose support lives in another Trunk
+  reads standing `external` — the support exists, but not in the Trunk you are
+  reading.
+
+```bash
+# CLI: cite a span of another Trunk's artifact (proposal under suggestions)
+bonsai --trunk system --author agent cite <belief-digest> \
+  --target-trunk research --offset 0 --length 36
+
+# MCP: the same cite, after preflight confirms it
+preflight {tool: "cite", args: {claim: "<digest>", target: "<digest>",
+  target_trunk: "research", offset: 0, length: 36}}
+cite {claim: "<digest>", target: "<digest>", target_trunk: "research",
+  offset: 0, length: 36}
+```
+
 ## Authority: what your write will do
 
 `bonsai --trunk X policy` names the preset; [`policy.md`](policy.md) is the

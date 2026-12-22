@@ -80,6 +80,55 @@ bonsai verify    # hash chain + every stored blob
 bonsai check     # schema conventions and lineage audit
 ```
 
+## Cross-Trunk evidence
+
+Trunks are independent stores, but a claim in one Trunk may rest on evidence
+that lives in another. A cite or link pointer may then carry an optional
+`trunk` key (`{trunk, hash, offset, length}`) naming a registered Trunk; a
+pointer without it — or one that names your own Trunk — stays the ordinary
+local pointer. Your Trunk's write gate is unchanged: nothing is ever written
+to the cited store.
+
+```sh
+# Cite a span of another Trunk's artifact (target: a digest or an exact source URI)
+bonsai --author human cite <belief-digest> <artifact-digest> \
+  --target-trunk research --offset 0 --length 36
+
+# Cite another Trunk in a fact: [TRUNK:]HASH[:OFFSET[:LENGTH]]
+bonsai --author human fact boot.loader choice systemd-boot --reason "UEFI-only" \
+  --cite research:<digest>
+```
+
+A foreign target must resolve — the cited Trunk's current head, span in
+bounds, target live — and is checked twice: when the write is prepared, and
+again when a queued proposal is approved. What a read reports per foreign
+target (`links`, `stale-evidence`, and the viewer):
+
+- `resolved` — the span still reads from the cited Trunk.
+- `drifted-stale` — the cited version is no longer that Trunk's current head.
+- `target-dead` — the target is not live there.
+- `dangling` — the cited store is unreachable: `trunk-unregistered`,
+  `store-missing`, or `access-denied`. Dangling, missing, and corrupt cited
+  stores never create or mutate a store and never abort a plain read.
+
+A belief whose support all lives in other Trunks folds to standing `external`
+(between `substantiated` and `unsubstantiated`). Text views print foreign
+targets as `trunk:short` (`trunk:hash` with `--full`).
+
+A foreign target marked sensitive is refused on write unless a human or root
+author passes `--allow-sensitive` on `cite`, `fact`, or `approve` (including
+`approve --batch`); an `agent` author may never pass it. Marks stay advisory
+labels: a read of a marked foreign target still shows `target_sensitivity`
+and the excerpt.
+
+Health checks reach across too:
+
+```sh
+bonsai verify --cross-trunk   # also verify each cited Trunk read-only
+bonsai stale-evidence         # drifted groundings, foreign rows included
+bonsai stale-evidence --json --full
+```
+
 ## The viewer
 
 ```sh
@@ -101,6 +150,11 @@ foreground; without `--open`, visit the URL yourself. What you get:
   source URI, author, and event number.
 - **Filter:** narrows nodes by label (it is not full-text search — use
   `bonsai search`/`recall` for that).
+- **Foreign targets:** a cite into another Trunk is its own external node,
+  badged with the Trunk name. Its detail shows the resolution status and any
+  sensitivity mark plus the excerpt, and loads the content from the cited
+  Trunk; dangling and target-dead targets show a placeholder. `--root` mode
+  has no Trunk registry, so external content is unavailable there.
 
 The viewer is strictly read-only: loopback-only by default (`--allow-remote`
 lifts the loopback check; it serves your store without authentication), `GET`
