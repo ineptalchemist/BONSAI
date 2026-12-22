@@ -75,6 +75,11 @@ pub struct TrunkRegistry {
     /// names are citable (true); false refuses new foreign writes while old
     /// cites keep resolving.
     pub citable: BTreeMap<String, bool>,
+    /// Optional old-name → target-name aliases for renamed Trunks. Chains are
+    /// followed to the final name; targets may be unregistered (the alias
+    /// dangles at use time). An alias key may not collide with a registered
+    /// Trunk name and the map must stay acyclic (both enforced at load).
+    pub aliases: BTreeMap<String, String>,
 }
 
 /// One ingest watch-root rule: a directory to scan, glob filters over
@@ -279,6 +284,63 @@ impl TrunkRegistry {
                 )));
             }
         }
+        let mut aliases = BTreeMap::new();
+        match data.get("aliases") {
+            None | Some(Value::Null) => {}
+            Some(Value::Object(raw)) => {
+                for (name, value) in raw {
+                    let Some(target) = value.as_str() else {
+                        return Err(TrunkError(format!(
+                            "the trunk registry {} has a malformed alias entry {name:?} (expected a target Trunk name string)",
+                            path.display()
+                        )));
+                    };
+                    if !valid_name(name) {
+                        return Err(TrunkError(format!(
+                            "the trunk registry {} has an invalid alias name {name:?} (letters, digits, '.', '_', '-')",
+                            path.display()
+                        )));
+                    }
+                    if !valid_name(target) {
+                        return Err(TrunkError(format!(
+                            "the trunk registry {} has an invalid alias target {target:?} for {name:?} (letters, digits, '.', '_', '-')",
+                            path.display()
+                        )));
+                    }
+                    if let Some(existing) = trunks.get(name) {
+                        return Err(TrunkError(format!(
+                            "the trunk registry {} has an alias {name:?} -> {target:?} that collides with a registered Trunk {name:?} at {}",
+                            path.display(),
+                            existing.display()
+                        )));
+                    }
+                    aliases.insert(name.clone(), target.to_string());
+                }
+            }
+            Some(_) => {
+                return Err(TrunkError(format!(
+                    "the trunk registry {} has a malformed 'aliases' (expected an object)",
+                    path.display()
+                )));
+            }
+        }
+        // Reject alias cycles up front: a self-alias is the shortest cycle.
+        for start in aliases.keys() {
+            let mut chain: Vec<&str> = vec![start.as_str()];
+            let mut current = start.as_str();
+            while let Some(next) = aliases.get(current) {
+                if chain.contains(&next.as_str()) {
+                    chain.push(next.as_str());
+                    return Err(TrunkError(format!(
+                        "the trunk registry {} has an alias cycle ({})",
+                        path.display(),
+                        chain.join(" -> ")
+                    )));
+                }
+                chain.push(next.as_str());
+                current = next.as_str();
+            }
+        }
         Ok(TrunkRegistry {
             path,
             current,
@@ -287,6 +349,7 @@ impl TrunkRegistry {
             watch,
             mirror,
             citable,
+            aliases,
         })
     }
 
@@ -351,6 +414,13 @@ impl TrunkRegistry {
             }
             doc["citable"] = Value::Object(citable_map);
         }
+        if !self.aliases.is_empty() {
+            let mut alias_map = serde_json::Map::new();
+            for (old, target) in &self.aliases {
+                alias_map.insert(old.clone(), Value::String(target.clone()));
+            }
+            doc["aliases"] = Value::Object(alias_map);
+        }
         let mut text = serde_json::to_string_pretty(&doc).map_err(|e| TrunkError(e.to_string()))?;
         text.push('\n');
         if let Some(parent) = self.path.parent() {
@@ -365,31 +435,121 @@ impl TrunkRegistry {
         })
     }
 
+    /// The path registered under the exact name (`None` for an alias key or
+    /// an unregistered name; use [`Self::get_resolved`] to follow aliases).
     pub fn get(&self, name: &str) -> Option<&PathBuf> {
         self.trunks.get(name)
     }
 
+    /// Follow aliases to the final name. Registered names and unregistered
+    /// names pass through unchanged; loop-safe if an in-memory map cycles.
+    pub fn resolve_name<'a>(&'a self, name: &'a str) -> &'a str {
+        let mut current = name;
+        let limit = self.aliases.len() + 1;
+        for _ in 0..limit {
+            let Some(next) = self.aliases.get(current) else {
+                break;
+            };
+            current = next.as_str();
+        }
+        current
+    }
+
+    /// Resolve aliases and return the registered store path.
+    pub fn get_resolved(&self, name: &str) -> Option<&PathBuf> {
+        self.trunks.get(self.resolve_name(name))
+    }
+
+    /// Register a Trunk (or replace its path). A real registration wins over
+    /// a stale alias of the same name (the CLI refuses `plant` on an alias;
+    /// load would reject the collision).
     pub fn add(&mut self, name: String, path: PathBuf) {
+        self.aliases.remove(&name);
         self.trunks.insert(name, path);
     }
 
+    /// The trunk's root mapping, following aliases.
     pub fn roots_for(&self, trunk: &str) -> BTreeMap<String, PathBuf> {
-        self.roots.get(trunk).cloned().unwrap_or_default()
+        self.roots
+            .get(self.resolve_name(trunk))
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// The trunk's ingest watch rules, or an empty list when unconfigured.
     pub fn watch_for(&self, trunk: &str) -> Vec<WatchRoot> {
-        self.watch.get(trunk).cloned().unwrap_or_default()
+        self.watch
+            .get(self.resolve_name(trunk))
+            .cloned()
+            .unwrap_or_default()
     }
 
-    /// The trunk's mirror output directory, when configured.
+    /// The trunk's mirror output directory, when configured (aliases resolve
+    /// to the target's setting).
     pub fn mirror_for(&self, trunk: &str) -> Option<PathBuf> {
-        self.mirror.get(trunk).cloned()
+        self.mirror.get(self.resolve_name(trunk)).cloned()
     }
 
     /// Whether new cross-Trunk cites into `name` are allowed (default true).
+    /// The flag is read from the canonical target: an alias resolves to the
+    /// target, and a `citable` entry keyed by an alias name is not consulted.
     pub fn is_citable(&self, name: &str) -> bool {
-        self.citable.get(name).copied().unwrap_or(true)
+        self.citable
+            .get(self.resolve_name(name))
+            .copied()
+            .unwrap_or(true)
+    }
+
+    /// Add or update an alias `from -> to` (in memory; the caller saves).
+    /// Rejects invalid names, a `from` that collides with a registered Trunk
+    /// name, a self-alias, and a chain that would cycle back to `from`.
+    pub fn add_alias(&mut self, from: &str, to: &str) -> Result<(), TrunkError> {
+        if !valid_name(from) {
+            return Err(TrunkError(format!(
+                "invalid alias name {from:?} (letters, digits, '.', '_', '-')"
+            )));
+        }
+        if !valid_name(to) {
+            return Err(TrunkError(format!(
+                "invalid alias target {to:?} for {from:?} (letters, digits, '.', '_', '-')"
+            )));
+        }
+        if self.trunks.contains_key(from) {
+            return Err(TrunkError(format!(
+                "cannot alias {from:?} -> {to:?}: {from:?} is a registered Trunk name"
+            )));
+        }
+        if from == to {
+            return Err(TrunkError(format!(
+                "cannot alias {from:?} -> {to:?}: that would create an alias cycle ({from} -> {from})"
+            )));
+        }
+        // A cycle appears when following `to` through existing aliases
+        // reaches `from`; existing maps are acyclic, so this walk terminates.
+        let mut chain = vec![from.to_string(), to.to_string()];
+        let mut current = to;
+        let limit = self.aliases.len() + 1;
+        for _ in 0..limit {
+            let Some(next) = self.aliases.get(current) else {
+                break;
+            };
+            if next == from {
+                chain.push(from.to_string());
+                return Err(TrunkError(format!(
+                    "cannot alias {from:?} -> {to:?}: that would create an alias cycle ({})",
+                    chain.join(" -> ")
+                )));
+            }
+            chain.push(next.clone());
+            current = next.as_str();
+        }
+        self.aliases.insert(from.to_string(), to.to_string());
+        Ok(())
+    }
+
+    /// Remove the alias keyed by `from`, returning its target when present.
+    pub fn remove_alias(&mut self, from: &str) -> Option<String> {
+        self.aliases.remove(from)
     }
 
     pub fn add_root(&mut self, trunk: String, label: String, path: PathBuf) {
@@ -399,6 +559,10 @@ impl TrunkRegistry {
     pub fn remove(&mut self, name: &str) -> Option<PathBuf> {
         self.roots.remove(name);
         self.citable.remove(name);
+        // Drop an alias under this key (load forbids one on a registered
+        // name, but keep the invariant if the map is edited directly). Inbound
+        // aliases are left alone and dangle until the name is replanted.
+        self.aliases.remove(name);
         let path = self.trunks.remove(name);
         if self.current.as_deref() == Some(name) {
             self.current = None;
@@ -577,5 +741,238 @@ mod tests {
             }
             let _ = std::fs::remove_file(&path);
         }
+    }
+
+    #[test]
+    fn aliases_parse_resolve_chain_and_round_trip() {
+        let path = registry_fixture("aliases-round-trip");
+        std::fs::write(
+            &path,
+            r#"{"trunks":{"work":"/tmp/work","personal":"/tmp/personal"},"aliases":{"old":"work","older":"old","ghost":"retired"},"unknown-extra":{"ignored":true}}"#,
+        )
+        .unwrap();
+        let registry = TrunkRegistry::load(Some(path.clone())).unwrap();
+        assert_eq!(registry.aliases.len(), 3);
+        assert_eq!(registry.resolve_name("old"), "work");
+        assert_eq!(registry.resolve_name("older"), "work"); // chain a -> b -> c
+        assert_eq!(registry.resolve_name("ghost"), "retired"); // unregistered target allowed
+        assert_eq!(registry.resolve_name("work"), "work");
+        assert_eq!(registry.resolve_name("nowhere"), "nowhere");
+        assert!(registry.get("old").is_none(), "get stays exact");
+        assert_eq!(
+            registry.get_resolved("old"),
+            registry.get("work"),
+            "get_resolved follows aliases"
+        );
+        assert_eq!(registry.get_resolved("older"), registry.get("work"));
+        assert!(registry.get_resolved("ghost").is_none());
+        assert_eq!(
+            resolve_name_chain(&registry, "older"),
+            "work",
+            "in-memory chains resolve through resolve_name"
+        );
+
+        registry.save().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"aliases\""), "text={text}");
+        let reloaded = TrunkRegistry::load(Some(path.clone())).unwrap();
+        assert_eq!(reloaded.aliases, registry.aliases);
+        reloaded.save().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    fn resolve_name_chain<'a>(registry: &'a TrunkRegistry, name: &'a str) -> &'a str {
+        registry.resolve_name(name)
+    }
+
+    #[test]
+    fn aliases_invalid_shapes_and_names_error_clearly() {
+        for (content, needle) in [
+            (r#"{"aliases":[]}"#, "malformed 'aliases'"),
+            (r#"{"aliases":"no"}"#, "malformed 'aliases'"),
+            (r#"{"aliases":{"old":1}}"#, "malformed alias entry"),
+            (r#"{"aliases":{"old":null}}"#, "malformed alias entry"),
+            (
+                r#"{"aliases":{"-bad":"work"}}"#,
+                "invalid alias name \"-bad\"",
+            ),
+            (
+                r#"{"aliases":{"old":"bad/name"}}"#,
+                "invalid alias target \"bad/name\"",
+            ),
+        ] {
+            let path = registry_fixture("aliases-malformed");
+            std::fs::write(&path, content).unwrap();
+            let error =
+                TrunkRegistry::load(Some(path.clone())).expect_err("malformed aliases must fail");
+            let message = error.to_string();
+            assert!(
+                message.contains(needle),
+                "content={content} message={message}"
+            );
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
+    #[test]
+    fn alias_colliding_with_registered_trunk_errors_at_load() {
+        let path = registry_fixture("aliases-collision");
+        std::fs::write(
+            &path,
+            r#"{"trunks":{"work":"/tmp/work"},"aliases":{"work":"other"}}"#,
+        )
+        .unwrap();
+        let error = TrunkRegistry::load(Some(path.clone())).expect_err("collision must fail");
+        let message = error.to_string();
+        assert!(message.contains("alias"), "message={message}");
+        assert!(
+            message.contains("\"work\"") && message.contains("\"other\""),
+            "message={message}"
+        );
+        assert!(message.contains("/tmp/work"), "message={message}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn alias_cycles_error_at_load() {
+        for (content, needles) in [
+            (r#"{"aliases":{"a":"a"}}"#, vec!["alias cycle", "a -> a"]),
+            (
+                r#"{"aliases":{"a":"b","b":"a"}}"#,
+                vec!["alias cycle", "a", "b"],
+            ),
+            (
+                r#"{"aliases":{"a":"b","b":"c","c":"a"}}"#,
+                vec!["alias cycle", "a"],
+            ),
+        ] {
+            let path = registry_fixture("aliases-cycle");
+            std::fs::write(&path, content).unwrap();
+            let error = TrunkRegistry::load(Some(path.clone())).expect_err("cycle must fail");
+            let message = error.to_string();
+            assert!(
+                message.contains("alias cycle"),
+                "content={content} message={message}"
+            );
+            for needle in needles {
+                assert!(
+                    message.contains(needle),
+                    "content={content} needle={needle} message={message}"
+                );
+            }
+            let _ = std::fs::remove_file(&path);
+        }
+        // A chain is not a cycle.
+        let path = registry_fixture("aliases-chain-ok");
+        std::fs::write(&path, r#"{"aliases":{"a":"b","b":"c"}}"#).unwrap();
+        let registry = TrunkRegistry::load(Some(path.clone())).unwrap();
+        assert_eq!(registry.resolve_name("a"), "c");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn aliases_round_trip_and_are_omitted_when_empty() {
+        let path = registry_fixture("aliases-omitted");
+        let mut registry = TrunkRegistry {
+            path: path.clone(),
+            current: Some("work".to_string()),
+            ..Default::default()
+        };
+        registry.add("work".to_string(), PathBuf::from("/tmp/work"));
+        registry.save().unwrap();
+        let without_aliases = std::fs::read_to_string(&path).unwrap();
+        assert!(!without_aliases.contains("aliases"), "{without_aliases}");
+        let reloaded = TrunkRegistry::load(Some(path.clone())).unwrap();
+        assert!(reloaded.aliases.is_empty());
+        reloaded.save().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), without_aliases);
+
+        registry.add_alias("old", "work").unwrap();
+        registry.add_alias("older", "old").unwrap();
+        registry.save().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"aliases\""), "text={text}");
+        let reloaded = TrunkRegistry::load(Some(path.clone())).unwrap();
+        assert_eq!(reloaded.aliases, registry.aliases);
+        assert_eq!(reloaded.resolve_name("older"), "work");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn citable_via_alias_uses_canonical_target_only() {
+        let path = registry_fixture("aliases-citable");
+        std::fs::write(
+            &path,
+            r#"{"trunks":{"work":"/tmp/work","personal":"/tmp/personal"},"citable":{"personal":false,"aliasname":false},"aliases":{"old":"personal","aliasname":"work"}}"#,
+        )
+        .unwrap();
+        let registry = TrunkRegistry::load(Some(path.clone())).unwrap();
+        assert!(!registry.is_citable("old"), "alias -> non-citable target");
+        assert!(!registry.is_citable("personal"));
+        assert!(
+            registry.is_citable("aliasname"),
+            "a citable flag under an alias key name is not consulted"
+        );
+        assert!(registry.is_citable("work"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn add_alias_validates_and_remove_leaves_inbound_aliases() {
+        let mut registry = TrunkRegistry::default();
+        registry.add("work".to_string(), PathBuf::from("/tmp/work"));
+        registry.add("other".to_string(), PathBuf::from("/tmp/other"));
+
+        // Validation: invalid names, collision, self-alias, cycle.
+        for (from, to, needle) in [
+            ("-bad", "work", "invalid alias name"),
+            ("old", "bad/name", "invalid alias target"),
+            ("work", "other", "registered Trunk name"),
+            ("self", "self", "alias cycle"),
+        ] {
+            let error = registry.add_alias(from, to).expect_err("invalid alias");
+            assert!(
+                error.to_string().contains(needle),
+                "from={from} to={to} error={error}"
+            );
+        }
+        registry.add_alias("a", "b").unwrap();
+        registry.add_alias("b", "c").unwrap();
+        let error = registry.add_alias("c", "a").unwrap_err();
+        assert!(
+            error.to_string().contains("alias cycle")
+                && error.to_string().contains("c -> a -> b -> c"),
+            "error={error}"
+        );
+        // Updating an existing alias replaces its target.
+        registry.add_alias("a", "other").unwrap();
+        assert_eq!(registry.resolve_name("a"), "other");
+
+        // remove drops an alias keyed by the name but leaves inbound aliases.
+        registry.add_alias("old", "work").unwrap();
+        registry.remove("work");
+        assert_eq!(
+            registry.aliases.get("old").map(String::as_str),
+            Some("work"),
+            "inbound alias dangles until the target is replanted"
+        );
+        assert!(registry.get_resolved("old").is_none());
+        registry
+            .aliases
+            .insert("work".to_string(), "other".to_string());
+        registry.remove("work");
+        assert!(!registry.aliases.contains_key("work"));
+        assert!(registry.aliases.contains_key("old"));
+
+        // Adding a real Trunk name clears a stale alias under that key.
+        registry
+            .aliases
+            .insert("newt".to_string(), "other".to_string());
+        registry.add("newt".to_string(), PathBuf::from("/tmp/newt"));
+        assert!(!registry.aliases.contains_key("newt"));
+
+        assert_eq!(registry.remove_alias("old").as_deref(), Some("work"));
+        assert!(registry.remove_alias("old").is_none());
     }
 }

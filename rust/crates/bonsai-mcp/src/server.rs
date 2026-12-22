@@ -672,8 +672,12 @@ fn validate_foreign_event(
         return Err("an agent may never pass allow_sensitive".to_string());
     }
     for (trunk, span, context) in foreign_refs_in_event(event) {
+        // The citable flag is read from the canonical target: `is_citable`
+        // resolves aliases, and a `citable` entry under an alias key name is
+        // never consulted. Name the canonical target in the refusal.
         if !resolver.is_citable(&trunk) {
-            return Err(not_citable_error(&trunk));
+            let canonical = resolver.canonical_trunk(&trunk);
+            return Err(not_citable_error(&canonical));
         }
         let res = resolver.resolve(&span, context);
         if !res.status.is_resolved() {
@@ -871,17 +875,25 @@ fn purpose_excerpt(text: &str) -> Option<String> {
 
 // ---------------------------------------------------------------- server
 
+/// Canonical Trunk name + registered store path.
+type ContractKey = (String, PathBuf);
+
 #[derive(Clone)]
 pub struct BonsaiServer {
     author: String,
-    /// One lock per Trunk: different Trunks never serialize against each
-    /// other, and a panic in one Trunk's handler poisons only that Trunk.
-    contracts: Arc<Mutex<HashMap<String, Arc<Mutex<Contract>>>>>,
-    /// Session-scoped schema acknowledgments (v1 schema gate): Trunk name ->
-    /// the `_root` schema head digest the caller has seen via `schema`/`orient`.
-    /// In-process by design: a server restart clears acks, so the first write
-    /// after one refuses until the Trunk is re-oriented — which is the point.
-    schema_acks: Arc<Mutex<HashMap<String, String>>>,
+    /// One lock per Trunk (keyed by canonical name and store path): different
+    /// Trunks never serialize against each other, and a panic in one Trunk's
+    /// handler poisons only that Trunk. Keying by path lets a long-lived server
+    /// follow an alias repointed to another store instead of reusing a stale
+    /// `Contract` for the old path.
+    contracts: Arc<Mutex<HashMap<ContractKey, Arc<Mutex<Contract>>>>>,
+    /// Session-scoped schema acknowledgments (v1 schema gate): canonical
+    /// Trunk name + store path -> the `_root` schema head digest the caller has
+    /// seen via `schema`/`orient`. In-process by design: a server restart clears
+    /// acks, so the first write after one refuses until the Trunk is
+    /// re-oriented — which is the point. The path keeps a repointed alias from
+    /// reusing an ack from a different store.
+    schema_acks: Arc<Mutex<HashMap<ContractKey, String>>>,
 }
 
 impl BonsaiServer {
@@ -922,11 +934,18 @@ impl BonsaiServer {
             .or_else(|| std::env::var("BONSAI_TRUNK").ok().filter(|s| !s.is_empty()))
             .or_else(|| registry.current.clone())
             .ok_or_else(|| "no trunk given; pass `trunk` or set BONSAI_TRUNK".to_string())?;
-        if !registry.trunks.contains_key(&name) {
-            return Err(format!(
-                "no Trunk named {name:?}; run `bonsai climb` to list them"
-            ));
+        let canonical = registry.resolve_name(&name);
+        if !registry.trunks.contains_key(canonical) {
+            return Err(if canonical != name {
+                format!(
+                    "no Trunk named {name:?} (alias -> {canonical:?}); run `bonsai climb` to list them"
+                )
+            } else {
+                format!("no Trunk named {name:?}; run `bonsai climb` to list them")
+            });
         }
+        // Keep the requested name for output fields; lookups use
+        // `get_resolved`, which follows the alias to the canonical store.
         Ok(name)
     }
 
@@ -934,9 +953,26 @@ impl BonsaiServer {
     /// canonicalization comparisons; no store is opened or created).
     fn citing_root(&self, name: &str) -> Result<PathBuf, String> {
         self.registry()?
-            .get(name)
+            .get_resolved(name)
             .cloned()
             .ok_or_else(|| format!("no Trunk named {name:?}; run `bonsai climb` to list them"))
+    }
+
+    /// Resolve a requested (possibly alias) Trunk name to its canonical name
+    /// and registered store path.
+    fn resolve_target(&self, name: &str) -> Result<(String, PathBuf), String> {
+        let registry = self.registry()?;
+        let canonical = registry.resolve_name(name).to_string();
+        let path = registry.get(&canonical).cloned().ok_or_else(|| {
+            if canonical != name {
+                format!(
+                    "no Trunk named {name:?} (alias -> {canonical:?}); run `bonsai climb` to list them"
+                )
+            } else {
+                format!("no Trunk named {name:?}; run `bonsai climb` to list them")
+            }
+        })?;
+        Ok((canonical, path))
     }
 
     fn with_contract<T>(
@@ -945,12 +981,8 @@ impl BonsaiServer {
         f: impl FnOnce(&mut Contract) -> T,
     ) -> Result<T, String> {
         let name = self.trunk_name(trunk)?;
-        let path: PathBuf = self
-            .registry()?
-            .trunks
-            .get(&name)
-            .cloned()
-            .ok_or_else(|| format!("no Trunk named {name:?}"))?;
+        let (canonical, path) = self.resolve_target(&name)?;
+        let key = (canonical, path.clone());
         // Fetch (or create) this Trunk's own lock, then drop the map lock so
         // different Trunks never serialize against each other.
         let contract = {
@@ -958,7 +990,10 @@ impl BonsaiServer {
                 .contracts
                 .lock()
                 .map_err(|_| "contract cache poisoned".to_string())?;
-            map.entry(name)
+            // If a Trunk was repointed to a different store, drop its stale
+            // cache entry so the next request reopens the new path.
+            map.retain(|k, _| k.0 != key.0 || k.1 == key.1);
+            map.entry(key)
                 .or_insert_with(|| Arc::new(Mutex::new(Contract::open(&path))))
                 .clone()
         };
@@ -1001,10 +1036,15 @@ impl BonsaiServer {
         }
     }
 
-    /// Record an ack of `name`'s current `_root` schema head.
+    /// Record an ack of `name`'s current `_root` schema head. Keyed by the
+    /// canonical Trunk name + store path so alias and canonical requests share
+    /// one ack and a repointed alias cannot reuse an ack from another store.
     fn ack_schema(&self, name: &str, head: &str) {
+        let Ok(key) = self.resolve_target(name) else {
+            return;
+        };
         if let Ok(mut acks) = self.schema_acks.lock() {
-            acks.insert(name.to_string(), head.to_string());
+            acks.insert(key, head.to_string());
         }
     }
 
@@ -1038,11 +1078,13 @@ impl BonsaiServer {
             Ok(Some(eff)) => eff.filing.head,
             _ => return None,
         };
-        let acked = self
-            .schema_acks
-            .lock()
-            .ok()
-            .and_then(|acks| acks.get(name).cloned());
+        let key = self.resolve_target(name).ok();
+        let acked = key.and_then(|key| {
+            self.schema_acks
+                .lock()
+                .ok()
+                .and_then(|acks| acks.get(&key).cloned())
+        });
         match acked {
             Some(h) if h == head => None,
             Some(_) => Some((
@@ -2029,6 +2071,9 @@ impl BonsaiServer {
                         maybe_resolver = Some(CrossResolver::load_best_effort());
                     }
                     let resolver = maybe_resolver.as_ref().expect("resolver loaded");
+                    // New pointers store the canonical target name; aliases
+                    // resolve for the self-store check and cited lookups.
+                    let canonical_trunk = resolver.canonical_trunk(trunk_name);
                     let root = self.citing_root(citing_trunk)?;
                     let same_store = resolver
                         .is_same_store_root(trunk_name, &root)
@@ -2067,7 +2112,7 @@ impl BonsaiServer {
                             parsed.hash.clone(),
                             offset_u,
                             length_i as usize,
-                            trunk_name.to_string(),
+                            canonical_trunk,
                         )
                         .map_err(|e| format!("Trunk {:?}: {}", trunk_name, e))?;
                         arr.push(span.to_pointer());
@@ -2137,6 +2182,9 @@ impl BonsaiServer {
         let target_pointer;
         if let Some(trunk_name) = p.target_trunk.as_deref() {
             let resolver = CrossResolver::load_best_effort();
+            // New pointers store the canonical target name; aliases resolve
+            // for the self-store check and cited lookups.
+            let canonical_trunk = resolver.canonical_trunk(trunk_name);
             let root = self.citing_root(citing_trunk)?;
             let same_store = resolver
                 .is_same_store_root(trunk_name, &root)
@@ -2171,9 +2219,8 @@ impl BonsaiServer {
                 if length_i < 0 {
                     return Err(target_dead_span_error(trunk_name, &digest));
                 }
-                let span =
-                    Span::foreign(digest, offset_u, length_i as usize, trunk_name.to_string())
-                        .map_err(|e| format!("Trunk {:?}: {}", trunk_name, e))?;
+                let span = Span::foreign(digest, offset_u, length_i as usize, canonical_trunk)
+                    .map_err(|e| format!("Trunk {:?}: {}", trunk_name, e))?;
                 target_pointer = span.to_pointer();
             }
             maybe_resolver = Some(resolver);

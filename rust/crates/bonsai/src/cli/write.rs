@@ -342,8 +342,12 @@ fn validate_foreign_pointers(
         return Err("an agent may never pass --allow-sensitive".to_string());
     }
     for (trunk, span, context) in foreign_refs_in_event(event) {
+        // The citable flag is read from the canonical target: `is_citable`
+        // resolves aliases, and a `citable` entry under an alias key name is
+        // never consulted. Name the canonical target in the refusal.
         if !resolver.is_citable(&trunk) {
-            return Err(not_citable_error(&trunk));
+            let canonical = resolver.canonical_trunk(&trunk);
+            return Err(not_citable_error(&canonical));
         }
         let res = resolver.resolve(&span, context);
         if !res.status.is_resolved() {
@@ -440,6 +444,14 @@ pub fn cmd_plant(trunk: Option<&str>, name: &str, path: Option<&str>, shared: bo
             )));
         }
         let mut registry = registry()?;
+        if let Some(target) = registry.aliases.get(name).cloned() {
+            return Err(CliError(format!(
+                "cannot plant {}: it is an alias for Trunk {}; remove the alias first with `bonsai alias {} --remove`",
+                py_repr_str(name),
+                py_repr_str(&target),
+                name
+            )));
+        }
         if let Some(existing) = registry.get(name).cloned() {
             return Err(CliError(format!(
                 "a Trunk named {} is already registered at {}",
@@ -481,11 +493,20 @@ pub fn cmd_climb(trunk: Option<&str>, name: Option<&str>, json: bool) -> i32 {
         }
         let mut registry = registry()?;
         if let Some(name) = name {
-            let path = registry.get(name).cloned().ok_or_else(|| {
-                CliError(format!(
-                    "no Trunk named {}; run `climb` to list them",
-                    py_repr_str(name)
-                ))
+            let canonical = registry.resolve_name(name).to_string();
+            let path = registry.get(&canonical).cloned().ok_or_else(|| {
+                if canonical != name {
+                    CliError(format!(
+                        "no Trunk named {} (alias -> {}); run `climb` to list them",
+                        py_repr_str(name),
+                        py_repr_str(&canonical)
+                    ))
+                } else {
+                    CliError(format!(
+                        "no Trunk named {}; run `climb` to list them",
+                        py_repr_str(name)
+                    ))
+                }
             })?;
             if !path.is_dir() {
                 return Err(CliError(format!(
@@ -494,9 +515,13 @@ pub fn cmd_climb(trunk: Option<&str>, name: Option<&str>, json: bool) -> i32 {
                     path.display()
                 )));
             }
-            registry.set_current(name.to_string());
+            registry.set_current(canonical.clone());
             registry.save().map_err(|e| CliError(e.to_string()))?;
-            println!("climbed into {} ({})", py_repr_str(name), path.display());
+            println!(
+                "climbed into {} ({})",
+                py_repr_str(&canonical),
+                path.display()
+            );
             return Ok(());
         }
         let mut rows: Vec<(String, PathBuf)> = registry
@@ -557,6 +582,14 @@ pub fn cmd_chop(trunk: Option<&str>, name: &str, delete: bool, force: bool) -> i
             return Err(CliError("--trunk selects a store for a data command; plant/climb/chop take the Trunk name positionally".into()));
         }
         let mut registry = registry()?;
+        if let Some(target) = registry.aliases.get(name).cloned() {
+            return Err(CliError(format!(
+                "cannot chop {}: it is an alias for Trunk {}; chop the target name or remove the alias with `bonsai alias {} --remove`",
+                py_repr_str(name),
+                py_repr_str(&target),
+                name
+            )));
+        }
         let path = registry
             .get(name)
             .cloned()
@@ -645,6 +678,73 @@ pub fn cmd_chop(trunk: Option<&str>, name: &str, delete: bool, force: bool) -> i
     }
 }
 
+/// Registry aliases: list, add/update, or remove an old-name → target mapping.
+/// Registry-level like `plant`/`climb`/`chop`: it takes the name positionally
+/// and ignores `--trunk`.
+pub fn cmd_alias(
+    trunk: Option<&str>,
+    name: Option<&str>,
+    target: Option<&str>,
+    remove: bool,
+) -> i32 {
+    match (|| -> Result<_, CliError> {
+        if trunk.is_some() {
+            return Err(CliError(
+                "--trunk selects a store for a data command; `alias` manages the registry directly"
+                    .into(),
+            ));
+        }
+        let mut registry = registry()?;
+        match (name, target, remove) {
+            (None, None, false) => {
+                if registry.aliases.is_empty() {
+                    println!("no aliases");
+                } else {
+                    for (old, new) in &registry.aliases {
+                        println!("{old} -> {new}");
+                    }
+                }
+                Ok(())
+            }
+            (Some(old), Some(new), false) => {
+                registry
+                    .add_alias(old, new)
+                    .map_err(|e| CliError(e.to_string()))?;
+                registry.save().map_err(|e| CliError(e.to_string()))?;
+                println!("alias {old} -> {new}");
+                Ok(())
+            }
+            (Some(old), None, true) => {
+                let Some(new) = registry.remove_alias(old) else {
+                    return Err(CliError(format!("no alias named {}", py_repr_str(old))));
+                };
+                registry.save().map_err(|e| CliError(e.to_string()))?;
+                println!("removed alias {old} -> {new}");
+                Ok(())
+            }
+            (Some(_), None, false) => Err(CliError(
+                "`alias <old>` needs a target: `bonsai alias <old> <target>` or `bonsai alias <old> --remove`"
+                    .into(),
+            )),
+            (Some(_), Some(_), true) => {
+                Err(CliError("give a target or --remove, not both".into()))
+            }
+            (None, Some(_), _) => Err(CliError(
+                "`alias` needs an old name first: `bonsai alias <old> <target>`".into(),
+            )),
+            (None, None, true) => Err(CliError(
+                "`--remove` needs an alias name: `bonsai alias <old> --remove`".into(),
+            )),
+        }
+    })() {
+        Ok(()) => EXIT_OK,
+        Err(e) => {
+            eprintln!("error: {e}");
+            super::common::EXIT_USAGE
+        }
+    }
+}
+
 pub fn cmd_roots(
     root: Option<&str>,
     trunk: Option<&str>,
@@ -665,11 +765,25 @@ pub fn cmd_roots(
             .or_else(|| std::env::var("BONSAI_TRUNK").ok())
             .or_else(|| registry.current.clone())
             .ok_or_else(|| CliError("no current Trunk; climb into one or pass --trunk".into()))?;
+        // Per-Trunk maps (`roots`, `watch`, `mirror`) are keyed by the
+        // canonical name; writing under an alias key would be ignored once
+        // `roots_for` resolves the alias. Pre-existing entries under an old
+        // name are left untouched (and ignored once the alias resolves).
+        let requested = trunk;
+        let trunk = registry.resolve_name(&requested).to_string();
         if registry.get(&trunk).is_none() {
-            return Err(CliError(format!(
-                "no Trunk named {}; run `climb` to list them",
-                py_repr_str(trunk)
-            )));
+            return Err(CliError(if trunk != requested {
+                format!(
+                    "no Trunk named {} (alias -> {}); run `climb` to list them",
+                    py_repr_str(&requested),
+                    py_repr_str(&trunk)
+                )
+            } else {
+                format!(
+                    "no Trunk named {}; run `climb` to list them",
+                    py_repr_str(&trunk)
+                )
+            }));
         }
         let mapping = registry.roots_for(&trunk);
         if action.is_none() {
@@ -922,6 +1036,9 @@ pub fn cmd_cite(
         let target_pointer;
         if let Some(trunk_name) = target_trunk {
             let resolver_instance = CrossResolver::load_best_effort();
+            // New pointers store the canonical target name; aliases resolve
+            // for the self-store check and the cited lookups.
+            let canonical_trunk = resolver_instance.canonical_trunk(trunk_name);
             let same_store = resolver_instance
                 .is_same_store_root(trunk_name, &r)
                 .map_err(|d| dangling_cli_error(trunk_name, &d))?;
@@ -963,9 +1080,8 @@ pub fn cmd_cite(
                         trunk_name
                     )));
                 }
-                let span =
-                    Span::foreign(digest, offset_u, length_i as usize, trunk_name.to_string())
-                        .map_err(|e| CliError(format!("Trunk {:?}: {}", trunk_name, e)))?;
+                let span = Span::foreign(digest, offset_u, length_i as usize, canonical_trunk)
+                    .map_err(|e| CliError(format!("Trunk {:?}: {}", trunk_name, e)))?;
                 target_pointer = span.to_pointer();
             }
             resolver = Some(resolver_instance);
@@ -1123,6 +1239,9 @@ pub fn cmd_fact(
                 if let Some(trunk_name) = &parsed.trunk {
                     let resolver_instance =
                         maybe_resolver.get_or_insert_with(CrossResolver::load_best_effort);
+                    // New pointers store the canonical target name; aliases
+                    // resolve for the self-store check and cited lookups.
+                    let canonical_trunk = resolver_instance.canonical_trunk(trunk_name);
                     let same_store = resolver_instance
                         .is_same_store_root(trunk_name, &r)
                         .map_err(|d| dangling_cli_error(trunk_name, &d))?;
@@ -1168,7 +1287,7 @@ pub fn cmd_fact(
                             parsed.hash.clone(),
                             offset_u,
                             length_i as usize,
-                            trunk_name.clone(),
+                            canonical_trunk,
                         )
                         .map_err(|e| CliError(format!("Trunk {:?}: {}", trunk_name, e)))?;
                         cites.push(span.to_pointer());

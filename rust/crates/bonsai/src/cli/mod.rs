@@ -63,6 +63,16 @@ pub enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Manage registry aliases for renamed Trunks: list, add/update, or remove.
+    Alias {
+        /// The old Trunk name (an alias key).
+        name: Option<String>,
+        /// The target Trunk name (omit with --remove, or for a listing).
+        target: Option<String>,
+        /// Remove the alias keyed by NAME.
+        #[arg(long)]
+        remove: bool,
+    },
     Roots {
         #[arg(value_parser = ["add"])]
         action: Option<String>,
@@ -578,6 +588,16 @@ fn dispatch(cli: Cli) -> Result<i32, CliError> {
             delete,
             force,
         } => Ok(write::cmd_chop(trunk, &name, delete, force)),
+        Alias {
+            name,
+            target,
+            remove,
+        } => Ok(write::cmd_alias(
+            trunk,
+            name.as_deref(),
+            target.as_deref(),
+            remove,
+        )),
         Roots {
             action,
             label,

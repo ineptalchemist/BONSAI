@@ -281,12 +281,23 @@ fn resolve_store(state: &State, requested: Option<&str>) -> Result<(String, Path
             }
         }
     };
-    match registry.get(&name) {
+    // `get_resolved` follows aliases; the returned name stays the request's.
+    match registry.get_resolved(&name) {
         Some(path) => Ok((name, path.clone())),
-        None => Err(format!(
-            "unknown trunk {name:?} (available: {})",
-            trunk_names(registry).join(", ")
-        )),
+        None => {
+            let canonical = registry.resolve_name(&name);
+            if canonical != name {
+                Err(format!(
+                    "unknown trunk {name:?} (alias -> {canonical:?}; available: {})",
+                    trunk_names(registry).join(", ")
+                ))
+            } else {
+                Err(format!(
+                    "unknown trunk {name:?} (available: {})",
+                    trunk_names(registry).join(", ")
+                ))
+            }
+        }
     }
 }
 
@@ -771,13 +782,19 @@ fn content_from_registry(
             "invalid source Trunk name {source:?}"
         )));
     }
-    let path = match registry.get(source) {
+    let path = match registry.get_resolved(source) {
         Some(path) => path,
         None => {
+            let canonical = registry.resolve_name(source);
+            let alias = if canonical != source {
+                format!("alias -> {canonical:?}; ")
+            } else {
+                String::new()
+            };
             return Err(ContentError::BadRequest(format!(
-                "unknown trunk {source:?} (available: {})",
+                "unknown trunk {source:?} ({alias}available: {})",
                 trunk_names(registry).join(", ")
-            )))
+            )));
         }
     };
     let contract = open_store(path).map_err(ContentError::NotFound)?;
@@ -1541,6 +1558,64 @@ mod tests {
         worker.join().unwrap();
         let (head, body) = response.split_once("\r\n\r\n").unwrap();
         (head.lines().next().unwrap().to_string(), body.to_string())
+    }
+
+    #[test]
+    fn api_external_content_and_selection_follow_trunk_aliases() {
+        let base = temp_base("alias");
+        let other = base.join("other");
+        let mut other_c = Contract::open(&other);
+        let live = arrive(&mut other_c, "alias viewer body", Some("vault/a.md"), None);
+        drop(other_c);
+
+        let mut registry = registry_with(&[("other", &other)]);
+        registry
+            .aliases
+            .insert("old".to_string(), "other".to_string());
+        let state = State {
+            root: None,
+            trunk: Some("old".into()),
+            seq: None,
+            allow_remote: false,
+            registry: Some(registry.clone()),
+        };
+
+        // /api/external?source=old resolves through the alias; `trunk` keeps
+        // the requested name.
+        let res = api_external(
+            &state,
+            &query(&[("trunk", "old"), ("source", "old"), ("digest", &live)]),
+        )
+        .unwrap();
+        assert_eq!(res["status"], "resolved", "{res}");
+        assert_eq!(res["trunk"], "old", "{res}");
+        assert!(
+            res["excerpt"]
+                .as_str()
+                .unwrap()
+                .contains("alias viewer body"),
+            "{res}"
+        );
+
+        // /api/content?source_trunk=old returns the target's bytes.
+        let (content_type, body) = api_content(&state, Some("old"), &live, Some("old")).unwrap();
+        assert!(content_type.starts_with("text/plain"));
+        assert_eq!(body, b"alias viewer body");
+
+        // Viewer `--trunk old` selection resolves to the target store.
+        let (name, path) = resolve_store(&state, Some("old")).unwrap();
+        assert_eq!(name, "old");
+        assert_eq!(path, other);
+        let (name, path) = resolve_store(&state, None).unwrap();
+        assert_eq!(name, "old");
+        assert_eq!(path, other);
+        let (_, selected_body) = api_content(&state, None, &live, None).unwrap();
+        assert_eq!(selected_body, b"alias viewer body");
+
+        // Only real Trunks are listed; aliases are not Trunks.
+        assert_eq!(trunk_names(&registry), vec!["other".to_string()]);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

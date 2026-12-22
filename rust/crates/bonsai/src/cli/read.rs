@@ -218,7 +218,11 @@ pub fn cmd_verify(
         match resolver.verify_trunk(&name, &spans) {
             TrunkCheck::Resolved => println!("cross-trunk {name}: resolved"),
             TrunkCheck::Dangling(dangling) => {
-                println!("cross-trunk {name}: dangling: {}", dangling.reason.as_str());
+                println!(
+                    "cross-trunk {name}: dangling: {} ({})",
+                    dangling.reason.as_str(),
+                    dangling.detail
+                );
                 failed = true;
             }
             TrunkCheck::CitedVerifyFailed(why) => {

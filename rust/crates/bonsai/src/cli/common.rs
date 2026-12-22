@@ -23,11 +23,20 @@ pub fn registry() -> Result<TrunkRegistry, CliError> {
 
 fn trunk_path(name: &str) -> Result<PathBuf, CliError> {
     let registry = registry()?;
-    let path = registry.get(name).cloned().ok_or_else(|| {
-        CliError(format!(
-            "no Trunk named {}; run `climb` to list them",
-            py_repr_str(name)
-        ))
+    let canonical = registry.resolve_name(name);
+    let path = registry.get(canonical).cloned().ok_or_else(|| {
+        if canonical != name {
+            CliError(format!(
+                "no Trunk named {} (alias -> {}); run `climb` to list them",
+                py_repr_str(name),
+                py_repr_str(canonical)
+            ))
+        } else {
+            CliError(format!(
+                "no Trunk named {}; run `climb` to list them",
+                py_repr_str(name)
+            ))
+        }
     })?;
     if !path.is_dir() {
         return Err(CliError(format!(

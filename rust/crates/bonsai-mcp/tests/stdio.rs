@@ -2041,6 +2041,21 @@ impl CrossEnv {
         .unwrap();
     }
 
+    fn set_aliases(&self, aliases: Value) {
+        self.set_registry_key("aliases", aliases);
+    }
+
+    fn set_citable(&self, citable: Value) {
+        self.set_registry_key("citable", citable);
+    }
+
+    fn set_registry_key(&self, key: &str, value: Value) {
+        let path = self.cfg.join("bonsai").join("trunks.json");
+        let mut doc: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        doc[key] = value;
+        fs::write(&path, doc.to_string()).unwrap();
+    }
+
     fn mark(&self, store: &Path, digest: &str, level: Option<&str>) {
         let mut contract = Contract::open(store);
         let mut payload = json!({ "target": digest });
@@ -3040,4 +3055,341 @@ fn cross_trunk_citable_false_refuses_writes_and_keeps_reads() {
         crossed["result"]["cross_trunk"]["trunks"]["b"], "resolved",
         "{crossed}"
     );
+}
+
+// ---------------------------------------------------- slice 4 aliases
+
+#[test]
+fn cross_trunk_aliases_canonicalize_writes_and_guard_citable() {
+    let env = CrossEnv::new();
+    let mut c = Client::new(&env.cfg, "human");
+    c.init();
+
+    let b_doc = arrive_ok(&mut c, "b", "alias cited body", "vault/alias.md");
+    let claim = believe_ok(&mut c, "a", "alias claim");
+    let local_doc = arrive_ok(&mut c, "a", "local body", "vault/local.md");
+
+    env.set_aliases(json!({ "old": "b", "selfalias": "a" }));
+
+    // New pointers store the canonical name "b", not the alias.
+    let r = c.call(
+        "cite",
+        json!({ "trunk": "a", "claim": claim, "target": b_doc, "target_trunk": "old", "length": 5 }),
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+    let r = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "alias.fact", "value": "1",
+                "cites": [format!("old:{b_doc}:0:5")] }),
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+
+    // A self-alias canonicalizes to the local 3-key pointer.
+    let r = c.call(
+        "cite",
+        json!({ "trunk": "a", "claim": claim, "target": local_doc, "target_trunk": "selfalias" }),
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+    let r = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "selfalias.fact", "value": "1",
+                "cites": [format!("selfalias:{local_doc}:0:5")] }),
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+
+    let folded = Contract::open(&env.a).fold_json(None);
+    let links = folded["links"].as_array().unwrap();
+    let foreign_links: Vec<&Value> = links
+        .iter()
+        .filter(|l| l["target"].get("trunk").is_some())
+        .collect();
+    assert_eq!(foreign_links.len(), 1, "{folded}");
+    assert_eq!(foreign_links[0]["target"]["trunk"], "b");
+    let self_link = links
+        .iter()
+        .find(|l| l["target"]["hash"] == local_doc.as_str())
+        .unwrap();
+    assert_eq!(self_link["target"].as_object().unwrap().len(), 3);
+    assert!(!self_link["target"]
+        .as_object()
+        .unwrap()
+        .contains_key("trunk"));
+    let facts = folded["facts"].as_array().unwrap();
+    let alias_fact = facts.iter().find(|f| f["claim"] == "alias.fact").unwrap();
+    assert_eq!(alias_fact["cites"][0]["trunk"], "b");
+    let self_fact = facts
+        .iter()
+        .find(|f| f["claim"] == "selfalias.fact")
+        .unwrap();
+    assert_eq!(self_fact["cites"][0].as_object().unwrap().len(), 3);
+    assert!(!self_fact["cites"][0]
+        .as_object()
+        .unwrap()
+        .contains_key("trunk"));
+
+    // Preflight parity: accepts the alias targets and appends nothing.
+    let seq_before = fold_seq(&mut c, "a");
+    let pf = c.call(
+        "preflight",
+        json!({ "trunk": "a", "tool": "cite", "args": {
+            "claim": claim, "target": b_doc, "target_trunk": "old", "length": 5 } }),
+    );
+    assert_eq!(pf["ok"], true, "{pf}");
+    assert_eq!(pf["result"]["accepted"], true, "{pf}");
+    assert_eq!(fold_seq(&mut c, "a"), seq_before);
+    let pf = c.call(
+        "preflight",
+        json!({ "trunk": "a", "tool": "fact", "args": {
+            "kind": "value", "claim": "pf.alias.fact", "value": "1",
+            "cites": [format!("old:{b_doc}:0:5")] } }),
+    );
+    assert_eq!(pf["ok"], true, "{pf}");
+    assert_eq!(pf["result"]["accepted"], true, "{pf}");
+    assert_eq!(fold_seq(&mut c, "a"), seq_before);
+
+    // citable:false on the canonical target blocks cites/facts via the alias.
+    env.set_citable(json!({ "b": false }));
+    let before = fold_seq(&mut c, "a");
+    let r = c.call(
+        "cite",
+        json!({ "trunk": "a", "claim": claim, "target": b_doc, "target_trunk": "old", "length": 5 }),
+    );
+    assert_eq!(r["ok"], false, "{r}");
+    let err = r["error"].as_str().unwrap();
+    assert!(err.contains("not citable") && err.contains("b"), "{r}");
+    let r = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "alias.citable.fact", "value": "1",
+                "cites": [format!("old:{b_doc}:0:5")] }),
+    );
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("not citable"), "{r}");
+    assert_eq!(fold_seq(&mut c, "a"), before);
+
+    // A citable flag under the alias key name is not consulted.
+    env.set_citable(json!({ "old": false }));
+    let r = c.call(
+        "cite",
+        json!({ "trunk": "a", "claim": claim, "target": b_doc, "target_trunk": "old", "length": 5 }),
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+}
+
+#[test]
+fn cross_trunk_aliases_resolve_existing_pointers_in_reads() {
+    let env = CrossEnv::new();
+    let mut c = Client::new(&env.cfg, "human");
+    c.init();
+
+    let b_doc = arrive_ok(&mut c, "b", "old pointer body", "vault/doc.md");
+    let claim = believe_ok(&mut c, "a", "old pointer claim");
+
+    // Existing pointers in `a` name `old` (as stored before the rename).
+    env.append(
+        &env.a,
+        &json!({
+            "type": "link",
+            "payload": {
+                "claim": claim,
+                "target": { "hash": b_doc, "offset": 0, "length": 3, "trunk": "old" },
+                "relation": "supports",
+            }
+        }),
+    );
+    env.append(
+        &env.a,
+        &json!({
+            "type": "fact-added",
+            "payload": {
+                "claim": "old.view.fact",
+                "kind": "value",
+                "value": 1,
+                "cites": [{ "hash": b_doc, "offset": 0, "length": 3, "trunk": "old" }],
+            }
+        }),
+    );
+    env.set_aliases(json!({ "old": "b" }));
+
+    // links resolves the stored pointer through the alias, keeping its name.
+    let links = c.call("links", json!({ "trunk": "a", "reference": claim }));
+    assert_eq!(links["ok"], true, "{links}");
+    let outgoing = links["result"]["outgoing"].as_array().unwrap();
+    let row = outgoing
+        .iter()
+        .find(|l| l["target"]["hash"] == b_doc.as_str())
+        .expect("foreign link row");
+    assert_eq!(row["trunk"], "old", "{row}");
+    assert_eq!(row["status"], "resolved", "{row}");
+
+    // view renders the fact's foreign cite resolved via the alias.
+    let view = c.call(
+        "view",
+        json!({ "trunk": "a", "reference": "old.view.fact" }),
+    );
+    assert_eq!(view["ok"], true, "{view}");
+    let cites = view["result"]["cites"].as_array().unwrap();
+    assert_eq!(cites[0]["trunk"], "old", "{view}");
+    assert_eq!(cites[0]["status"], "resolved", "{view}");
+    assert_eq!(cites[0]["text"], "old", "{view}");
+
+    // verify(cross_trunk=true) checks the stored Trunk name via the alias.
+    let crossed = c.call("verify", json!({ "trunk": "a", "cross_trunk": true }));
+    assert_eq!(crossed["ok"], true, "{crossed}");
+    assert_eq!(crossed["result"]["cross_trunk"]["ok"], true, "{crossed}");
+    assert_eq!(
+        crossed["result"]["cross_trunk"]["trunks"]["old"], "resolved",
+        "{crossed}"
+    );
+
+    // Selecting reads through the alias name works too.
+    let via_alias = c.call("verify", json!({ "trunk": "old" }));
+    assert_eq!(via_alias["ok"], true, "{via_alias}");
+    assert_eq!(via_alias["result"]["chain_ok"], true, "{via_alias}");
+
+    // A dangling alias reports the alias and the missing target.
+    env.set_aliases(json!({ "old": "gone" }));
+    let crossed = c.call("verify", json!({ "trunk": "a", "cross_trunk": true }));
+    assert_eq!(crossed["result"]["cross_trunk"]["ok"], false, "{crossed}");
+    let entry = &crossed["result"]["cross_trunk"]["trunks"]["old"];
+    assert_eq!(entry["dangling"], "trunk-unregistered", "{crossed}");
+    assert!(
+        entry["detail"]
+            .as_str()
+            .unwrap()
+            .contains("alias \"old\" -> \"gone\"")
+            && entry["detail"]
+                .as_str()
+                .unwrap()
+                .contains("no Trunk named \"gone\""),
+        "{crossed}"
+    );
+}
+
+fn install_root_schema(c: &mut Client, trunk: &str, content: &str) -> String {
+    let r = c.call(
+        "topic",
+        json!({ "id": "_root", "name": "Root", "trunk": trunk }),
+    );
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+    let r = c.call(
+        "arrive",
+        json!({
+            "trunk": trunk,
+            "content": content,
+            "kind": "schema",
+            "source_uri": "schema/root.md"
+        }),
+    );
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+    let digest = r["result"]["digest"].as_str().unwrap().to_string();
+    let r = c.call(
+        "file",
+        json!({ "trunk": trunk, "topic": "_root", "item": digest }),
+    );
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+    digest
+}
+
+#[test]
+fn cross_trunk_aliases_share_schema_gate_acks_with_canonical_name() {
+    let env = CrossEnv::new();
+    let mut human = Client::new(&env.cfg, "human");
+    human.init();
+    let head = install_root_schema(&mut human, "a", "# Trunk\n\n## Purpose\nAlias gate.\n");
+    let doc = arrive_ok(&mut human, "a", "cited alias body", "vault/gate.md");
+    let claim = believe_ok(&mut human, "a", "alias gate claim");
+    env.set_aliases(json!({ "old": "a" }));
+
+    // Alias read (old) then canonical write (a) passes the schema gate.
+    let mut agent = Client::new(&env.cfg, "agent");
+    agent.init();
+    let s = agent.call("schema", json!({ "trunk": "old" }));
+    assert_eq!(s["ok"], true, "{s}");
+    assert_eq!(s["result"]["status"], "ok", "{s}");
+    assert_eq!(s["result"]["head"], head.as_str(), "{s}");
+    let b = agent.call(
+        "believe",
+        json!({ "trunk": "a", "text": "after alias read" }),
+    );
+    assert_ne!(b["result"]["reason"], "schema-unread", "{b}");
+    let c = agent.call(
+        "cite",
+        json!({ "trunk": "a", "claim": claim, "target": doc, "length": 5 }),
+    );
+    assert_ne!(c["result"]["reason"], "schema-unread", "{c}");
+
+    // Reverse order: canonical read (a) then alias write (old) passes too.
+    let mut agent2 = Client::new(&env.cfg, "agent");
+    agent2.init();
+    let s = agent2.call("schema", json!({ "trunk": "a" }));
+    assert_eq!(s["result"]["status"], "ok", "{s}");
+    let b = agent2.call(
+        "believe",
+        json!({ "trunk": "old", "text": "after canonical read" }),
+    );
+    assert_ne!(b["result"]["reason"], "schema-unread", "{b}");
+}
+
+#[test]
+fn cross_trunk_aliases_mixed_requests_share_contract_consistently() {
+    let env = CrossEnv::new();
+    let mut c = Client::new(&env.cfg, "human");
+    c.init();
+    install_root_schema(&mut c, "a", "# Trunk\n\n## Purpose\nMixed alias.\n");
+    env.set_aliases(json!({ "old": "a" }));
+
+    let via_alias = c.call("schema", json!({ "trunk": "old" }));
+    let via_canonical = c.call("schema", json!({ "trunk": "a" }));
+    assert_eq!(via_alias["ok"], true, "{via_alias}");
+    assert_eq!(via_canonical["ok"], true, "{via_canonical}");
+    assert_eq!(via_alias["result"]["head"], via_canonical["result"]["head"]);
+
+    let r = c.call(
+        "believe",
+        json!({ "trunk": "old", "text": "mixed request belief" }),
+    );
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+    let fold_alias = c.call("fold", json!({ "trunk": "old" }));
+    let fold_canonical = c.call("fold", json!({ "trunk": "a" }));
+    assert_eq!(fold_alias["ok"], true, "{fold_alias}");
+    assert_eq!(
+        fold_alias["result"]["seq"], fold_canonical["result"]["seq"],
+        "alias and canonical requests see the same store"
+    );
+    let folded = Contract::open(&env.a).fold_json(None);
+    assert_eq!(folded["beliefs"].as_object().unwrap().len(), 1, "{folded}");
+}
+
+#[test]
+fn cross_trunk_aliases_repoint_in_long_lived_server() {
+    let env = CrossEnv::new();
+    let mut c = Client::new(&env.cfg, "human");
+    c.init();
+    env.set_aliases(json!({ "old": "a" }));
+
+    let r = c.call("believe", json!({ "trunk": "old", "text": "first in a" }));
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+    assert_eq!(env.events(&env.a), 1, "write via old lands in a");
+    assert_eq!(env.events(&env.b), 0, "b untouched before repoint");
+
+    // Repoint the alias in the registry; the same server process must reopen
+    // the new store instead of reusing its cached Contract for a.
+    env.set_aliases(json!({ "old": "b" }));
+    let r = c.call("believe", json!({ "trunk": "old", "text": "second in b" }));
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+    assert_eq!(
+        env.events(&env.a),
+        1,
+        "a must not receive the repointed write"
+    );
+    assert_eq!(env.events(&env.b), 1, "write via old lands in b");
+    let fold_a = Contract::open(&env.a).fold_json(None);
+    let fold_b = Contract::open(&env.b).fold_json(None);
+    assert_eq!(fold_a["beliefs"].as_object().unwrap().len(), 1, "{fold_a}");
+    assert_eq!(fold_b["beliefs"].as_object().unwrap().len(), 1, "{fold_b}");
 }

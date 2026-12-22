@@ -143,11 +143,17 @@ impl Resolution {
     /// A clear placeholder for a foreign target that cannot be excerpted.
     pub fn placeholder(&self) -> String {
         match self.status {
-            CrossStatus::Dangling => format!(
-                "(cross-Trunk target unavailable in Trunk {:?}: dangling: {})",
-                self.trunk,
-                self.dangling.map(|r| r.as_str()).unwrap_or("access-denied")
-            ),
+            CrossStatus::Dangling => {
+                let detail = match &self.detail {
+                    Some(detail) if !detail.is_empty() => format!(" ({detail})"),
+                    _ => String::new(),
+                };
+                format!(
+                    "(cross-Trunk target unavailable in Trunk {:?}: dangling: {}{detail})",
+                    self.trunk,
+                    self.dangling.map(|r| r.as_str()).unwrap_or("access-denied")
+                )
+            }
             CrossStatus::TargetDead => format!(
                 "(cross-Trunk target unavailable in Trunk {:?}: target-dead)",
                 self.trunk
@@ -234,12 +240,23 @@ impl CrossResolver {
 
     /// Whether new cross-Trunk cites into `trunk` are allowed. Missing names
     /// default to citable; an unreadable registry also defaults to true so
-    /// normal resolution reports `dangling: access-denied`.
+    /// normal resolution reports `dangling: access-denied`. Aliases resolve
+    /// to the canonical target's flag (a flag under an alias key name is not
+    /// consulted).
     pub fn is_citable(&self, trunk: &str) -> bool {
         if self.registry_error.is_some() {
             return true;
         }
         self.registry.is_citable(trunk)
+    }
+
+    /// The final Trunk name for writes: follow aliases to the canonical name.
+    /// On a registry load error the requested name is returned unchanged.
+    pub fn canonical_trunk(&self, name: &str) -> String {
+        if self.registry_error.is_some() {
+            return name.to_string();
+        }
+        self.registry.resolve_name(name).to_string()
     }
 
     fn registry_lookup(&self, trunk: &str) -> Result<PathBuf, Dangling> {
@@ -249,13 +266,7 @@ impl CrossResolver {
                 detail: format!("cannot read the trunk registry: {error}"),
             });
         }
-        match self.registry.get(trunk) {
-            Some(path) => Ok(path.clone()),
-            None => Err(Dangling {
-                reason: DanglingReason::TrunkUnregistered,
-                detail: format!("no Trunk named {trunk:?} in the registry"),
-            }),
-        }
+        resolve_registered(&self.registry, trunk)
     }
 
     fn check_store(path: &Path) -> Result<(), Dangling> {
@@ -300,13 +311,11 @@ impl CrossResolver {
                 detail: format!("cannot read the trunk registry: {error}"),
             });
         }
-        let Some(path) = registry.get(trunk) else {
-            return CachedTrunk::Dangling(Dangling {
-                reason: DanglingReason::TrunkUnregistered,
-                detail: format!("no Trunk named {trunk:?} in the registry"),
-            });
+        let path = match resolve_registered(registry, trunk) {
+            Ok(path) => path,
+            Err(dangling) => return CachedTrunk::Dangling(dangling),
         };
-        if let Err(dangling) = Self::check_store(path) {
+        if let Err(dangling) = Self::check_store(&path) {
             return CachedTrunk::Dangling(dangling);
         }
         let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -651,6 +660,26 @@ impl CrossResolver {
     }
 }
 
+/// The registered store path for `trunk`, following aliases. An alias whose
+/// chain ends at an unregistered name is `trunk-unregistered` with a detail
+/// naming both the alias and the missing target.
+fn resolve_registered(registry: &TrunkRegistry, trunk: &str) -> Result<PathBuf, Dangling> {
+    let canonical = registry.resolve_name(trunk);
+    match registry.get(canonical) {
+        Some(path) => Ok(path.clone()),
+        None if canonical != trunk => Err(Dangling {
+            reason: DanglingReason::TrunkUnregistered,
+            detail: format!(
+                "alias {trunk:?} -> {canonical:?}: no Trunk named {canonical:?} in the registry"
+            ),
+        }),
+        None => Err(Dangling {
+            reason: DanglingReason::TrunkUnregistered,
+            detail: format!("no Trunk named {trunk:?} in the registry"),
+        }),
+    }
+}
+
 /// Consistent refusal for a new cross-Trunk cite into a Trunk marked
 /// `citable: false` in the registry.
 pub fn not_citable_error(trunk: &str) -> String {
@@ -765,7 +794,7 @@ pub fn cross_trunk_report(log: &Log, resolver: &CrossResolver) -> Value {
             TrunkCheck::Resolved => json!("resolved"),
             TrunkCheck::Dangling(dangling) => {
                 ok = false;
-                json!({ "dangling": dangling.reason.as_str() })
+                json!({ "dangling": dangling.reason.as_str(), "detail": dangling.detail })
             }
             TrunkCheck::CitedVerifyFailed(why) => {
                 ok = false;

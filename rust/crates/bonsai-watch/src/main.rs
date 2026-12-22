@@ -16,23 +16,24 @@ use bonsai::{default_config_path, TrunkRegistry};
 use fs2::FileExt;
 use notify::{RecursiveMode, Watcher};
 
-fn lock_path(trunk: &str) -> PathBuf {
+fn lock_path(canonical: &str) -> PathBuf {
     let base = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    base.join(format!("bonsai-watch-{trunk}.lock"))
+    base.join(format!("bonsai-watch-{canonical}.lock"))
 }
 
-fn store_path(trunk: &str) -> Result<PathBuf, String> {
-    let registry = TrunkRegistry::load(Some(default_config_path())).map_err(|e| e.to_string())?;
-    store_path_with(&registry, trunk)
+/// The single-instance lock path for a requested Trunk name. Aliases resolve
+/// to the canonical name so `--trunk old` and `--trunk new` share one lock.
+fn lock_path_for(registry: &TrunkRegistry, trunk: &str) -> PathBuf {
+    lock_path(registry.resolve_name(trunk))
 }
 
-/// The registry-dependent half of `store_path`, split out so the error paths
-/// are unit-testable without touching the real `XDG_CONFIG_HOME`.
+/// Resolve a Trunk's store path from an already-loaded registry. Split out so
+/// the error paths are unit-testable without touching `XDG_CONFIG_HOME`.
 fn store_path_with(registry: &TrunkRegistry, trunk: &str) -> Result<PathBuf, String> {
     let path = registry
-        .get(trunk)
+        .get_resolved(trunk)
         .cloned()
         .ok_or_else(|| format!("no Trunk named {trunk:?}; run `bonsai climb` to list them"))?;
     if !path.is_dir() {
@@ -102,8 +103,17 @@ fn main() {
         std::process::exit(2);
     };
 
-    // Single instance.
-    let lock = match std::fs::File::create(lock_path(&trunk)) {
+    // Single instance: key the lock by the canonical Trunk name so an alias
+    // and its target cannot start two watchers against one store.
+    let registry = match TrunkRegistry::load(Some(default_config_path())) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("error: {e}");
+            std::process::exit(70);
+        }
+    };
+    let canonical = registry.resolve_name(&trunk).to_string();
+    let lock = match std::fs::File::create(lock_path_for(&registry, &trunk)) {
         Ok(f) => f,
         Err(e) => {
             eprintln!("cannot open lock: {e}");
@@ -111,19 +121,12 @@ fn main() {
         }
     };
     if lock.try_lock_exclusive().is_err() {
-        eprintln!("another bonsai-watch is already watching {trunk:?}");
+        eprintln!("another bonsai-watch is already watching {canonical:?}");
         std::process::exit(1);
     }
 
-    let store = match store_path(&trunk) {
+    let store = match store_path_with(&registry, &trunk) {
         Ok(p) => p,
-        Err(e) => {
-            eprintln!("error: {e}");
-            std::process::exit(70);
-        }
-    };
-    let registry = match TrunkRegistry::load(Some(default_config_path())) {
-        Ok(r) => r,
         Err(e) => {
             eprintln!("error: {e}");
             std::process::exit(70);
@@ -263,6 +266,24 @@ mod tests {
             .into_iter(),
         );
         assert_eq!(trunk.as_deref(), Some("t2"));
+    }
+
+    #[test]
+    fn lock_path_follows_alias_to_canonical_trunk() {
+        let base = temp_dir("lock-alias");
+        let store = base.join("store");
+        std::fs::create_dir_all(&store).unwrap();
+        let mut registry = registry_with(&[("new", &store)]);
+        registry
+            .aliases
+            .insert("old".to_string(), "new".to_string());
+        assert_eq!(
+            lock_path_for(&registry, "old"),
+            lock_path_for(&registry, "new"),
+            "an alias and its target share one single-instance lock"
+        );
+        assert_eq!(lock_path_for(&registry, "old"), lock_path("new"));
+        assert_ne!(lock_path_for(&registry, "old"), lock_path("other"));
     }
 
     #[test]

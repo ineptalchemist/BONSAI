@@ -66,6 +66,20 @@ impl Rig {
         self.cfg.join("bonsai").join("trunks.json")
     }
 
+    fn registry_doc(&self) -> Value {
+        serde_json::from_str(&fs::read_to_string(self.registry_path()).unwrap()).unwrap()
+    }
+
+    fn write_registry_doc(&self, doc: &Value) {
+        fs::write(self.registry_path(), doc.to_string()).unwrap();
+    }
+
+    fn set_aliases(&self, aliases: Value) {
+        let mut doc = self.registry_doc();
+        doc["aliases"] = aliases;
+        self.write_registry_doc(&doc);
+    }
+
     fn write_registry(&self, extras: &[(&str, &Path)]) {
         let mut trunks = serde_json::Map::new();
         trunks.insert("work".into(), json!(self.work.display().to_string()));
@@ -108,6 +122,10 @@ impl Rig {
     }
 
     fn run(&self, args: &[&str]) -> (i32, String, String) {
+        self.run_env(args, &[])
+    }
+
+    fn run_env(&self, args: &[&str], envs: &[(&str, &str)]) -> (i32, String, String) {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_bonsai"));
         cmd.env("XDG_CONFIG_HOME", &self.cfg)
             .env_remove("BONSAI_ROOT")
@@ -116,6 +134,9 @@ impl Rig {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        for (key, value) in envs {
+            cmd.env(key, value);
+        }
         let out = cmd.output().expect("spawn bonsai");
         (
             out.status.code().unwrap_or(-1),
@@ -2569,4 +2590,668 @@ fn approve_batch_refuses_queued_proposals_when_cited_trunk_not_citable() {
         .count();
     assert_eq!(refusals, 2);
     assert!(work.fold_json(None)["facts"].as_array().unwrap().is_empty());
+}
+
+// ---------------------------------------------------- slice 4 aliases
+
+#[test]
+fn cli_alias_commands_list_add_update_remove_and_errors() {
+    let rig = Rig::new();
+
+    let (code, out, err) = rig.run(&["alias"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert_eq!(out.trim(), "no aliases");
+
+    let (code, out, err) = rig.run(&["alias", "old", "other"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert!(out.contains("alias old -> other"), "out={out}");
+    assert_eq!(rig.registry_doc()["aliases"], json!({ "old": "other" }));
+
+    // Updating an existing alias replaces its target in place.
+    let (code, out, err) = rig.run(&["alias", "old", "work"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert_eq!(rig.registry_doc()["aliases"], json!({ "old": "work" }));
+    assert_eq!(rig.registry_doc()["aliases"].as_object().unwrap().len(), 1);
+
+    // Listing is sorted, one alias per line.
+    let (code, out, err) = rig.run(&["alias", "zeta", "old"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let (code, out, err) = rig.run(&["alias"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert_eq!(out, "old -> work\nzeta -> old\n");
+
+    // Collision with a registered Trunk, self-alias, and a chain cycle.
+    let (code, out, err) = rig.run(&["alias", "work", "other"]);
+    assert_eq!(code, 2, "out={out} err={err}");
+    assert!(
+        err.contains("registered Trunk name") && err.contains("work"),
+        "err={err}"
+    );
+    let (code, out, err) = rig.run(&["alias", "loop", "loop"]);
+    assert_eq!(code, 2, "out={out} err={err}");
+    assert!(err.contains("alias cycle"), "err={err}");
+    let (code, out, err) = rig.run(&["alias", "x", "y"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let (code, out, err) = rig.run(&["alias", "y", "x"]);
+    assert_eq!(code, 2, "out={out} err={err}");
+    assert!(
+        err.contains("alias cycle") && err.contains("y -> x -> y"),
+        "err={err}"
+    );
+
+    // Invalid name, missing target, bad selector combinations, --trunk.
+    let (code, out, err) = rig.run(&["alias", "bad name", "work"]);
+    assert_eq!(code, 2, "out={out} err={err}");
+    assert!(err.contains("invalid alias name"), "err={err}");
+    let (code, out, err) = rig.run(&["alias", "old"]);
+    assert_eq!(code, 2, "out={out} err={err}");
+    assert!(err.contains("needs a target"), "err={err}");
+    let (code, out, err) = rig.run(&["alias", "old", "work", "--remove"]);
+    assert_eq!(code, 2, "out={out} err={err}");
+    assert!(err.contains("not both"), "err={err}");
+    let (code, out, err) = rig.run(&["alias", "ghost", "--remove"]);
+    assert_eq!(code, 2, "out={out} err={err}");
+    assert!(
+        err.contains("no alias named") && err.contains("ghost"),
+        "err={err}"
+    );
+    let (code, out, err) = rig.run(&["--trunk", "work", "alias"]);
+    assert_eq!(code, 2, "out={out} err={err}");
+    assert!(err.contains("--trunk"), "err={err}");
+
+    // Remove.
+    let (code, out, err) = rig.run(&["alias", "old", "--remove"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert!(out.contains("removed alias old -> work"), "out={out}");
+    let aliases = rig.registry_doc()["aliases"].clone();
+    assert!(aliases.get("old").is_none(), "aliases={aliases}");
+    assert_eq!(aliases["zeta"], "old");
+    assert_eq!(aliases["x"], "y");
+}
+
+#[test]
+fn cli_alias_selection_and_canonical_writes() {
+    let rig = Rig::new();
+    let mut other = rig.open_other();
+    let other_digest = arrive(&mut other, "cited alias body", Some("vault/alias.md"), None);
+    drop(other);
+    let mut work = rig.open_work();
+    let claim = add_belief(&mut work, "alias claim");
+    let local_digest = arrive(&mut work, "local alias body", Some("vault/local.md"), None);
+    drop(work);
+    rig.set_aliases(json!({ "old": "other", "selfold": "work" }));
+
+    // --trunk old selects the alias target for reads.
+    let (code, out, err) = rig.run(&["--trunk", "old", "show", &other_digest]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert_eq!(out.trim(), "cited alias body");
+    // BONSAI_TRUNK=old resolves through the alias too.
+    let (code, out, err) = rig.run_env(&["show", &other_digest], &[("BONSAI_TRUNK", "old")]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert_eq!(out.trim(), "cited alias body");
+    // Writes through --trunk old land in the target store.
+    let (code, out, err) = rig.run(&[
+        "--trunk",
+        "old",
+        "--author",
+        "human",
+        "believe",
+        "believed via alias",
+    ]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let other_fold = rig.open_other().fold_json(None);
+    assert_eq!(
+        other_fold["beliefs"].as_object().unwrap().len(),
+        1,
+        "other_fold={other_fold}"
+    );
+
+    // New foreign pointers store the canonical target name, not the alias.
+    let (code, out, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "cite",
+        &claim,
+        &other_digest,
+        "--target-trunk",
+        "old",
+        "--length",
+        "5",
+    ]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let (code, out, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "fact",
+        "alias.fact",
+        "value",
+        "1",
+        "--cite",
+        &format!("old:{other_digest}:0:5"),
+    ]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    // A self-alias canonicalizes to the local 3-key pointer.
+    let (code, out, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "cite",
+        &claim,
+        &local_digest,
+        "--target-trunk",
+        "selfold",
+        "--length",
+        "5",
+    ]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let (code, out, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "fact",
+        "selfold.fact",
+        "value",
+        "1",
+        "--cite",
+        &format!("selfold:{local_digest}:0:5"),
+    ]);
+    assert_eq!(code, 0, "out={out} err={err}");
+
+    let folded = rig.open_work().fold_json(None);
+    let links = folded["links"].as_array().unwrap();
+    let foreign_links: Vec<&Value> = links
+        .iter()
+        .filter(|l| l["target"].get("trunk").is_some())
+        .collect();
+    assert_eq!(foreign_links.len(), 1, "folded={folded}");
+    assert_eq!(foreign_links[0]["target"]["trunk"], "other");
+    let self_link = links
+        .iter()
+        .find(|l| l["target"]["hash"] == local_digest.as_str())
+        .unwrap();
+    assert_eq!(self_link["target"].as_object().unwrap().len(), 3);
+    assert!(!self_link["target"]
+        .as_object()
+        .unwrap()
+        .contains_key("trunk"));
+
+    let facts = folded["facts"].as_array().unwrap();
+    let foreign_fact = facts
+        .iter()
+        .find(|f| f["claim_id"] == claim_id("alias.fact").as_str())
+        .unwrap();
+    assert_eq!(foreign_fact["cites"][0]["trunk"], "other");
+    assert_eq!(foreign_fact["cites"][0]["length"], 5);
+    let self_fact = facts
+        .iter()
+        .find(|f| f["claim_id"] == claim_id("selfold.fact").as_str())
+        .unwrap();
+    assert_eq!(self_fact["cites"][0].as_object().unwrap().len(), 3);
+    assert!(!self_fact["cites"][0]
+        .as_object()
+        .unwrap()
+        .contains_key("trunk"));
+
+    // citable:false on the canonical target blocks writes via the alias,
+    // naming the canonical Trunk.
+    let mut doc = rig.registry_doc();
+    doc["citable"] = json!({ "other": false });
+    rig.write_registry_doc(&doc);
+    let before = events_len(&rig.open_work());
+    let (code, out, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "cite",
+        &claim,
+        &other_digest,
+        "--target-trunk",
+        "old",
+        "--length",
+        "5",
+    ]);
+    assert_eq!(code, 2, "out={out} err={err}");
+    assert!(
+        err.contains("not citable") && err.contains("other"),
+        "err={err}"
+    );
+    assert_eq!(events_len(&rig.open_work()), before);
+
+    // A citable flag under the alias key name is not consulted: the canonical
+    // target's default (citable) allows the write.
+    let mut doc = rig.registry_doc();
+    doc["citable"] = json!({ "old": false });
+    rig.write_registry_doc(&doc);
+    let (code, out, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "cite",
+        &claim,
+        &other_digest,
+        "--target-trunk",
+        "old",
+        "--length",
+        "5",
+    ]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert_eq!(events_len(&rig.open_work()), before + 1);
+
+    // A missing alias target names both the alias and the missing target.
+    rig.set_aliases(json!({ "old": "gone" }));
+    let (code, out, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "cite",
+        &claim,
+        &other_digest,
+        "--target-trunk",
+        "old",
+        "--length",
+        "5",
+    ]);
+    assert_eq!(code, 2, "out={out} err={err}");
+    assert!(
+        err.contains("dangling: trunk-unregistered") && err.contains("alias \"old\" -> \"gone\""),
+        "err={err}"
+    );
+    let (code, out, err) = rig.run(&["--trunk", "old", "verify"]);
+    assert_eq!(code, 2, "out={out} err={err}");
+    assert!(
+        err.contains("no Trunk named 'old'") && err.contains("alias -> 'gone'"),
+        "err={err}"
+    );
+}
+
+#[test]
+fn cli_old_name_pointers_resolve_after_rename_and_approve_unchanged() {
+    let rig = Rig::new();
+    let mut other = rig.open_other();
+    let target = arrive(&mut other, "old pointer body", Some("vault/doc.md"), None);
+    drop(other);
+    let mut work = rig.open_work();
+    let claim = add_belief(&mut work, "rename claim");
+    add_link(
+        &mut work,
+        &claim,
+        foreign(&target, 0, 11, "old"),
+        "supports",
+    );
+    drop(work);
+
+    // Register `old` as a real Trunk pointing at the same store.
+    let mut doc = rig.registry_doc();
+    doc["trunks"]["old"] = json!(rig.other.display().to_string());
+    rig.write_registry_doc(&doc);
+
+    // Queue agent proposals whose pointer names `old`.
+    for batch_claim in ["queued.old", "queued.old.batch"] {
+        let (code, out, err) = rig.run(&[
+            "--trunk",
+            "work",
+            "--author",
+            "agent",
+            "fact",
+            batch_claim,
+            "value",
+            "1",
+            "--cite",
+            &format!("old:{target}:0:4"),
+        ]);
+        assert_eq!(code, 1, "out={out} err={err}");
+    }
+    let proposals = pending_proposals(&rig);
+    assert_eq!(proposals.len(), 2, "proposals={proposals:?}");
+    let is_queued_old = |p: &String| -> bool {
+        rig.open_work()
+            .log()
+            .get_by_hash(p)
+            .map(|e| {
+                e.payload
+                    .get("event")
+                    .and_then(|embedded| embedded.get("payload"))
+                    .and_then(|payload| payload.get("claim"))
+                    .and_then(Value::as_str)
+                    == Some("queued.old")
+            })
+            .unwrap_or(false)
+    };
+    let proposal = proposals
+        .iter()
+        .find(|p| is_queued_old(p))
+        .cloned()
+        .expect("queued.old proposal");
+
+    // Rename the registry entry old -> new, keeping the path + alias.
+    let mut doc = rig.registry_doc();
+    let old_path = doc["trunks"]["old"].clone();
+    doc["trunks"].as_object_mut().unwrap().remove("old");
+    doc["trunks"]["new"] = old_path;
+    doc["aliases"] = json!({ "old": "new" });
+    rig.write_registry_doc(&doc);
+
+    // Stored pointer keeps `old`; reads resolve through the alias.
+    let (code, out, err) = rig.run(&["--trunk", "work", "links", &claim, "--json"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let links: Value = serde_json::from_str(out.trim()).unwrap();
+    let row = links["outgoing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["target"]["hash"] == target.as_str())
+        .expect("foreign link row");
+    assert_eq!(row["status"], "resolved", "{row}");
+    assert_eq!(row["trunk"], "old", "displayed name stays stored: {row}");
+
+    let (code, out, err) = rig.run(&["--trunk", "work", "stale-evidence", "--json"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let report: Value = serde_json::from_str(out.trim()).unwrap();
+    assert!(
+        !report["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["target"] == target.as_str()),
+        "resolved old-name pointer appeared stale: {report}"
+    );
+
+    let (code, out, err) = rig.run(&["--trunk", "work", "verify", "--cross-trunk"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert!(out.contains("cross-trunk old: resolved"), "out={out}");
+
+    // Approve the queued proposal: re-checked through the alias and appended
+    // with the queued payload unchanged (pointer still names `old`).
+    let (code, out, err) = rig.run(&["--trunk", "work", "--author", "human", "approve", &proposal]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let remaining = pending_proposals(&rig);
+    assert_eq!(remaining.len(), 1, "{remaining:?}");
+
+    let work_c = rig.open_work();
+    let proposal_event = work_c.log().get_by_hash(&proposal).expect("proposal event");
+    let embedded = proposal_event.payload["event"].clone();
+    let approved = work_c
+        .log()
+        .events()
+        .into_iter()
+        .find(|e| {
+            e.event_type == bonsai_substrate::events::EventType::FactAdded
+                && e.payload.get("claim") == Some(&json!("queued.old"))
+        })
+        .expect("approved fact event");
+    assert_eq!(
+        approved.payload, embedded["payload"],
+        "queued payload appended unchanged"
+    );
+    let folded = work_c.fold_json(None);
+    let fact = folded["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["claim"] == "queued.old")
+        .expect("approved fact");
+    assert_eq!(
+        fact["cites"][0]["trunk"], "old",
+        "stored pointer unchanged: {fact}"
+    );
+    assert_eq!(fact["cites"][0]["hash"], target.as_str());
+    assert_eq!(fact["cites"][0]["offset"], 0);
+    assert_eq!(fact["cites"][0]["length"], 4);
+
+    // view resolves the stored `old` pointer through the alias.
+    let (code, out, err) = rig.run(&["--trunk", "work", "view", &claim_id("queued.old"), "--json"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let view: Value = serde_json::from_str(out.trim()).unwrap();
+    let cite = &view["cites"][0];
+    assert_eq!(cite["trunk"], "old", "{view}");
+    assert_eq!(cite["status"], "resolved", "{view}");
+    assert_eq!(cite["text"], "old", "excerpt={view}");
+
+    // approve --batch also re-checks the old-name pointer through the alias
+    // and appends the queued payload unchanged.
+    let batch_proposal = remaining[0].clone();
+    let (code, out, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "approve",
+        "--batch",
+        "--type",
+        "fact-added",
+        "--dry-run",
+    ]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let token = batch_token(&out);
+    let (code, out, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "approve",
+        "--batch",
+        "--type",
+        "fact-added",
+        "--plan",
+        &token,
+    ]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert!(out.contains("approved 1 of 1"), "out={out}");
+    let work_c = rig.open_work();
+    let batch_event = work_c
+        .log()
+        .get_by_hash(&batch_proposal)
+        .expect("batch proposal event");
+    let batch_embedded = batch_event.payload["event"].clone();
+    let batch_fact = work_c
+        .log()
+        .events()
+        .into_iter()
+        .find(|e| {
+            e.event_type == bonsai_substrate::events::EventType::FactAdded
+                && e.payload.get("claim") == Some(&json!("queued.old.batch"))
+        })
+        .expect("batch-approved fact event");
+    assert_eq!(
+        batch_fact.payload, batch_embedded["payload"],
+        "queued batch payload appended unchanged"
+    );
+    assert_eq!(
+        batch_fact.payload["cites"][0]["trunk"], "old",
+        "stored batch pointer unchanged"
+    );
+}
+
+#[test]
+fn cli_dangling_alias_reports_alias_and_missing_target() {
+    let rig = Rig::new();
+    let mut work = rig.open_work();
+    let claim = add_belief(&mut work, "dangling alias claim");
+    add_link(
+        &mut work,
+        &claim,
+        foreign(&"c".repeat(64), 0, 1, "old"),
+        "supports",
+    );
+    add_link(
+        &mut work,
+        &claim,
+        foreign(&"d".repeat(64), 0, 1, "chain"),
+        "supports",
+    );
+    drop(work);
+    rig.set_aliases(json!({ "old": "gone", "chain": "mid", "mid": "end" }));
+
+    let (code, out, err) = rig.run(&["--trunk", "work", "links", &claim]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert!(out.contains("dangling: trunk-unregistered"), "out={out}");
+    assert!(out.contains("alias \"old\" -> \"gone\""), "out={out}");
+    assert!(out.contains("no Trunk named \"gone\""), "out={out}");
+    assert!(out.contains("alias \"chain\" -> \"end\""), "out={out}");
+    assert!(out.contains("no Trunk named \"end\""), "out={out}");
+
+    let (code, out, err) = rig.run(&["--trunk", "work", "links", &claim, "--json"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let links: Value = serde_json::from_str(out.trim()).unwrap();
+    let row = links["outgoing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["trunk"] == "old")
+        .unwrap();
+    assert_eq!(row["status"], "dangling", "{row}");
+    assert_eq!(row["dangling"], "trunk-unregistered", "{row}");
+    assert_eq!(row["target"]["trunk"], "old", "{row}");
+
+    let (code, out, err) = rig.run(&["--trunk", "work", "verify", "--cross-trunk"]);
+    assert_ne!(code, 0, "out={out} err={err}");
+    assert!(
+        out.contains("cross-trunk old: dangling: trunk-unregistered"),
+        "out={out}"
+    );
+    assert!(
+        out.contains("alias \"old\" -> \"gone\"") && out.contains("no Trunk named \"gone\""),
+        "out={out}"
+    );
+    assert!(
+        out.contains("cross-trunk chain: dangling: trunk-unregistered"),
+        "out={out}"
+    );
+    assert!(out.contains("alias \"chain\" -> \"end\""), "out={out}");
+}
+
+#[test]
+fn cli_plant_and_chop_refuse_alias_names_and_chop_target_leaves_alias() {
+    let rig = Rig::new();
+    let mut other = rig.open_other();
+    let target = arrive(&mut other, "chop alias body", None, None);
+    drop(other);
+    rig.set_aliases(json!({ "old": "other" }));
+
+    let before = rig.registry_doc();
+    let (code, out, err) = rig.run(&["plant", "old"]);
+    assert_eq!(code, 2, "out={out} err={err}");
+    assert!(
+        err.contains("cannot plant") && err.contains("alias for Trunk") && err.contains("other"),
+        "err={err}"
+    );
+    let after = rig.registry_doc();
+    assert_eq!(after["trunks"], before["trunks"], "registry trunks changed");
+    assert_eq!(after["aliases"], before["aliases"]);
+
+    // chop <alias> refuses and never touches the target, even with --delete.
+    let (code, out, err) = rig.run(&["chop", "old", "--delete", "--force"]);
+    assert_eq!(code, 2, "out={out} err={err}");
+    assert!(
+        err.contains("cannot chop") && err.contains("alias for Trunk") && err.contains("other"),
+        "err={err}"
+    );
+    assert!(rig.other.is_dir(), "target store must not be deleted");
+    assert_eq!(
+        rig.registry_doc()["trunks"]["other"],
+        json!(rig.other.display().to_string())
+    );
+
+    // Chopping the real target leaves the inbound alias (dangling).
+    let (code, out, err) = rig.run(&["chop", "other"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert!(out.contains("chopped 'other'"), "out={out}");
+    let doc = rig.registry_doc();
+    assert!(doc["trunks"].get("other").is_none(), "doc={doc}");
+    assert_eq!(
+        doc["aliases"]["old"], "other",
+        "inbound alias left dangling: {doc}"
+    );
+    let (code, out, err) = rig.run(&["--trunk", "old", "show", &target]);
+    assert_eq!(code, 2, "out={out} err={err}");
+    assert!(
+        err.contains("no Trunk named 'old'") && err.contains("alias -> 'other'"),
+        "err={err}"
+    );
+
+    // Replanting the target makes the alias resolve again.
+    let other_path = rig.other.display().to_string();
+    let (code, out, err) = rig.run(&["plant", "other", "--path", &other_path]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let (code, out, err) = rig.run(&["--trunk", "old", "show", &target]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert_eq!(out.trim(), "chop alias body");
+}
+
+#[test]
+fn cli_alias_roots_write_canonical_key_and_climb_hints() {
+    let rig = Rig::new();
+    let root_dir = rig.base.join("alias-root");
+    fs::create_dir_all(&root_dir).unwrap();
+    rig.set_aliases(json!({ "old": "work" }));
+
+    // A pre-existing roots entry keyed by the old name is left untouched (and
+    // ignored once the alias resolves).
+    let mut doc = rig.registry_doc();
+    doc["roots"]["old"] = json!({ "legacy": rig.vault.display().to_string() });
+    rig.write_registry_doc(&doc);
+
+    // Adding a root via the alias stores it under the canonical name.
+    let root_str = root_dir.display().to_string();
+    let (code, out, err) = rig.run(&["--trunk", "old", "roots", "add", "v", &root_str]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert!(
+        out.contains("root 'v'") && out.contains("'work'"),
+        "out={out}"
+    );
+    let doc = rig.registry_doc();
+    assert!(doc["roots"]["work"]["v"].is_string(), "doc={doc}");
+    assert!(
+        doc["roots"]["old"].get("legacy").is_some(),
+        "legacy old-name entry left untouched: {doc}"
+    );
+    assert!(
+        doc["roots"]["old"].get("v").is_none(),
+        "root not written under alias key: {doc}"
+    );
+
+    // Listing through the alias and the canonical name agree.
+    for trunk in ["old", "work"] {
+        let (code, out, err) = rig.run(&["--trunk", trunk, "roots"]);
+        assert_eq!(code, 0, "trunk={trunk} out={out} err={err}");
+        assert!(
+            out.contains("roots for 'work'") && out.contains("  v"),
+            "trunk={trunk} out={out}"
+        );
+        let (code, out, err) = rig.run(&["--trunk", trunk, "roots", "--json"]);
+        assert_eq!(code, 0, "trunk={trunk} out={out} err={err}");
+        let map: Value = serde_json::from_str(out.trim()).unwrap();
+        assert!(map.get("v").is_some(), "trunk={trunk} map={map}");
+    }
+
+    // climb names the alias and its missing target; plain unknown stays plain.
+    rig.set_aliases(json!({ "old": "gone" }));
+    let (code, out, err) = rig.run(&["climb", "old"]);
+    assert_eq!(code, 2, "out={out} err={err}");
+    assert!(
+        err.contains("no Trunk named 'old'") && err.contains("alias -> 'gone'"),
+        "err={err}"
+    );
+    let (code, out, err) = rig.run(&["climb", "nope"]);
+    assert_eq!(code, 2, "out={out} err={err}");
+    assert!(
+        err.contains("no Trunk named 'nope'") && !err.contains("alias ->"),
+        "err={err}"
+    );
+
+    // climb through a live alias lands on the canonical Trunk.
+    rig.set_aliases(json!({ "old": "work" }));
+    let (code, out, err) = rig.run(&["climb", "old"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert!(out.contains("climbed into 'work'"), "out={out}");
+    assert_eq!(rig.registry_doc()["current"], "work");
 }
