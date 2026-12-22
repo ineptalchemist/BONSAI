@@ -31,7 +31,9 @@ use bonsai_substrate::trunk::{
 };
 use serde_json::Value;
 
-use crate::cross::{foreign_refs_in_event, CrossResolver, CrossStatus, Dangling, Resolution};
+use crate::cross::{
+    foreign_refs_in_event, not_citable_error, CrossResolver, CrossStatus, Dangling, Resolution,
+};
 use crate::query::guess_mime;
 use crate::Contract;
 
@@ -340,6 +342,9 @@ fn validate_foreign_pointers(
         return Err("an agent may never pass --allow-sensitive".to_string());
     }
     for (trunk, span, context) in foreign_refs_in_event(event) {
+        if !resolver.is_citable(&trunk) {
+            return Err(not_citable_error(&trunk));
+        }
         let res = resolver.resolve(&span, context);
         if !res.status.is_resolved() {
             return Err(resolution_error(&trunk, &res));

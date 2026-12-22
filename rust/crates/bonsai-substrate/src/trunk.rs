@@ -71,6 +71,10 @@ pub struct TrunkRegistry {
     /// Optional per-trunk mirror output (bonsai → Obsidian). Absent → `export`
     /// needs an explicit `--out`.
     pub mirror: BTreeMap<String, PathBuf>,
+    /// Optional per-trunk citability flag for new cross-Trunk cites. Missing
+    /// names are citable (true); false refuses new foreign writes while old
+    /// cites keep resolving.
+    pub citable: BTreeMap<String, bool>,
 }
 
 /// One ingest watch-root rule: a directory to scan, glob filters over
@@ -254,6 +258,27 @@ impl TrunkRegistry {
                 )));
             }
         }
+        let mut citable = BTreeMap::new();
+        match data.get("citable") {
+            None | Some(Value::Null) => {}
+            Some(Value::Object(raw)) => {
+                for (trunk_name, value) in raw {
+                    let Some(flag) = value.as_bool() else {
+                        return Err(TrunkError(format!(
+                            "the trunk registry {} has a malformed citable entry {trunk_name:?} (expected true or false)",
+                            path.display()
+                        )));
+                    };
+                    citable.insert(trunk_name.clone(), flag);
+                }
+            }
+            Some(_) => {
+                return Err(TrunkError(format!(
+                    "the trunk registry {} has a malformed 'citable' (expected an object)",
+                    path.display()
+                )));
+            }
+        }
         Ok(TrunkRegistry {
             path,
             current,
@@ -261,6 +286,7 @@ impl TrunkRegistry {
             roots,
             watch,
             mirror,
+            citable,
         })
     }
 
@@ -311,13 +337,20 @@ impl TrunkRegistry {
         for (trunk, path) in &self.mirror {
             mirror_map.insert(trunk.clone(), Value::String(path.display().to_string()));
         }
-        let doc = serde_json::json!({
+        let mut doc = serde_json::json!({
             "current": self.current,
             "roots": Value::Object(root_map),
             "trunks": Value::Object(trunk_map),
             "watch": Value::Object(watch_map),
             "mirror": Value::Object(mirror_map),
         });
+        if !self.citable.is_empty() {
+            let mut citable_map = serde_json::Map::new();
+            for (trunk, flag) in &self.citable {
+                citable_map.insert(trunk.clone(), Value::Bool(*flag));
+            }
+            doc["citable"] = Value::Object(citable_map);
+        }
         let mut text = serde_json::to_string_pretty(&doc).map_err(|e| TrunkError(e.to_string()))?;
         text.push('\n');
         if let Some(parent) = self.path.parent() {
@@ -354,12 +387,18 @@ impl TrunkRegistry {
         self.mirror.get(trunk).cloned()
     }
 
+    /// Whether new cross-Trunk cites into `name` are allowed (default true).
+    pub fn is_citable(&self, name: &str) -> bool {
+        self.citable.get(name).copied().unwrap_or(true)
+    }
+
     pub fn add_root(&mut self, trunk: String, label: String, path: PathBuf) {
         self.roots.entry(trunk).or_default().insert(label, path);
     }
 
     pub fn remove(&mut self, name: &str) -> Option<PathBuf> {
         self.roots.remove(name);
+        self.citable.remove(name);
         let path = self.trunks.remove(name);
         if self.current.as_deref() == Some(name) {
             self.current = None;
@@ -461,5 +500,82 @@ mod tests {
         assert!(!valid_name(""));
         assert!(!valid_name("-work"));
         assert!(!valid_name("a/b"));
+    }
+
+    fn registry_fixture(tag: &str) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("bonsai-registry-{}-{tag}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+
+    #[test]
+    fn citable_load_default_is_citable_and_round_trips() {
+        let path = registry_fixture("citable-round-trip");
+        std::fs::write(
+            &path,
+            r#"{"trunks":{"work":"/tmp/work","personal":"/tmp/personal"},"citable":{"personal":false}}"#,
+        )
+        .unwrap();
+        let mut registry = TrunkRegistry::load(Some(path.clone())).unwrap();
+        assert!(!registry.is_citable("personal"));
+        assert!(registry.is_citable("work"));
+        assert!(registry.is_citable("unregistered"));
+
+        registry.citable.insert("work".to_string(), true);
+        registry.save().unwrap();
+        let reloaded = TrunkRegistry::load(Some(path.clone())).unwrap();
+        assert_eq!(reloaded.citable, registry.citable);
+        assert!(!reloaded.is_citable("personal"));
+        assert!(reloaded.is_citable("work"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"citable\""), "text={text}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn citable_empty_map_is_omitted_from_json() {
+        let path = registry_fixture("citable-omitted");
+        let mut registry = TrunkRegistry {
+            path: path.clone(),
+            current: Some("work".to_string()),
+            ..Default::default()
+        };
+        registry.add("work".to_string(), PathBuf::from("/tmp/work"));
+        registry.save().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("citable"), "text={text}");
+        let reloaded = TrunkRegistry::load(Some(path.clone())).unwrap();
+        assert!(reloaded.citable.is_empty());
+        reloaded.save().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn citable_malformed_values_error_clearly() {
+        for (content, needle) in [
+            (r#"{"citable":[]}"#, "malformed 'citable'"),
+            (r#"{"citable":"no"}"#, "malformed 'citable'"),
+            (
+                r#"{"citable":{"personal":"no"}}"#,
+                "malformed citable entry",
+            ),
+            (r#"{"citable":{"personal":1}}"#, "malformed citable entry"),
+        ] {
+            let path = registry_fixture("citable-malformed");
+            std::fs::write(&path, content).unwrap();
+            let error =
+                TrunkRegistry::load(Some(path.clone())).expect_err("malformed citable must fail");
+            let message = error.to_string();
+            assert!(
+                message.contains(needle),
+                "content={content} message={message}"
+            );
+            if needle.contains("entry") {
+                assert!(message.contains("personal"), "message={message}");
+            }
+            let _ = std::fs::remove_file(&path);
+        }
     }
 }

@@ -2022,6 +2022,25 @@ impl CrossEnv {
         .unwrap();
     }
 
+    fn write_registry_citable(&self, extras: &[(&str, &Path)], citable: Value) {
+        let mut trunks = serde_json::Map::new();
+        trunks.insert("a".to_string(), json!(self.a.display().to_string()));
+        trunks.insert("b".to_string(), json!(self.b.display().to_string()));
+        trunks.insert(
+            "missing".to_string(),
+            json!(self.missing.display().to_string()),
+        );
+        for (name, path) in extras {
+            trunks.insert((*name).to_string(), json!(path.display().to_string()));
+        }
+        let registry = json!({ "current": "a", "trunks": trunks, "citable": citable });
+        fs::write(
+            self.cfg.join("bonsai").join("trunks.json"),
+            registry.to_string(),
+        )
+        .unwrap();
+    }
+
     fn mark(&self, store: &Path, digest: &str, level: Option<&str>) {
         let mut contract = Contract::open(store);
         let mut payload = json!({ "target": digest });
@@ -2911,5 +2930,114 @@ fn opposing_cross_trunk_cites_do_not_deadlock() {
             .iter()
             .any(|l| { l["target"]["trunk"] == "a" && l["target"]["hash"] == art_a.as_str() }),
         "{fb}"
+    );
+}
+
+#[test]
+fn cross_trunk_citable_false_refuses_writes_and_keeps_reads() {
+    let env = CrossEnv::new();
+    let mut c = Client::new(&env.cfg, "human");
+    c.init();
+
+    let b_art = arrive_ok(&mut c, "b", "citable target body", "vault/citable.md");
+    let claim = believe_ok(&mut c, "a", "citable claim");
+
+    // Existing foreign cite/fact made while the cited Trunk is citable.
+    let r = c.call(
+        "cite",
+        json!({ "trunk": "a", "claim": claim, "target": b_art, "target_trunk": "b" }),
+    );
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+    let r = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "existing.fact", "value": "1",
+                "cites": [format!("b:{b_art}:0:5")] }),
+    );
+    assert_eq!(r["result"]["accepted"], true, "{r}");
+
+    env.write_registry_citable(&[], json!({ "b": false }));
+    let before = env.events(&env.a);
+    let expected = "Trunk \"b\" is not citable: set \"citable\": {\"b\": true} in the Trunk registry to allow new cross-Trunk cites";
+
+    let refused = c.call(
+        "cite",
+        json!({ "trunk": "a", "claim": claim, "target": b_art, "target_trunk": "b" }),
+    );
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(refused["error"], expected, "{refused}");
+    assert_eq!(env.events(&env.a), before);
+
+    let fact_refused = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "blocked.fact", "value": "1",
+                "cites": [format!("b:{b_art}:0:5")] }),
+    );
+    assert_eq!(fact_refused["ok"], false, "{fact_refused}");
+    assert_eq!(fact_refused["error"], expected, "{fact_refused}");
+    assert_eq!(env.events(&env.a), before);
+
+    // preflight returns the identical error and appends nothing.
+    let pf = c.call(
+        "preflight",
+        json!({ "trunk": "a", "tool": "cite", "args": {
+            "claim": claim, "target": b_art, "target_trunk": "b"
+        }}),
+    );
+    assert_eq!(pf["ok"], false, "{pf}");
+    assert_eq!(pf["error"], refused["error"], "{pf}");
+    let pf_fact = c.call(
+        "preflight",
+        json!({ "trunk": "a", "tool": "fact", "args": {
+            "kind": "value", "claim": "blocked.fact", "value": "1",
+            "cites": [format!("b:{b_art}:0:5")]
+        }}),
+    );
+    assert_eq!(pf_fact["ok"], false, "{pf_fact}");
+    assert_eq!(pf_fact["error"], refused["error"], "{pf_fact}");
+    assert_eq!(env.events(&env.a), before);
+
+    // allow_sensitive: true never bypasses the citable guardrail.
+    let bypass = c.call(
+        "cite",
+        json!({ "trunk": "a", "claim": claim, "target": b_art, "target_trunk": "b",
+                "allow_sensitive": true }),
+    );
+    assert_eq!(bypass["ok"], false, "{bypass}");
+    assert_eq!(bypass["error"], expected, "{bypass}");
+    let fact_bypass = c.call(
+        "fact",
+        json!({ "trunk": "a", "kind": "value", "claim": "blocked.fact", "value": "1",
+                "cites": [format!("b:{b_art}:0:5")], "allow_sensitive": true }),
+    );
+    assert_eq!(fact_bypass["ok"], false, "{fact_bypass}");
+    assert_eq!(fact_bypass["error"], expected, "{fact_bypass}");
+    assert_eq!(env.events(&env.a), before);
+
+    // Reads still resolve the existing foreign cite/fact.
+    let links = c.call("links", json!({ "trunk": "a", "reference": claim }));
+    let outgoing = links["result"]["outgoing"].as_array().unwrap();
+    let row = outgoing
+        .iter()
+        .find(|l| l["target"]["hash"] == b_art.as_str())
+        .expect("foreign link row");
+    assert_eq!(row["trunk"], "b", "{row}");
+    assert_eq!(row["status"], "resolved", "{row}");
+    let view = c.call(
+        "view",
+        json!({ "trunk": "a", "reference": "existing.fact" }),
+    );
+    assert_eq!(view["ok"], true, "{view}");
+    let cites = view["result"]["cites"].as_array().unwrap();
+    assert_eq!(cites[0]["trunk"], "b", "{view}");
+    assert_eq!(cites[0]["status"], "resolved", "{view}");
+    assert!(
+        cites[0]["text"].as_str().unwrap().starts_with("cita"),
+        "{view}"
+    );
+    let crossed = c.call("verify", json!({ "trunk": "a", "cross_trunk": true }));
+    assert_eq!(crossed["result"]["cross_trunk"]["ok"], true, "{crossed}");
+    assert_eq!(
+        crossed["result"]["cross_trunk"]["trunks"]["b"], "resolved",
+        "{crossed}"
     );
 }

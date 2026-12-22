@@ -232,6 +232,16 @@ impl CrossResolver {
         &self.registry
     }
 
+    /// Whether new cross-Trunk cites into `trunk` are allowed. Missing names
+    /// default to citable; an unreadable registry also defaults to true so
+    /// normal resolution reports `dangling: access-denied`.
+    pub fn is_citable(&self, trunk: &str) -> bool {
+        if self.registry_error.is_some() {
+            return true;
+        }
+        self.registry.is_citable(trunk)
+    }
+
     fn registry_lookup(&self, trunk: &str) -> Result<PathBuf, Dangling> {
         if let Some(error) = &self.registry_error {
             return Err(Dangling {
@@ -639,6 +649,15 @@ impl CrossResolver {
     pub fn registered_path(&self, trunk: &str) -> Result<PathBuf, Dangling> {
         self.registry_lookup(trunk)
     }
+}
+
+/// Consistent refusal for a new cross-Trunk cite into a Trunk marked
+/// `citable: false` in the registry.
+pub fn not_citable_error(trunk: &str) -> String {
+    format!(
+        "Trunk {:?} is not citable: set \"citable\": {{{:?}: true}} in the Trunk registry to allow new cross-Trunk cites",
+        trunk, trunk
+    )
 }
 
 /// Foreign pointer references in one prospective event (`link`, or

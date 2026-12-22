@@ -82,6 +82,23 @@ impl Rig {
         fs::write(self.registry_path(), registry.to_string()).unwrap();
     }
 
+    fn write_registry_citable(&self, extras: &[(&str, &Path)], citable: Value) {
+        let mut trunks = serde_json::Map::new();
+        trunks.insert("work".into(), json!(self.work.display().to_string()));
+        trunks.insert("other".into(), json!(self.other.display().to_string()));
+        trunks.insert("missing".into(), json!(self.missing.display().to_string()));
+        for (name, path) in extras {
+            trunks.insert((*name).into(), json!(path.display().to_string()));
+        }
+        let registry = json!({
+            "current": "work",
+            "trunks": trunks,
+            "roots": { "work": { "vault": self.vault.display().to_string() } },
+            "citable": citable,
+        });
+        fs::write(self.registry_path(), registry.to_string()).unwrap();
+    }
+
     fn open_work(&self) -> Contract {
         Contract::open(&self.work)
     }
@@ -2149,4 +2166,407 @@ fn cli_text_views_name_foreign_target_trunk() {
         fact_full.contains(&format!("other:{other_art}")),
         "text={fact_full}"
     );
+}
+
+// ---------------------------------------------------- slice 4 citable flag
+
+#[test]
+fn cli_citable_false_refuses_new_cross_trunk_writes() {
+    let rig = Rig::new();
+    let mut other = rig.open_other();
+    let target = arrive(&mut other, "cited body", None, None);
+    drop(other);
+    let mut work = rig.open_work();
+    let claim = add_belief(&mut work, "citable claim");
+    drop(work);
+
+    rig.write_registry_citable(&[], json!({ "other": false }));
+    let before = events_len(&rig.open_work());
+    let expected = "Trunk \"other\" is not citable: set \"citable\": {\"other\": true} in the Trunk registry to allow new cross-Trunk cites";
+
+    let (code, _, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "cite",
+        &claim,
+        &target,
+        "--target-trunk",
+        "other",
+    ]);
+    assert_eq!(code, 2, "err={err}");
+    assert!(err.contains(expected), "err={err}");
+    assert_eq!(events_len(&rig.open_work()), before);
+
+    let (code, _, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "fact",
+        "citable.fact",
+        "value",
+        "1",
+        "--cite",
+        &format!("other:{target}:0:5"),
+    ]);
+    assert_eq!(code, 2, "err={err}");
+    assert!(err.contains(expected), "err={err}");
+    assert_eq!(events_len(&rig.open_work()), before);
+
+    // Agents are refused too, and --allow-sensitive never bypasses.
+    let (code, _, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "agent",
+        "cite",
+        &claim,
+        &target,
+        "--target-trunk",
+        "other",
+    ]);
+    assert_eq!(code, 2, "err={err}");
+    assert!(err.contains(expected), "err={err}");
+    let (code, _, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "cite",
+        &claim,
+        &target,
+        "--target-trunk",
+        "other",
+        "--allow-sensitive",
+    ]);
+    assert_eq!(code, 2, "err={err}");
+    assert!(err.contains(expected), "err={err}");
+    assert_eq!(events_len(&rig.open_work()), before);
+
+    // Explicit true allows both writes.
+    rig.write_registry_citable(&[], json!({ "other": true }));
+    let (code, out, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "cite",
+        &claim,
+        &target,
+        "--target-trunk",
+        "other",
+    ]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let (code, out, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "fact",
+        "citable.allowed",
+        "value",
+        "1",
+        "--cite",
+        &format!("other:{target}:0:5"),
+    ]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert_eq!(events_len(&rig.open_work()), before + 2);
+
+    // Absent entry defaults to citable.
+    rig.write_registry(&[]);
+    let before_absent = events_len(&rig.open_work());
+    let (code, out, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "fact",
+        "citable.default",
+        "value",
+        "1",
+        "--cite",
+        &format!("other:{target}:0:5"),
+    ]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert_eq!(events_len(&rig.open_work()), before_absent + 1);
+}
+
+#[test]
+fn cli_citable_false_self_alias_canonicalizes_local() {
+    let rig = Rig::new();
+    let mut work = rig.open_work();
+    let claim = add_belief(&mut work, "self alias claim");
+    let digest = arrive(&mut work, "local alias body", Some("vault/local.md"), None);
+    drop(work);
+
+    let alias_path = rig.base.join("work-alias");
+    std::os::unix::fs::symlink(&rig.work, &alias_path).unwrap();
+    rig.write_registry_citable(&[("alias", &alias_path)], json!({ "alias": false }));
+
+    let (code, out, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "cite",
+        &claim,
+        &digest,
+        "--target-trunk",
+        "alias",
+    ]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let (code, out, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "fact",
+        "alias.fact",
+        "value",
+        "1",
+        "--cite",
+        &format!("alias:{digest}:0:5"),
+    ]);
+    assert_eq!(code, 0, "out={out} err={err}");
+
+    let folded = rig.open_work().fold_json(None);
+    let link = folded["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["target"]["hash"] == digest.as_str())
+        .expect("self alias link");
+    let target = link["target"].as_object().unwrap();
+    assert_eq!(target.len(), 3, "target={target:?}");
+    assert!(!target.contains_key("trunk"));
+    let fact = folded["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["claim"] == "alias.fact")
+        .expect("self alias fact");
+    let cite = fact["cites"][0].as_object().unwrap();
+    assert_eq!(cite.len(), 3, "cite={cite:?}");
+    assert!(!cite.contains_key("trunk"));
+}
+
+#[test]
+fn cli_citable_false_keeps_existing_foreign_cites_readable() {
+    let rig = Rig::new();
+    let mut other = rig.open_other();
+    let current = arrive(&mut other, "current body", Some("vault/cur.md"), None);
+    let old = arrive(&mut other, "old body", None, None);
+    let _new = arrive(&mut other, "new body", None, Some(&old));
+    drop(other);
+    let mut work = rig.open_work();
+    let claim = add_belief(&mut work, "readable claim");
+    add_link(
+        &mut work,
+        &claim,
+        foreign(&current, 0, 5, "other"),
+        "supports",
+    );
+    add_link(&mut work, &claim, foreign(&old, 0, 3, "other"), "supports");
+    drop(work);
+
+    rig.write_registry_citable(&[], json!({ "other": false }));
+
+    // links still resolves the foreign rows.
+    let (code, out, err) = rig.run(&["--trunk", "work", "links", &claim, "--json"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let links: Value = serde_json::from_str(out.trim()).unwrap();
+    let outgoing = links["outgoing"].as_array().unwrap();
+    let current_row = outgoing
+        .iter()
+        .find(|l| l["target"]["hash"] == current.as_str())
+        .expect("current foreign link");
+    assert_eq!(current_row["status"], "resolved", "{current_row}");
+    assert_eq!(current_row["trunk"], "other");
+    let old_row = outgoing
+        .iter()
+        .find(|l| l["target"]["hash"] == old.as_str())
+        .expect("old foreign link");
+    assert_eq!(old_row["status"], "drifted-stale", "{old_row}");
+
+    // stale-evidence still resolves foreign statuses rather than dangling.
+    let (code, out, err) = rig.run(&["--trunk", "work", "stale-evidence", "--json"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let report: Value = serde_json::from_str(out.trim()).unwrap();
+    let rows = report["rows"].as_array().unwrap();
+    assert!(
+        !rows.iter().any(|r| r["target"] == current.as_str()),
+        "resolved foreign cite appeared in stale-evidence: {report}"
+    );
+    let stale_row = rows
+        .iter()
+        .find(|r| r["target"] == old.as_str() && r["trunk"] == "other")
+        .expect("foreign drifted row");
+    assert_eq!(stale_row["status"], "drifted-stale", "{stale_row}");
+    assert!(stale_row.get("dangling").is_none(), "{stale_row}");
+
+    // verify --cross-trunk still checks the cited Trunk read-only.
+    let (code, out, err) = rig.run(&["--trunk", "work", "verify", "--cross-trunk"]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert!(out.contains("cross-trunk other: resolved"), "out={out}");
+}
+
+#[test]
+fn approve_refuses_queued_proposal_when_cited_trunk_not_citable() {
+    let rig = Rig::new();
+    let mut other = rig.open_other();
+    let target = arrive(&mut other, "queued body", None, None);
+    drop(other);
+    let mut work = rig.open_work();
+    add_belief(&mut work, "approve citable claim");
+    drop(work);
+
+    let (code, _, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "agent",
+        "fact",
+        "queued.citable",
+        "value",
+        "1",
+        "--cite",
+        &format!("other:{target}:0:6"),
+    ]);
+    assert_eq!(code, 1, "err={err}");
+    let proposals = pending_proposals(&rig);
+    assert_eq!(proposals.len(), 1);
+    let proposal = &proposals[0];
+
+    rig.write_registry_citable(&[], json!({ "other": false }));
+
+    let (code, out, err) = rig.run(&["--trunk", "work", "--author", "human", "approve", proposal]);
+    assert_eq!(code, 1, "out={out} err={err}");
+    assert!(
+        err.contains("refused (approval-lineage-stale)"),
+        "err={err}"
+    );
+    assert!(
+        err.contains("not citable") && err.contains("other"),
+        "err={err}"
+    );
+
+    let work = rig.open_work();
+    let accepted_content = work
+        .log()
+        .events()
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.event_type,
+                bonsai_substrate::events::EventType::Link
+                    | bonsai_substrate::events::EventType::FactAdded
+                    | bonsai_substrate::events::EventType::FactReplaced
+            )
+        })
+        .count();
+    assert_eq!(accepted_content, 0);
+    let refusals = work
+        .log()
+        .events()
+        .iter()
+        .filter(|e| {
+            e.event_type == bonsai_substrate::events::EventType::RejectedClaim
+                && e.payload.get("reason").and_then(Value::as_str)
+                    == Some(bonsai_substrate::events::RejectReason::ApprovalLineageStale.as_str())
+        })
+        .count();
+    assert_eq!(refusals, 1);
+    assert!(work.fold_json(None)["facts"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn approve_batch_refuses_queued_proposals_when_cited_trunk_not_citable() {
+    let rig = Rig::new();
+    let mut other = rig.open_other();
+    let target = arrive(&mut other, "batch queued body", None, None);
+    drop(other);
+    let mut work = rig.open_work();
+    add_belief(&mut work, "batch citable claim");
+    drop(work);
+
+    for claim in ["batch.citable.one", "batch.citable.two"] {
+        let (code, _, err) = rig.run(&[
+            "--trunk",
+            "work",
+            "--author",
+            "agent",
+            "fact",
+            claim,
+            "value",
+            "1",
+            "--cite",
+            &format!("other:{target}:0:5"),
+        ]);
+        assert_eq!(code, 1, "err={err}");
+    }
+    assert_eq!(pending_proposals(&rig).len(), 2);
+
+    rig.write_registry_citable(&[], json!({ "other": false }));
+
+    let (code, out, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "approve",
+        "--batch",
+        "--type",
+        "fact-added",
+        "--dry-run",
+    ]);
+    assert_eq!(code, 0, "out={out} err={err}");
+    let token = batch_token(&out);
+    let (code, out, err) = rig.run(&[
+        "--trunk",
+        "work",
+        "--author",
+        "human",
+        "approve",
+        "--batch",
+        "--type",
+        "fact-added",
+        "--plan",
+        &token,
+    ]);
+    assert_eq!(code, 1, "out={out} err={err}");
+    assert!(out.contains("approved 0 of 2"), "out={out}");
+    assert!(
+        err.contains("not citable") && err.contains("other"),
+        "err={err}"
+    );
+
+    let work = rig.open_work();
+    let accepted_content = work
+        .log()
+        .events()
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.event_type,
+                bonsai_substrate::events::EventType::Link
+                    | bonsai_substrate::events::EventType::FactAdded
+                    | bonsai_substrate::events::EventType::FactReplaced
+            )
+        })
+        .count();
+    assert_eq!(accepted_content, 0);
+    let refusals = work
+        .log()
+        .events()
+        .iter()
+        .filter(|e| {
+            e.event_type == bonsai_substrate::events::EventType::RejectedClaim
+                && e.payload.get("reason").and_then(Value::as_str)
+                    == Some(bonsai_substrate::events::RejectReason::ApprovalLineageStale.as_str())
+        })
+        .count();
+    assert_eq!(refusals, 2);
+    assert!(work.fold_json(None)["facts"].as_array().unwrap().is_empty());
 }
