@@ -496,6 +496,10 @@ impl Log {
         let anchor_path = PathBuf::from(format!("{}.head", path.display()));
         let conn = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
+        // SQLite opens lazily: a file with a valid header but a corrupt body
+        // would open fine here and only fail (or panic) on the first read.
+        // Probe the events table now so a corrupt store is a clean error.
+        conn.prepare(SELECT)?;
         Ok(Log::from_conn(cas, anchor_path, conn, None, false))
     }
 

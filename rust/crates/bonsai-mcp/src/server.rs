@@ -669,7 +669,7 @@ fn validate_foreign_event(
     allow_sensitive: bool,
 ) -> Result<(), String> {
     if allow_sensitive && author == "agent" {
-        return Err("an agent may never pass --allow-sensitive".to_string());
+        return Err("an agent may never pass allow_sensitive".to_string());
     }
     for (trunk, span, context) in foreign_refs_in_event(event) {
         let res = resolver.resolve(&span, context);
@@ -2021,7 +2021,7 @@ impl BonsaiServer {
     ) -> Result<Prepared, String> {
         let allow_sensitive = p.allow_sensitive.unwrap_or(false);
         if allow_sensitive && self.author == "agent" {
-            return Err("an agent may never pass --allow-sensitive".to_string());
+            return Err("an agent may never pass allow_sensitive".to_string());
         }
         // Mirror the CLI's `fact` verb: membership and track facts have
         // dedicated writers (`file`; the watcher's system actor), so an agent
@@ -2138,7 +2138,7 @@ impl BonsaiServer {
     ) -> Result<Prepared, String> {
         let allow_sensitive = p.allow_sensitive.unwrap_or(false);
         if allow_sensitive && self.author == "agent" {
-            return Err("an agent may never pass --allow-sensitive".to_string());
+            return Err("an agent may never pass allow_sensitive".to_string());
         }
         let historical = p.historical.unwrap_or(false);
         let reason_ok = p

@@ -118,7 +118,7 @@ impl Client {
 
     /// Send several tool calls back-to-back before reading, then wait (with a
     /// timeout) for all responses — used to exercise opposing concurrent writes.
-    fn call_pair(&mut self, calls: Vec<(&str, Value)>) -> Vec<Value> {
+    fn call_batch(&mut self, calls: Vec<(&str, Value)>, timeout: Duration) -> Vec<Value> {
         let mut ids = Vec::new();
         for (name, args) in &calls {
             self.next_id += 1;
@@ -162,7 +162,7 @@ impl Client {
         });
 
         let mut received: HashMap<i64, Value> = HashMap::new();
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + timeout;
         while received.len() < ids.len() {
             let now = Instant::now();
             if now >= deadline {
@@ -2477,7 +2477,7 @@ fn cross_trunk_sensitivity_guardrail_and_agent_guard() {
     // An agent may never pass allow_sensitive, even on preflight.
     let mut agent = Client::new(&env.cfg, "agent");
     agent.init();
-    let agent_err = "an agent may never pass --allow-sensitive";
+    let agent_err = "an agent may never pass allow_sensitive";
     let r = agent.call(
         "cite",
         json!({ "trunk": "a", "claim": claim, "target": secret, "target_trunk": "b",
@@ -2862,26 +2862,37 @@ fn opposing_cross_trunk_cites_do_not_deadlock() {
     let art_a = arrive_ok(&mut c, "a", "a body text", "vault/a.md");
     let claim_b = believe_ok(&mut c, "b", "b claim");
 
-    let responses = c.call_pair(vec![
-        (
+    // A larger interleaved batch: opposing cites on both Trunks plus cross-Trunk
+    // verifies, all pipelined before reading any response.
+    const PAIRS: usize = 20;
+    let mut calls: Vec<(&str, Value)> = Vec::with_capacity(PAIRS * 4);
+    for _ in 0..PAIRS {
+        calls.push((
             "cite",
             json!({ "trunk": "a", "claim": claim_a, "target": art_b, "target_trunk": "b" }),
-        ),
-        (
+        ));
+        calls.push((
             "cite",
             json!({ "trunk": "b", "claim": claim_b, "target": art_a, "target_trunk": "a" }),
-        ),
-    ]);
-    assert_eq!(
-        responses[0]["result"]["accepted"], true,
-        "{:?}",
-        responses[0]
-    );
-    assert_eq!(
-        responses[1]["result"]["accepted"], true,
-        "{:?}",
-        responses[1]
-    );
+        ));
+    }
+    for _ in 0..PAIRS {
+        calls.push(("verify", json!({ "trunk": "a", "cross_trunk": true })));
+        calls.push(("verify", json!({ "trunk": "b", "cross_trunk": true })));
+    }
+    let responses = c.call_batch(calls, Duration::from_secs(10));
+    assert_eq!(responses.len(), PAIRS * 4, "{responses:?}");
+    for (i, r) in responses.iter().take(PAIRS * 2).enumerate() {
+        assert_eq!(
+            r["result"]["accepted"], true,
+            "cite #{i} was not accepted: {r:?}"
+        );
+    }
+    for (i, r) in responses.iter().skip(PAIRS * 2).enumerate() {
+        assert_eq!(r["result"]["chain_ok"], true, "verify #{i}: {r:?}");
+        assert_eq!(r["result"]["content_ok"], true, "verify #{i}: {r:?}");
+        assert_eq!(r["result"]["cross_trunk"]["ok"], true, "verify #{i}: {r:?}");
+    }
 
     let fa = c.call("fold", json!({ "trunk": "a", "full": true }))["result"].clone();
     assert!(

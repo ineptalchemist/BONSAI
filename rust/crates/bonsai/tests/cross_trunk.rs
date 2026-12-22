@@ -1604,8 +1604,7 @@ fn approve_batch_refuses_drifting_foreign_cite_and_lands_fresh() {
     assert_eq!(refusals, 1);
 }
 
-#[test]
-fn corrupt_cited_store_is_dangling_access_denied_and_untouched() {
+fn corrupt_cited_store_case(corrupt_bytes: &[u8]) {
     let rig = Rig::new();
     let corrupt = rig.base.join("corrupt");
     fs::create_dir_all(&corrupt).unwrap();
@@ -1644,9 +1643,9 @@ fn corrupt_cited_store_is_dangling_access_denied_and_untouched() {
     );
     drop(work);
 
-    // Replace log.db with bytes that are not a SQLite database.
+    // Replace log.db with the corrupt bytes under test.
     let db = corrupt.join("log.db");
-    fs::write(&db, b"not a sqlite database, just corrupt bytes").unwrap();
+    fs::write(&db, corrupt_bytes).unwrap();
     let before = tree_snapshot(&corrupt);
 
     let (code, _, err) = rig.run(&[
@@ -1665,6 +1664,7 @@ fn corrupt_cited_store_is_dangling_access_denied_and_untouched() {
         err.contains("corrupt") && err.contains("dangling: access-denied"),
         "err={err}"
     );
+    assert!(!err.contains("panicked"), "err={err}");
 
     let (code, _, err) = rig.run(&[
         "--trunk",
@@ -1683,6 +1683,7 @@ fn corrupt_cited_store_is_dangling_access_denied_and_untouched() {
         err.contains("corrupt") && err.contains("dangling: access-denied"),
         "err={err}"
     );
+    assert!(!err.contains("panicked"), "err={err}");
 
     let (code, out, err) = rig.run(&["--trunk", "work", "--author", "human", "approve", proposal]);
     assert_eq!(code, 2, "out={out} err={err}");
@@ -1699,6 +1700,7 @@ fn corrupt_cited_store_is_dangling_access_denied_and_untouched() {
         !err.contains("re-propose against the current head"),
         "err={err}"
     );
+    assert!(!err.contains("panicked"), "err={err}");
     let folded = rig.open_work().fold_json(None);
     assert!(
         folded["facts"].as_array().unwrap().is_empty(),
@@ -1711,7 +1713,20 @@ fn corrupt_cited_store_is_dangling_access_denied_and_untouched() {
         out.contains("cross-trunk corrupt: dangling: access-denied"),
         "out={out}"
     );
+    assert!(!err.contains("panicked"), "err={err}");
     assert_eq!(tree_snapshot(&corrupt), before, "corrupt store changed");
+}
+
+#[test]
+fn corrupt_cited_store_is_dangling_access_denied_and_untouched() {
+    corrupt_cited_store_case(b"not a sqlite database, just corrupt bytes");
+}
+
+#[test]
+fn corrupt_header_valid_garbage_body_cited_store_does_not_panic() {
+    let mut bytes = b"SQLite format 3\0".to_vec();
+    bytes.extend(std::iter::repeat_n(0xFFu8, 4096));
+    corrupt_cited_store_case(&bytes);
 }
 
 #[test]
