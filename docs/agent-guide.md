@@ -123,11 +123,24 @@ The gate rules, as hard as the author rule:
   appended. The human's `approve` re-checks queued cross-Trunk proposals, so a
   proposal that went stale while queued is refused there too.
 - Reads are safe and need no override: `view`, `links`, and `stale_evidence`
-  resolve foreign targets read-only in their cited Trunk (`view` and `links`
-  also show the excerpt); `stale_evidence` lists drifted groundings with their
-  status and dangling reason. A belief whose support lives in another Trunk
-  reads standing `external` — the support exists, but not in the Trunk you are
-  reading.
+  resolve foreign targets read-only in their cited Trunk. `links` rows for
+  foreign links carry `status` and an `excerpt`; a `view` of a fact renders
+  each foreign cite with its `status` and text (an excerpt, or a placeholder
+  when it cannot resolve); `view` of an artifact or belief adds no
+  foreign-excerpt field itself; `stale_evidence` lists drifted groundings with
+  their status and dangling reason. A belief whose support lives in another
+  Trunk reads standing `external` — the support exists, but not in the Trunk
+  you are reading.
+- A Trunk can be closed to new cites: `"citable": {"<trunk>": false}` in the
+  Trunk registry makes `cite`, `fact`, and `preflight` refuse every new
+  cross-Trunk cite into it, and `approve` refuses a queued proposal whose
+  cited Trunk became non-citable. No author and no flag overrides this —
+  `allow_sensitive`/`--allow-sensitive` cannot bypass it, and neither can a
+  human. The only fix is the human setting the flag back to `true`.
+- An old Trunk name may be a registry alias for a renamed store. `--trunk
+  old` and `target_trunk: "old"` still work, and new cross-Trunk pointers
+  store the canonical target name; the `citable` flag is read from the
+  canonical target (an entry under the alias name is ignored).
 
 ```bash
 # CLI: cite a span of another Trunk's artifact (proposal under suggestions)

@@ -121,6 +121,19 @@ author passes `--allow-sensitive` on `cite`, `fact`, or `approve` (including
 labels: a read of a marked foreign target still shows `target_sensitivity`
 and the excerpt.
 
+A Trunk can be closed to new cites without touching its content: an optional
+top-level `"citable": {"<trunk>": false}` in `trunks.json` (the flag defaults
+to citable, and an empty map is omitted from the file). With it set, `cite
+--target-trunk`, `fact --cite`, and `approve` refuse every new cross-Trunk
+cite into that Trunk — for human and agent authors alike, with no override
+(`--allow-sensitive` does not lift it). Existing cites and all reads are
+unaffected, and a queued proposal whose cited Trunk was closed after it was
+written is refused at approve. The refusal names the fix:
+
+```text
+Trunk "other" is not citable: set "citable": {"other": true} in the Trunk registry to allow new cross-Trunk cites
+```
+
 Health checks reach across too:
 
 ```sh
@@ -128,6 +141,33 @@ bonsai verify --cross-trunk   # also verify each cited Trunk read-only
 bonsai stale-evidence         # drifted groundings, foreign rows included
 bonsai stale-evidence --json --full
 ```
+
+## Renamed Trunks
+
+Renaming a Trunk does not break anything that still names it: an optional
+top-level `"aliases": {"<old>": "<target>"}` in `trunks.json` maps old names to
+the target Trunk. Manage it with `bonsai alias`:
+
+```sh
+bonsai alias                  # list aliases (`old -> target`)
+bonsai alias old work         # add or update one
+bonsai alias old --remove     # remove one
+```
+
+An alias works anywhere a Trunk name does — `--trunk old`, `$BONSAI_TRUNK`,
+`climb old`, `bonsai-watch old`, and the viewer's `--trunk` and API
+`source`/`source_trunk` parameters all resolve through it (`climb`'s list
+still shows only real Trunks). Chains are followed and cycles are refused at
+load; an alias may target an unregistered name, where it dangles until that
+Trunk is replanted. `plant` and `chop` refuse an alias name — they name the
+target.
+
+New cross-Trunk pointers store the **canonical** target name, so evidence
+cited before the rename keeps resolving, and the `citable` flag is read from
+the canonical target. One caveat: the per-Trunk registry maps (`roots`,
+`watch`, `mirror`, `citable`) are keyed by canonical Trunk names, so entries
+left under an old name after a rename are ignored once the alias resolves —
+move them to the canonical name.
 
 ## The viewer
 
